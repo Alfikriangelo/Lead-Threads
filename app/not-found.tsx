@@ -25,7 +25,7 @@ export default function NotFound() {
           <BrandMark className="nf-mark" />
           <span>Threads Lead Finder</span>
         </Link>
-        <Link href="/policy" className="nf-navLink" prefetch={false}>
+        <Link href="/privacy-policy" className="nf-navLink" prefetch={false}>
           Privacy Policy
         </Link>
       </header>
@@ -40,7 +40,7 @@ export default function NotFound() {
           <Link href="/" className="nf-primary" prefetch={false}>
             Back to home
           </Link>
-          <Link href="/policy" className="nf-secondary" prefetch={false}>
+          <Link href="/privacy-policy" className="nf-secondary" prefetch={false}>
             Read the Privacy Policy
           </Link>
         </div>

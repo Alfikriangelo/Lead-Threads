@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  computeLeadScore,
+  normalizeDataSource,
+  priorityFromScore,
+} from "@/lib/domain";
+import {
+  normalizeAiAnalysis,
+  rawAiAnalysisSchema,
+} from "@/lib/ai/schema";
+import {
+  hasUnsupportedKeys,
+  leadListQuerySchema,
+  normalizeKeywords,
+  safeNextPath,
+  searchSchema,
+  unsupportedKeysMessage,
+} from "@/lib/validation";
+
+function validRawAnalysis(overrides: Record<string, unknown> = {}) {
+  return {
+    is_relevant: true,
+    category: "Website Development Needed",
+    intent: "Needs a new business website",
+    business_context: "A local bakery",
+    requirements: ["Menu page"],
+    intent_score: 80,
+    relevance_score: 85,
+    specificity_score: 70,
+    opportunity_score: 75,
+    explanation: "The author asks for help building a website.",
+    suggested_reply: "Happy to help with your bakery website.",
+    ...overrides,
+  };
+}
+
+describe("search validation", () => {
+  it("normalizes, trims, and deduplicates keywords case-insensitively", () => {
+    assert.deepEqual(
+      normalizeKeywords([" Web   App ", "web app", "", "Online Store"]),
+      ["Web App", "Online Store"],
+    );
+  });
+
+  it("accepts multiple keywords and legacy single keyword, with defaults", () => {
+    const parsed = searchSchema.parse({
+      keywords: ["web app", "online store", "web app"],
+      keyword: "website",
+      source: "mock",
+    });
+    assert.equal(parsed.source, "demo");
+    assert.deepEqual(parsed.keywords, ["web app", "online store", "website"]);
+    assert.equal(parsed.limit, 20);
+    assert.equal(parsed.analyze, true);
+  });
+
+  it("normalizes PRD source aliases and rejects manual as a search source", () => {
+    assert.equal(normalizeDataSource("mock"), "demo");
+    assert.equal(normalizeDataSource("threads_authorized_api"), "threads");
+    assert.equal(normalizeDataSource("ckpelel_threads"), "ckelepel_threads");
+    assert.equal(normalizeDataSource("manual_import"), "manual");
+    assert.equal(
+      searchSchema.parse({ keywords: ["website"], source: "threads_authorized_api" }).source,
+      "threads",
+    );
+    assert.equal(
+      searchSchema.safeParse({ keywords: ["website"], source: "manual_import" }).success,
+      false,
+    );
+  });
+
+  it("rejects unknown filter keys as unsupported filters", () => {
+    const parsed = searchSchema.safeParse({
+      keywords: ["website"],
+      source: "demo",
+      minLikes: 100,
+    });
+    assert.equal(parsed.success, false);
+    if (!parsed.success) {
+      assert.equal(hasUnsupportedKeys(parsed.error), true);
+      assert.match(unsupportedKeysMessage(parsed.error), /minLikes/);
+    }
+  });
+
+  it("rejects invalid limits, keywords, and date ranges", () => {
+    assert.equal(
+      searchSchema.safeParse({ keywords: ["a"], source: "demo" }).success,
+      false,
+    );
+    assert.equal(
+      searchSchema.safeParse({ keywords: ["website"], source: "demo", limit: 0 })
+        .success,
+      false,
+    );
+    assert.equal(
+      searchSchema.safeParse({ keywords: ["website"], source: "demo", limit: 500 })
+        .success,
+      false,
+    );
+    assert.equal(
+      searchSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        dateFrom: "2026-02-30",
+      }).success,
+      false,
+    );
+    assert.equal(
+      searchSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        dateFrom: "2026-02-02",
+        dateTo: "2026-01-01",
+      }).success,
+      false,
+    );
+  });
+
+  it("validates lead list source aliases and empty optional fields", () => {
+    const parsed = leadListQuerySchema.parse({
+      q: "",
+      source: "manual_import",
+      page: "2",
+      limit: "10",
+    });
+    assert.equal(parsed.q, undefined);
+    assert.equal(parsed.source, "manual");
+    assert.equal(parsed.page, 2);
+    assert.equal(parsed.limit, 10);
+  });
+
+  it("allows only safe relative post-auth redirects", () => {
+    assert.equal(safeNextPath("/leads/123?tab=notes"), "/leads/123?tab=notes");
+    assert.equal(safeNextPath("https://evil.example"), "/dashboard");
+    assert.equal(safeNextPath("//evil.example"), "/dashboard");
+    assert.equal(safeNextPath("/api/search"), "/dashboard");
+    assert.equal(safeNextPath("/login"), "/dashboard");
+  });
+});
+
+describe("scoring and AI output validation", () => {
+  it("computes the documented weighted score and priority thresholds", () => {
+    assert.equal(
+      computeLeadScore({
+        intentScore: 100,
+        relevanceScore: 100,
+        specificityScore: 100,
+        opportunityScore: 100,
+      }),
+      100,
+    );
+    assert.equal(
+      computeLeadScore({
+        intentScore: 80,
+        relevanceScore: 85,
+        specificityScore: 70,
+        opportunityScore: 75,
+      }),
+      79,
+    );
+    assert.equal(priorityFromScore(75), "High");
+    assert.equal(priorityFromScore(50), "Medium");
+    assert.equal(priorityFromScore(49), "Low");
+  });
+
+  it("accepts a strict, in-range AI analysis object", () => {
+    const result = rawAiAnalysisSchema.safeParse(validRawAnalysis());
+    assert.equal(result.success, true);
+  });
+
+  it("rejects missing fields, extra fields, and scores outside 0-100", () => {
+    assert.equal(
+      rawAiAnalysisSchema.safeParse(validRawAnalysis({ relevance_score: 101 }))
+        .success,
+      false,
+    );
+    assert.equal(
+      rawAiAnalysisSchema.safeParse(validRawAnalysis({ intent_score: -1 }))
+        .success,
+      false,
+    );
+    assert.equal(
+      rawAiAnalysisSchema.safeParse(
+        validRawAnalysis({ specificity_score: "not-a-number" }),
+      ).success,
+      false,
+    );
+    assert.equal(
+      rawAiAnalysisSchema.safeParse(validRawAnalysis({ secret_extra: "x" }))
+        .success,
+      false,
+    );
+    const missing = validRawAnalysis();
+    delete (missing as Record<string, unknown>).explanation;
+    assert.equal(rawAiAnalysisSchema.safeParse(missing).success, false);
+  });
+
+  it("normalizes analysis invariants and cleans requirements", () => {
+    const raw = rawAiAnalysisSchema.parse(
+      validRawAnalysis({
+        is_relevant: false,
+        category: "Website Development Needed",
+        requirements: [" Menu ", "menu", "Booking form"],
+      }),
+    );
+    const normalized = normalizeAiAnalysis(raw);
+    assert.equal(normalized.isRelevant, false);
+    assert.equal(normalized.classification, "Not Relevant");
+    assert.equal(normalized.priority, "Low");
+    assert.ok(normalized.score <= 49);
+    assert.equal(normalized.suggestedReply, null);
+    assert.deepEqual(normalized.requirements, ["Menu", "Booking form"]);
+  });
+});

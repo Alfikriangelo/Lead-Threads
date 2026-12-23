@@ -1,0 +1,123 @@
+import "server-only";
+import { getGroqConfig } from "@/lib/env";
+import { AiError } from "./errors";
+import { analyzeWithGroq, generateReplyWithGroq, type GroqDeps } from "./groq";
+import {
+  analyzeHeuristic,
+  generateHeuristicReply,
+  type AnalyzeInput,
+} from "./heuristic";
+import {
+  AI_PROMPT_VERSION,
+  normalizeAiAnalysis,
+  type AiAnalysis,
+  type RawAiAnalysis,
+} from "./schema";
+
+export type { AiAnalysis, AnalyzeInput };
+export { AiError, AI_PROMPT_VERSION };
+
+export type AiProviderInfo = {
+  kind: "groq" | "heuristic";
+  /** Stored on analysis rows for provenance. */
+  name: string;
+  model: string;
+  promptVersion: string;
+};
+
+export function getAiProviderInfo(): AiProviderInfo {
+  const { apiKey, model } = getGroqConfig();
+  if (apiKey) {
+    return {
+      kind: "groq",
+      name: `groq:${model}`,
+      model,
+      promptVersion: AI_PROMPT_VERSION,
+    };
+  }
+  return {
+    kind: "heuristic",
+    name: "demo-heuristic",
+    model: "heuristic",
+    promptVersion: AI_PROMPT_VERSION,
+  };
+}
+
+export type AnalyzePostResult = {
+  analysis: AiAnalysis;
+  modelProvider: string;
+  modelName: string;
+  promptVersion: string;
+};
+
+/**
+ * Analyzes a post with Groq when GROQ_API_KEY is configured, otherwise with
+ * the deterministic local heuristic. Demo seeding can force the heuristic.
+ */
+export async function analyzePost(
+  input: AnalyzeInput,
+  options: { forceHeuristic?: boolean; groqDeps?: GroqDeps } = {},
+): Promise<AnalyzePostResult> {
+  const provider = getAiProviderInfo();
+  if (provider.kind === "heuristic" || options.forceHeuristic) {
+    return {
+      analysis: analyzeHeuristic(input),
+      modelProvider: "demo-heuristic",
+      modelName: "heuristic",
+      promptVersion: AI_PROMPT_VERSION,
+    };
+  }
+
+  const raw: RawAiAnalysis = await analyzeWithGroq(
+    input,
+    getGroqConfig().apiKey!,
+    provider.model,
+    options.groqDeps,
+  );
+  return {
+    analysis: normalizeAiAnalysis(raw),
+    modelProvider: provider.name,
+    modelName: provider.model,
+    promptVersion: AI_PROMPT_VERSION,
+  };
+}
+
+/**
+ * Generates a draft reply. It is stored for review only: nothing is ever
+ * posted to Threads automatically.
+ */
+export async function generateReply(input: {
+  content: string;
+  authorIdentifier?: string | null;
+  analysis: Pick<AiAnalysis, "classification" | "intent" | "suggestedReply">;
+}, options: { forceHeuristic?: boolean; groqDeps?: GroqDeps } = {}): Promise<{
+  content: string;
+  modelProvider: string;
+}> {
+  const provider = getAiProviderInfo();
+  if (provider.kind === "heuristic" || options.forceHeuristic) {
+    return {
+      content: generateHeuristicReply({
+        category: input.analysis.classification,
+        input: {
+          content: input.content,
+          authorIdentifier: input.authorIdentifier,
+        },
+      }),
+      modelProvider: "demo-heuristic",
+    };
+  }
+
+  const reply = await generateReplyWithGroq(
+    {
+      content: input.content,
+      authorIdentifier: input.authorIdentifier,
+      category: input.analysis.classification,
+      intent: input.analysis.intent,
+    },
+    getGroqConfig().apiKey!,
+    provider.model,
+    options.groqDeps,
+  );
+  return { content: reply, modelProvider: provider.name };
+}

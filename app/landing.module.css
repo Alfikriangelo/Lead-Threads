@@ -210,6 +210,61 @@
   background: linear-gradient(90deg, var(--accent), rgba(165, 150, 255, 0.15));
 }
 
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  margin-top: clamp(1.5rem, 3.2vh, 2.25rem);
+}
+
+.cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 22px;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1;
+  text-decoration: none;
+  box-shadow: 0 14px 34px -16px rgba(165, 150, 255, 0.7);
+  transition:
+    background-color 220ms ease,
+    color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.cta:hover {
+  background: var(--accent-peri);
+  color: var(--ink);
+  box-shadow: 0 16px 38px -14px rgba(125, 143, 255, 0.75);
+}
+
+.ctaIcon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cta:hover .ctaIcon {
+  transform: translateX(3px);
+}
+
+.ctaNote {
+  max-width: 30ch;
+  color: var(--dim);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
 /* ------------------------------- Footer ------------------------------- */
 
 .footer {
@@ -398,6 +453,10 @@
 
   .lede {
     animation: fadeUp 900ms cubic-bezier(0.16, 1, 0.3, 1) 520ms both;
+  }
+
+  .actions {
+    animation: fadeUp 900ms cubic-bezier(0.16, 1, 0.3, 1) 680ms both;
   }
 
   .dot {

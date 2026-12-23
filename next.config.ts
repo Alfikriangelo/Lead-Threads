@@ -14,10 +14,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   async redirects() {
     return [
-      // The PRD suggests /privacy-policy. /policy is the canonical route, so
-      // keep the longer path as a permanent redirect for Meta App Review forms.
-      { source: "/privacy-policy", destination: "/policy", permanent: true },
-      { source: "/privacy", destination: "/policy", permanent: true },
+      // /privacy-policy is the canonical public route required by the PRD.
+      // /policy stays reachable for older links, and /privacy redirects to the
+      // canonical path for Meta App Review forms.
+      { source: "/privacy", destination: "/privacy-policy", permanent: true },
     ];
   },
   async headers() {

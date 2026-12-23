@@ -1,0 +1,641 @@
+import "server-only";
+import type {
+  AnalysisFeedback,
+  ConnectedAccount,
+  ConnectionStatus,
+  DataSource,
+  LeadAnalysisRecord,
+  LeadCategory,
+  LeadDetail,
+  LeadListItem,
+  LeadRecord,
+  LeadStatus,
+  PostRecord,
+  Priority,
+  ReplySuggestionRecord,
+  SearchHistoryRecord,
+  SearchParameters,
+  SearchStatus,
+  User,
+} from "@/lib/domain";
+import type { SupabaseServerClient } from "./supabase/server";
+import type {
+  CreateReplyInput,
+  CreateSearchHistoryInput,
+  DataStore,
+  SaveConnectionInput,
+  UpsertAnalysisInput,
+  UpsertPostInput,
+} from "./types";
+
+type Row = Record<string, unknown>;
+
+function asRow(value: unknown): Row {
+  return value && typeof value === "object" ? (value as Row) : {};
+}
+
+function asRows(value: unknown): Row[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is Row => Boolean(item) && typeof item === "object",
+      )
+    : [];
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asNullableString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function asNumber(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function asBoolean(value: unknown): boolean {
+  return value === true;
+}
+
+function fail(context: string, error: { message?: string } | null): never {
+  throw new Error(`${context}: ${error?.message ?? "unknown database error"}`);
+}
+
+function mapUser(row: Row): User {
+  return {
+    id: asString(row.id),
+    email: asString(row.email),
+    fullName: asString(row.full_name),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapConnection(row: Row): ConnectedAccount {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    provider: "threads",
+    providerUserId: asString(row.provider_user_id),
+    username: asString(row.username),
+    accessTokenEncrypted: asString(row.access_token_encrypted),
+    tokenExpiresAt: asNullableString(row.token_expires_at),
+    connectionStatus: (asString(row.connection_status, "connected") ||
+      "connected") as ConnectionStatus,
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapSearchHistory(row: Row): SearchHistoryRecord {
+  const parameters =
+    row.parameters && typeof row.parameters === "object"
+      ? (row.parameters as SearchParameters)
+      : {};
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    dataSource: asString(row.data_source, "demo") as DataSource,
+    keyword: asString(row.keyword),
+    parameters,
+    status: asString(row.status, "completed") as SearchStatus,
+    resultCount: asNumber(row.result_count),
+    errorMessage: asNullableString(row.error_message),
+    errorCode: asNullableString(row.error_code),
+    completedAt:
+      asNullableString(row.completed_at) ?? asString(row.created_at),
+    createdAt: asString(row.created_at),
+  };
+}
+
+function mapPost(row: Row): PostRecord {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    source: asString(row.source, "demo") as DataSource,
+    externalPostId: asString(row.external_post_id),
+    authorIdentifier: asNullableString(row.author_identifier),
+    content: asString(row.content),
+    permalink: asNullableString(row.permalink),
+    publishedAt: asNullableString(row.published_at),
+    retrievedAt: asNullableString(row.retrieved_at),
+    createdAt: asString(row.created_at),
+  };
+}
+
+function mapRequirements(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function mapAnalysis(row: Row): LeadAnalysisRecord {
+  return {
+    id: asString(row.id),
+    postId: asString(row.post_id),
+    userId: asString(row.user_id),
+    isRelevant: asBoolean(row.is_relevant),
+    classification: asString(row.classification, "Not Relevant") as LeadCategory,
+    intent: asString(row.intent),
+    businessContext: asNullableString(row.business_context),
+    requirements: mapRequirements(row.requirements),
+    intentScore: asNumber(row.intent_score),
+    relevanceScore: asNumber(row.relevance_score),
+    specificityScore: asNumber(row.specificity_score),
+    opportunityScore: asNumber(row.opportunity_score),
+    score: asNumber(row.score),
+    priority: asString(row.priority, "Low") as Priority,
+    explanation: asString(row.explanation),
+    suggestedReply: asNullableString(row.suggested_reply),
+    modelProvider: asString(row.model_provider),
+    modelName: asNullableString(row.model_name),
+    promptVersion: asNullableString(row.prompt_version),
+    feedback:
+      row.feedback === "relevant" || row.feedback === "irrelevant"
+        ? (row.feedback as AnalysisFeedback)
+        : null,
+    createdAt: asString(row.created_at),
+  };
+}
+
+function mapLead(row: Row): LeadRecord {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    postId: asString(row.post_id),
+    analysisId: asString(row.analysis_id),
+    status: asString(row.status, "New") as LeadStatus,
+    notes: asString(row.notes),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapReply(row: Row): ReplySuggestionRecord {
+  return {
+    id: asString(row.id),
+    leadId: asString(row.lead_id),
+    userId: asString(row.user_id),
+    generatedContent: asString(row.generated_content),
+    modelProvider: asString(row.model_provider),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapLeadJoin(row: Row): LeadListItem | null {
+  const postRow = row.post;
+  const analysisRow = row.analysis;
+  if (
+    !postRow ||
+    typeof postRow !== "object" ||
+    !analysisRow ||
+    typeof analysisRow !== "object"
+  ) {
+    return null;
+  }
+  return {
+    ...mapLead(row),
+    post: mapPost(asRow(postRow)),
+    analysis: mapAnalysis(asRow(analysisRow)),
+  };
+}
+
+/** Supabase Postgres implementation. All queries run through RLS as the user. */
+export class SupabaseStore implements DataStore {
+  constructor(private readonly supabase: SupabaseServerClient) {}
+
+  async getUser(userId: string): Promise<User | null> {
+    const { data, error } = await this.supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load profile", error);
+    return data ? mapUser(asRow(data)) : null;
+  }
+
+  async updateUserFullName(
+    userId: string,
+    fullName: string,
+  ): Promise<User | null> {
+    const { data, error } = await this.supabase
+      .from("profiles")
+      .update({ full_name: fullName })
+      .eq("id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not update profile", error);
+    return data ? mapUser(asRow(data)) : null;
+  }
+
+  async getConnection(
+    userId: string,
+    provider: "threads",
+  ): Promise<ConnectedAccount | null> {
+    const { data, error } = await this.supabase
+      .from("connected_accounts")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("provider", provider)
+      .maybeSingle();
+    if (error) fail("Could not load connection", error);
+    return data ? mapConnection(asRow(data)) : null;
+  }
+
+  async saveConnection(input: SaveConnectionInput): Promise<ConnectedAccount> {
+    const { data, error } = await this.supabase
+      .from("connected_accounts")
+      .upsert(
+        {
+          user_id: input.userId,
+          provider: input.provider,
+          provider_user_id: input.providerUserId,
+          username: input.username,
+          access_token_encrypted: input.accessTokenEncrypted,
+          token_expires_at: input.tokenExpiresAt,
+          connection_status: "connected",
+        },
+        { onConflict: "user_id,provider" },
+      )
+      .select("*")
+      .single();
+    if (error) fail("Could not save connection", error);
+    return mapConnection(asRow(data));
+  }
+
+  async setConnectionStatus(
+    userId: string,
+    provider: "threads",
+    status: ConnectionStatus,
+  ): Promise<void> {
+    const { error } = await this.supabase
+      .from("connected_accounts")
+      .update({ connection_status: status })
+      .eq("user_id", userId)
+      .eq("provider", provider);
+    if (error) fail("Could not update connection", error);
+  }
+
+  async deleteConnection(userId: string, provider: "threads"): Promise<void> {
+    const { error } = await this.supabase
+      .from("connected_accounts")
+      .delete()
+      .eq("user_id", userId)
+      .eq("provider", provider);
+    if (error) fail("Could not delete connection", error);
+  }
+
+  async createSearchHistory(
+    input: CreateSearchHistoryInput,
+  ): Promise<SearchHistoryRecord> {
+    const completedAt = input.completedAt ?? new Date().toISOString();
+    const { data, error } = await this.supabase
+      .from("search_history")
+      .insert({
+        user_id: input.userId,
+        data_source: input.dataSource,
+        keyword: input.keyword,
+        parameters: input.parameters,
+        status: input.status,
+        result_count: input.resultCount,
+        error_message: input.errorMessage,
+        error_code: input.errorCode ?? null,
+        completed_at: completedAt,
+      })
+      .select("*")
+      .single();
+    if (error) fail("Could not save search history", error);
+    return mapSearchHistory(asRow(data));
+  }
+
+  async listSearchHistory(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<SearchHistoryRecord[]> {
+    const start = Math.max(0, offset);
+    const { data, error } = await this.supabase
+      .from("search_history")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .range(start, start + Math.max(1, limit) - 1);
+    if (error) fail("Could not load search history", error);
+    return asRows(data).map(mapSearchHistory);
+  }
+
+  async countSearchHistory(userId: string): Promise<number> {
+    const { count, error } = await this.supabase
+      .from("search_history")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    if (error) fail("Could not count search history", error);
+    return count ?? 0;
+  }
+
+  async getSearchHistory(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryRecord | null> {
+    const { data, error } = await this.supabase
+      .from("search_history")
+      .select("*")
+      .eq("id", historyId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load search history record", error);
+    return data ? mapSearchHistory(asRow(data)) : null;
+  }
+
+  async deleteSearchHistory(
+    userId: string,
+    historyId: string,
+  ): Promise<boolean> {
+    const { data, error } = await this.supabase
+      .from("search_history")
+      .delete()
+      .eq("id", historyId)
+      .eq("user_id", userId)
+      .select("id");
+    if (error) fail("Could not delete search history record", error);
+    return asRows(data).length > 0;
+  }
+
+  async upsertPost(input: UpsertPostInput): Promise<PostRecord> {
+    const { data, error } = await this.supabase
+      .from("posts")
+      .upsert(
+        {
+          user_id: input.userId,
+          source: input.source,
+          external_post_id: input.externalPostId,
+          author_identifier: input.authorIdentifier,
+          content: input.content,
+          permalink: input.permalink,
+          published_at: input.publishedAt,
+          retrieved_at: input.retrievedAt,
+        },
+        { onConflict: "user_id,source,external_post_id" },
+      )
+      .select("*")
+      .single();
+    if (error) fail("Could not save post", error);
+    return mapPost(asRow(data));
+  }
+
+  async getPost(userId: string, postId: string): Promise<PostRecord | null> {
+    const { data, error } = await this.supabase
+      .from("posts")
+      .select("*")
+      .eq("id", postId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load post", error);
+    return data ? mapPost(asRow(data)) : null;
+  }
+
+  async upsertAnalysis(
+    input: UpsertAnalysisInput,
+  ): Promise<LeadAnalysisRecord> {
+    const { data, error } = await this.supabase
+      .from("lead_analysis")
+      .upsert(
+        {
+          user_id: input.userId,
+          post_id: input.postId,
+          is_relevant: input.isRelevant,
+          classification: input.classification,
+          intent: input.intent,
+          business_context: input.businessContext,
+          requirements: input.requirements,
+          intent_score: input.intentScore,
+          relevance_score: input.relevanceScore,
+          specificity_score: input.specificityScore,
+          opportunity_score: input.opportunityScore,
+          score: input.score,
+          priority: input.priority,
+          explanation: input.explanation,
+          suggested_reply: input.suggestedReply,
+          model_provider: input.modelProvider,
+          model_name: input.modelName,
+          prompt_version: input.promptVersion,
+          feedback: null,
+        },
+        { onConflict: "post_id" },
+      )
+      .select("*")
+      .single();
+    if (error) fail("Could not save analysis", error);
+    return mapAnalysis(asRow(data));
+  }
+
+  async getAnalysis(
+    userId: string,
+    analysisId: string,
+  ): Promise<LeadAnalysisRecord | null> {
+    const { data, error } = await this.supabase
+      .from("lead_analysis")
+      .select("*")
+      .eq("id", analysisId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load analysis", error);
+    return data ? mapAnalysis(asRow(data)) : null;
+  }
+
+  async setAnalysisFeedback(
+    userId: string,
+    analysisId: string,
+    feedback: AnalysisFeedback,
+  ): Promise<LeadAnalysisRecord | null> {
+    const { data, error } = await this.supabase
+      .from("lead_analysis")
+      .update({ feedback })
+      .eq("id", analysisId)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not save feedback", error);
+    return data ? mapAnalysis(asRow(data)) : null;
+  }
+
+  async createLead(
+    userId: string,
+    postId: string,
+    analysisId: string,
+  ): Promise<LeadRecord> {
+    const { data, error } = await this.supabase
+      .from("leads")
+      .insert({
+        user_id: userId,
+        post_id: postId,
+        analysis_id: analysisId,
+        status: "New",
+        notes: "",
+      })
+      .select("*")
+      .single();
+    if (!error && data) return mapLead(asRow(data));
+    if (error?.code === "23505") {
+      const existing = await this.findLeadByPost(userId, postId);
+      if (existing) return existing;
+    }
+    fail("Could not save lead", error);
+  }
+
+  async findLeadByPost(
+    userId: string,
+    postId: string,
+  ): Promise<LeadRecord | null> {
+    const { data, error } = await this.supabase
+      .from("leads")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("post_id", postId)
+      .maybeSingle();
+    if (error) fail("Could not load lead", error);
+    return data ? mapLead(asRow(data)) : null;
+  }
+
+  async listLeads(userId: string): Promise<LeadListItem[]> {
+    const { data, error } = await this.supabase
+      .from("leads")
+      .select("*, post:posts(*), analysis:lead_analysis(*)")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) fail("Could not load leads", error);
+    const items: LeadListItem[] = [];
+    for (const row of asRows(data)) {
+      const mapped = mapLeadJoin(row);
+      if (mapped) items.push(mapped);
+    }
+    return items;
+  }
+
+  async getLeadDetail(
+    userId: string,
+    leadId: string,
+  ): Promise<LeadDetail | null> {
+    const { data, error } = await this.supabase
+      .from("leads")
+      .select("*, post:posts(*), analysis:lead_analysis(*)")
+      .eq("id", leadId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load lead", error);
+    if (!data) return null;
+    const base = mapLeadJoin(asRow(data));
+    if (!base) return null;
+
+    const { data: replyRows, error: replyError } = await this.supabase
+      .from("reply_suggestions")
+      .select("*")
+      .eq("lead_id", leadId)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+    if (replyError) fail("Could not load replies", replyError);
+
+    return {
+      ...base,
+      replies: asRows(replyRows).map(mapReply),
+    };
+  }
+
+  async updateLead(
+    userId: string,
+    leadId: string,
+    patch: { status?: LeadStatus; notes?: string },
+  ): Promise<LeadRecord | null> {
+    const update: Record<string, unknown> = {};
+    if (patch.status !== undefined) update.status = patch.status;
+    if (patch.notes !== undefined) update.notes = patch.notes;
+    const { data, error } = await this.supabase
+      .from("leads")
+      .update(update)
+      .eq("id", leadId)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not update lead", error);
+    return data ? mapLead(asRow(data)) : null;
+  }
+
+  async deleteLead(userId: string, leadId: string): Promise<boolean> {
+    const { data, error } = await this.supabase
+      .from("leads")
+      .delete()
+      .eq("id", leadId)
+      .eq("user_id", userId)
+      .select("id");
+    if (error) fail("Could not delete lead", error);
+    return asRows(data).length > 0;
+  }
+
+  async createReply(input: CreateReplyInput): Promise<ReplySuggestionRecord> {
+    const { data, error } = await this.supabase
+      .from("reply_suggestions")
+      .insert({
+        lead_id: input.leadId,
+        user_id: input.userId,
+        generated_content: input.generatedContent,
+        model_provider: input.modelProvider,
+      })
+      .select("*")
+      .single();
+    if (error) fail("Could not save reply draft", error);
+    return mapReply(asRow(data));
+  }
+
+  async updateReply(
+    userId: string,
+    replyId: string,
+    content: string,
+  ): Promise<ReplySuggestionRecord | null> {
+    const { data, error } = await this.supabase
+      .from("reply_suggestions")
+      .update({ generated_content: content })
+      .eq("id", replyId)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not update reply draft", error);
+    return data ? mapReply(asRow(data)) : null;
+  }
+
+  async getReply(
+    userId: string,
+    replyId: string,
+  ): Promise<ReplySuggestionRecord | null> {
+    const { data, error } = await this.supabase
+      .from("reply_suggestions")
+      .select("*")
+      .eq("id", replyId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load reply draft", error);
+    return data ? mapReply(asRow(data)) : null;
+  }
+
+  async deleteWorkspaceData(userId: string): Promise<void> {
+    const steps: Array<{
+      table: string;
+      label: string;
+    }> = [
+      { table: "reply_suggestions", label: "reply drafts" },
+      { table: "leads", label: "leads" },
+      { table: "lead_analysis", label: "analyses" },
+      { table: "posts", label: "posts" },
+      { table: "search_history", label: "search history" },
+      { table: "connected_accounts", label: "connections" },
+    ];
+    for (const step of steps) {
+      const { error } = await this.supabase
+        .from(step.table)
+        .delete()
+        .eq("user_id", userId);
+      if (error) fail(`Could not delete ${step.label}`, error);
+    }
+  }
+}

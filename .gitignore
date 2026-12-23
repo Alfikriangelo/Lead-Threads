@@ -24,5 +24,9 @@ Thumbs.db
 
 # verification artifacts
 /screenshots
+/shots
 /test-results
 /playwright-report
+
+# local demo database
+/.data/

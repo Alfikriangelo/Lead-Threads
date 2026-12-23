@@ -10,7 +10,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.7,
     },
     {
-      url: `${SITE_URL}/policy`,
+      url: `${SITE_URL}/privacy-policy`,
       lastModified: new Date(POLICY_LAST_UPDATED),
       changeFrequency: "yearly",
       priority: 0.8,

@@ -1,0 +1,155 @@
+/* --------------------------------------------------------------------------
+   Product UI styles (auth + workspace). Route-scoped: only loaded for
+   app/(product) routes, so the landing page and policy page keep their own
+   CSS Modules and zero extra weight.
+
+   Tailwind v4 theme + utilities only: preflight is intentionally skipped so
+   it cannot clobber the landing/policy typography. A small scoped base layer
+   below resets the elements the app uses.
+   -------------------------------------------------------------------------- */
+
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "../../components/app";
+@source "../**/*.{ts,tsx}";
+
+@theme {
+  --color-paper: #f4f5f8;
+  --color-surface: #ffffff;
+  --color-ink: #0b0e22;
+  --color-body: #3a3f55;
+  --color-muted: #5d6379;
+  --color-line: #dde0e8;
+  --color-line-strong: #c9cedc;
+  --color-accent: #4a3bd0;
+  --color-accent-dark: #3426b3;
+  --color-accent-soft: #edebfa;
+  --color-accent-line: #d3cef2;
+  --color-positive: #0f7a52;
+  --color-positive-soft: #e5f6ee;
+  --color-warning: #8a5209;
+  --color-warning-soft: #fdf1dc;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-sidebar: #0b0e22;
+  --color-sidebar-muted: #a3a4c0;
+  --color-violet: #a596ff;
+
+  --font-display: "Space Grotesk Variable", var(--font-geist-sans), ui-sans-serif,
+    system-ui, sans-serif;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Consolas,
+    monospace;
+
+  --radius-card: 16px;
+  --radius-control: 10px;
+
+  --shadow-card: 0 1px 2px rgba(11, 14, 34, 0.04),
+    0 10px 28px -20px rgba(11, 14, 34, 0.22);
+  --shadow-pop: 0 2px 6px rgba(11, 14, 34, 0.06),
+    0 18px 40px -24px rgba(11, 14, 34, 0.35);
+}
+
+/* Match the browser chrome / overscroll color to the light product theme. */
+html:has(.app-product),
+html:has(.app-product) body {
+  color-scheme: light;
+  background: #f4f5f8;
+  color: #0b0e22;
+}
+
+.app-product {
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+}
+
+.app-product :focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.app-product ::selection {
+  background: #d6d1f5;
+  color: #0c0f24;
+}
+
+@layer base {
+  .app-product h1,
+  .app-product h2,
+  .app-product h3,
+  .app-product h4,
+  .app-product p,
+  .app-product ul,
+  .app-product ol,
+  .app-product dl,
+  .app-product dd,
+  .app-product figure,
+  .app-product blockquote {
+    margin: 0;
+  }
+
+  .app-product ul,
+  .app-product ol {
+    padding: 0;
+    list-style: none;
+  }
+
+  .app-product a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .app-product button,
+  .app-product input,
+  .app-product select,
+  .app-product textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  .app-product button {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  .app-product button:disabled {
+    cursor: not-allowed;
+  }
+
+  .app-product input,
+  .app-product select,
+  .app-product textarea {
+    background-color: #ffffff;
+  }
+
+  .app-product textarea {
+    resize: vertical;
+  }
+
+  .app-product table {
+    border-collapse: collapse;
+  }
+}
+
+/* Thin, theme-colored scrollbars inside the workspace. */
+.app-product .scroll-slim {
+  scrollbar-width: thin;
+  scrollbar-color: #c9cedc transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-product *,
+  .app-product *::before,
+  .app-product *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

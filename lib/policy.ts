@@ -1,6 +1,7 @@
 /**
- * Table of contents for /policy. Section order follows section 5 of the
- * Privacy Policy PRD (5.2 through 5.11). Keep ids in sync with app/policy/page.tsx.
+ * Table of contents for /privacy-policy. Section order follows section 5 of the
+ * Privacy Policy PRD (5.2 through 5.11). Keep ids in sync with
+ * components/PolicyContent.tsx.
  */
 export type PolicySection = {
   id: string;

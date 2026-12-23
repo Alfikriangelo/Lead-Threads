@@ -65,7 +65,9 @@ html:has([data-page="policy"]) body {
   background: #f4f5f8;
 }
 
-a {
+/* Unlayered global rules beat layered Tailwind utilities, so keep this reset
+   away from product anchors (button-style links rely on text-* utilities). */
+a:not(.app-product a) {
   color: inherit;
 }
 

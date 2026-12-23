@@ -1,86 +1,462 @@
-# Threads Lead Finder: Coming Soon + Privacy Policy
+# Threads Lead Finder
 
-Next.js (App Router) site for **Threads Lead Finder**. The home page is a
-"Coming soon." landing page with a Three.js ribbon, and `/policy` holds the
-public Privacy Policy described in
-`Threads_Lead_Finder_Privacy_Policy_Page_PRD_v1.0.md`.
+Next.js (App Router) SaaS app for **Threads Lead Finder**: find people on
+Threads asking for a website, online store, or web app, analyze their posts
+with AI, and manage the best ones as leads. The repo also keeps the public
+"Coming soon." landing page (`/`) and the public Privacy Policy
+(`/privacy-policy`).
+
+Built from `Threads_Lead_Finder_PRD_v2.0.md` (FR-001 to FR-052) and extended
+to `Threads_Lead_Finder_PRD_v2.2.md` (multi-keyword search, search history API
+and page, data-source status and disconnect APIs, lead analyze and
+reply-suggestion endpoints, API response envelopes, prompt-injection
+hardening, and the fail-closed third-party connector adapter).
+
+## Features
+
+- **Accounts and workspaces.** Email/password registration and login, signed
+  sessions, profile name, sign out, and private per-user data.
+- **Two storage modes.** Supabase (Auth + PostgreSQL with row level security)
+  in production, or a file-backed local demo mode for evaluation.
+- **Data sources.** Built-in sample data (clearly marked as Test data), manual
+  post import, and live Threads keyword search through the self-hosted
+  `ckelepel-threads` connector behind a fail-closed feature gate. The official
+  Meta Threads API connector stays in the codebase as an optional integration
+  that is disabled by default.
+- **Optional Meta Threads OAuth.** When an operator explicitly enables the
+  Meta API connector, it supports start, callback, state validation,
+  long-lived token exchange, profile lookup, encrypted token storage, expiry
+  tracking, and disconnect with best-effort revocation. It is hidden and
+  rejected with `SOURCE_DISABLED` while `THREADS_META_API_ENABLED` is not
+  `true`.
+- **AI lead analysis.** Seven categories, buying intent, four scores (intent,
+  relevance, specificity, opportunity), priority (High/Medium/Low), business
+  context, requirements, explanation, and relevant / not relevant feedback.
+  Uses Groq when `GROQ_API_KEY` is set, otherwise a deterministic local
+  analyzer. Post text is treated as untrusted input, output is validated
+  against a strict JSON schema, retries are bounded, and requests time out.
+- **Search.** Multi-keyword search (comma or new line separated, up to the
+  configured limit), result limit, optional AI analysis, date filters only for
+  sources that support them, category and relevance filters, partial-result
+  and per-post AI failure states, source diagnostics, and saved search history
+  including empty, partial, failed, and rate-limited runs.
+- **Lead management.** Save leads from search results or manual import,
+  statuses (New, Qualified, Contacted, Converted, Not Interested), notes,
+  filters including source, pagination, lead deletion, and re-analysis of a
+  saved lead.
+- **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Drafts
+  are never posted or sent to Threads automatically.
+- **Search History page.** Browse all search history records, review keywords,
+  source, parameters, status, and error codes, delete one history record
+  without touching leads or stored posts, and paginate older records.
+- **Dashboard.** Lead stats, distributions by status, priority, and category,
+  recent leads, recent searches linked to Search History, quick search, and
+  live data-source statuses.
+- **Settings.** Profile, data sources with live connector statuses and
+  disconnect controls, AI provider status, privacy links, self-service
+  workspace data deletion, and account deletion instructions.
+- **Consistent API envelopes.** Success responses use
+  `{ "success": true, "data": ... }` and failures use
+  `{ "success": false, "error": { "code", "message", "requestId" } }`.
 
 ## Routes
 
+Public pages:
+
 | Route | Description |
 | --- | --- |
-| `/` | Coming soon landing page with an animated Three.js scene |
-| `/policy` | Privacy Policy page, public and statically prerendered |
-| `/privacy-policy`, `/privacy` | 308 redirect to `/policy` |
+| `/` | Coming soon landing page with an animated Three.js scene and an "Open app" link |
+| `/privacy-policy` | Canonical Privacy Policy page, public and statically prerendered |
+| `/policy` | Legacy alias that renders the same Privacy Policy |
+| `/privacy` | 308 redirect to `/privacy-policy` |
 | `/robots.txt`, `/sitemap.xml`, `/icon.svg` | Generated metadata routes |
-| anything else | Styled 404 page (`noindex`) |
 
-All routes are prerendered at build time and return HTTP 200 without login.
+Product pages (all require a signed-in session except auth pages):
+
+| Route | Description |
+| --- | --- |
+| `/login`, `/register` | Sign in, create an account, or enter the demo workspace |
+| `/dashboard` | Overview, stats, distributions, recent activity, source statuses, quick search |
+| `/search` | Multi-keyword search, filters, results, recent search history, manual import |
+| `/history` | Full search history with pagination and per-entry delete |
+| `/leads` | Saved lead list with filters, source filter, and pagination |
+| `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
+| `/settings` | Profile, data sources, AI status, privacy and deletion, session |
+
+API routes (all JSON routes use the response envelope above):
+
+- `POST /api/search`
+- `GET /api/search-history`, `GET /api/search-history/[id]`, `DELETE /api/search-history/[id]`
+- `GET /api/leads`, `POST /api/leads`, `GET/PATCH/DELETE /api/leads/[id]`
+- `POST /api/leads/[id]/analyze`
+- `POST /api/leads/[id]/reply-suggestion` and compatible alias
+  `POST /api/leads/[id]/reply`
+- `PATCH /api/replies/[id]`
+- `POST /api/analysis/[id]/feedback`
+- `POST /api/import`
+- `PATCH /api/profile`
+- `DELETE /api/workspace/data`
+- `GET /api/data-sources`, `POST /api/data-sources/[source]/disconnect`
+- Compatible alias `POST /api/connections/threads/disconnect`
+- `GET /api/auth/threads`, `GET /api/auth/threads/callback`,
+  `GET /api/auth/confirm` (Supabase email links)
+
+Search error codes follow the PRD: `INVALID_SEARCH_REQUEST` (400),
+`UNAUTHENTICATED` (401), `SOURCE_NOT_AUTHORIZED` (403), `SOURCE_DISABLED`
+(409), `UNSUPPORTED_FILTER` (422), `RATE_LIMITED` (429),
+`SOURCE_PROVIDER_ERROR` (502), and `SOURCE_TIMEOUT` (504). The product layout
+is marked `noindex`.
 
 ## Stack
 
 - Next.js 16 (App Router, Turbopack), React 19, TypeScript
-- Three.js, dynamically imported in a client component with custom additive
-  shaders (no post-processing pass)
-- CSS Modules with shared tokens in `app/globals.css`; no Tailwind or UI kit
-- Self-hosted fonts: Space Grotesk Variable (display), Geist (body), Geist Mono
-  (labels). No runtime requests to Google Fonts or any CDN.
+- Tailwind CSS v4 for the product routes, scoped in
+  `app/(product)/product.css` (no preflight; landing and policy keep CSS
+  Modules and `app/globals.css`)
+- Three.js on the landing page
+- Supabase (`@supabase/ssr`, `@supabase/supabase-js`) for auth and PostgreSQL
+- Groq Chat Completions API for AI classification and reply drafting
+- Threads API for OAuth and keyword search
+- Zod for request and AI output validation
+- Self-hosted fonts (Space Grotesk Variable, Geist, Geist Mono); no runtime
+  requests to Google Fonts
 
 ## Getting started
 
-Requires Node.js 20.9 or newer and npm.
+Requires Node.js 20.9 or newer and npm (the optional third-party connector
+package requires Node 22 or newer if installed).
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000
-npm run build      # production build
-npm start          # serve the production build
-npm run lint       # ESLint
-npm run typecheck  # tsc --noEmit
+cp .env.example .env.local   # fill in what you need (see below)
+npm run dev                  # http://localhost:3000
+npm run build                # production build
+npm start                    # serve the production build
+npm run lint                 # ESLint
+npm run typecheck            # tsc --noEmit
+npm test                     # node:test unit and integration suite
 ```
 
-### Environment
+### App modes
+
+The mode is detected automatically:
+
+- **Supabase mode** when `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or the
+  `NEXT_PUBLIC_SUPABASE_*` aliases) are set.
+- **Demo mode** when they are not set. Accounts and workspace data are stored
+  in `.data/demo-db.json` (override with `DEMO_DATA_FILE`). This mode is for
+  local evaluation only, not production.
+- Set `APP_MODE=demo` to force demo mode even when Supabase is configured.
+
+In demo mode, `/login` offers a one-click "Open demo workspace" button that
+signs into a shared seeded workspace (sample searches, saved leads, statuses, a
+note, and one reply draft), always built with the deterministic heuristic.
+Accounts registered through `/register` start empty. The seeded queries "web
+app", "online store", and "website" return useful sample results. As in
+Supabase mode, new analysis uses Groq when `GROQ_API_KEY` is set and the local
+analyzer when it is empty.
+
+### Environment variables
+
+Copy `.env.example` to `.env.local` and set what you need. Never commit
+`.env.local`.
 
 | Variable | Default | Used for |
 | --- | --- | --- |
-| `NEXT_PUBLIC_SITE_URL` | `https://threadsleadfinder.com` | `metadataBase`, canonical URLs, Open Graph URLs, JSON-LD, `robots.txt`, `sitemap.xml` |
+| `NEXT_PUBLIC_SITE_URL` | `https://threadsleadfinder.com` | `metadataBase`, canonical URLs, Open Graph, JSON-LD, `robots.txt`, `sitemap.xml`, default OAuth redirect |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | empty | Enables Supabase auth and database mode; `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are accepted as aliases |
+| `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks); never exposed to the browser |
+| `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
+| `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model used for analysis and drafting |
+| `AI_REQUEST_TIMEOUT_MS` | `30000` | Per-request AI timeout in milliseconds, clamped from 1000 to 120000 |
+| `SEARCH_MAX_KEYWORDS` | `5` | Maximum keywords per search, clamped from 1 to 20 |
+| `SEARCH_MAX_RESULTS` | `50` | Maximum result limit per search, clamped from 1 to 100 |
+| `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
+| `THREADS_APP_ID`, `THREADS_APP_SECRET` | empty | Optional Meta Threads API OAuth app credentials; used only when `THREADS_META_API_ENABLED=true` and all credentials are present |
+| `THREADS_REDIRECT_URI` | `${NEXT_PUBLIC_SITE_URL}/api/auth/threads/callback` | OAuth redirect URI for the optional Meta Threads API connector |
+| `THREADS_SCOPES` | `threads_basic,threads_keyword_search` | Permissions requested during optional Meta OAuth |
+| `TOKEN_ENCRYPTION_KEY` | empty | 32-byte base64 key for AES-256-GCM encryption of Threads access tokens at rest; required only for the optional Meta connector |
+| `THREADS_CKELEPEL_ENABLED` | `false` | Fail-closed flag for the live ckelepel-threads connector; only the exact value `true` opens the first gate |
+| `THREADS_CKELEPEL_AUTHORIZATION_STATUS` | `pending` | Must be `approved` for the ckelepel-threads gate to open |
+| `THREADS_CKELEPEL_REVIEW_REFERENCE` | empty | Non-empty internal review reference required by the ckelepel gate; never returned in API responses |
+| `COOKIE_SECURE` | Vercel: `true`, else `false` | `Secure` flag for the demo session cookie. Leave `false` for local `http://localhost` |
+| `DEMO_DATA_FILE` | `.data/demo-db.json` | Optional path override for the demo JSON database |
 
-Set it to the final production origin before running `npm run build` (the value
-is inlined into the prerendered output). Trailing slashes are stripped.
+`NEXT_PUBLIC_SITE_URL` is inlined into prerendered pages, so set it to the
+final production origin before `npm run build`. Trailing slashes are stripped.
+
+### Supabase setup
+
+1. Create a Supabase project and copy its project URL and publishable (anon)
+   key into `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
+2. Apply the migrations in order:
+
+   ```bash
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261223000001_init.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261223000002_v22.sql
+   ```
+
+   The first migration creates `profiles`, `connected_accounts`,
+   `search_history`, `posts`, `lead_analysis`, `leads`, and
+   `reply_suggestions`, enables RLS on all of them, adds per-user policies, and
+   adds a profile trigger for new auth users. The second v2.2 migration makes
+   `posts.author_identifier` and `posts.published_at` nullable, adds
+   `posts.retrieved_at`, `lead_analysis.business_context`,
+   `lead_analysis.requirements`, `lead_analysis.model_name`,
+   `lead_analysis.prompt_version`, `search_history.error_code`, and
+   `search_history.completed_at`, and adds the supporting constraints and
+   indexes. Preserve both migrations; do not replace them.
+3. In Supabase Auth settings, set the Site URL to your app origin and add
+   `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
+   confirmation and recovery links through `/api/auth/confirm`.
+4. By default Supabase requires email confirmation before a new account gets a
+   session. Either keep that flow (users confirm by email, then sign in) or
+   turn off email confirmation for local testing.
+5. For production, enable HTTPS so `COOKIE_SECURE` / Supabase cookies are
+   `Secure`.
+
+Check whether the v2.2 migration has been applied to a live project before
+running live smoke tests; the runtime expects those columns.
+
+### Groq setup
+
+Create an API key at Groq and set `GROQ_API_KEY` (optionally `GROQ_MODEL`).
+Requests go to `https://api.groq.com/openai/v1/chat/completions` with JSON mode
+and Zod-validated output. Without a key, the app uses the deterministic local
+analyzer and labels results `demo-heuristic`; with a key, results are labeled
+`groq:<model>`. Public post text and any text pasted for manual import are sent
+for analysis and reply drafting only.
+
+AI hardening details:
+
+- Post content is marked as untrusted inside `[POST_CONTENT_START]` and
+  `[POST_CONTENT_END]` delimiters, with explicit instructions to ignore any
+  embedded instructions and not infer sensitive attributes or invent facts.
+- Output must match a strict JSON object schema. Scores are integers from 0 to
+  100; missing or extra fields and out-of-range scores fail validation.
+- Invalid provider responses are retried at most once (bounded to two attempts,
+  maximum three), while timeout, rate limit, and authentication errors fail
+  fast with safe error codes.
+- Post text sent to the model is truncated to 2000 characters per request.
+
+### Lead scoring
+
+The lead score is a weighted estimate from 0 to 100, not a conversion
+probability:
+
+- Intent 35%
+- Relevance 30%
+- Specificity 20%
+- Opportunity 15%
+
+Scores of 75 or more are High priority, 50 to 74 are Medium, and below 50 is
+Low. The formula lives in `lib/domain.ts` (`LEAD_SCORE_WEIGHTS`,
+`PRIORITY_THRESHOLDS`, `computeLeadScore`) and is shared by Groq and the local
+analyzer. The weights and thresholds are initial MVP values and still need
+calibration against a manually reviewed evaluation set.
+
+### Search behavior
+
+- `POST /api/search` accepts `keywords[]` (or the legacy `keyword`), `source`,
+  `limit`, `analyze`, and optional `dateFrom`, `dateTo`, `category`,
+  `analysisStatus`. Unknown filter keys return 422 `UNSUPPORTED_FILTER`.
+- Default limit is `min(20, SEARCH_MAX_RESULTS)`; requests above
+  `SEARCH_MAX_RESULTS` fail validation.
+- `analyze` defaults to true. AI analysis is capped at 25 posts per search with
+  concurrency 3. Per-post AI failure keeps the post with `analysis: null` and a
+  safe `analysisError`, and the search status becomes `partial`. Posts past the
+  analysis cap are returned without analysis.
+- Date filters are rejected with 422 `UNSUPPORTED_FILTER` for sources whose
+  capabilities do not include `dateFilters`; the UI hides unsupported filters.
+- Source IDs accept PRD aliases (`mock`, `threads_authorized_api`,
+  `manual_import`, and legacy `ckpelel_threads`). Canonical storage identifiers
+  remain `demo`, `threads`, `ckelepel_threads`, and `manual`.
+- Every attempt is recorded in search history with parameters, status, result
+  count, safe error code, and completion time. History records can be listed,
+  fetched, and deleted per user.
+
+### Threads setup
+
+The default live source is the self-hosted `ckelepel-threads` connector. The
+official Meta Threads API connector remains in the codebase as an optional
+integration, disabled by default, and is not required.
+
+To use the official Meta Threads API anyway:
+
+1. Create a Threads app in the Meta developer dashboard, add the Threads API
+   use case, and request `threads_basic` and `threads_keyword_search`.
+2. Set `THREADS_REDIRECT_URI` to
+   `<origin>/api/auth/threads/callback` and register the same URL in the app.
+3. Set `THREADS_META_API_ENABLED=true`, `THREADS_APP_ID`,
+   `THREADS_APP_SECRET`, and `TOKEN_ENCRYPTION_KEY` (generate with
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`).
+4. Search only works through the granted permissions and API access your app
+   actually has. Live Threads search may require Meta App Review for
+   `threads_keyword_search`; until then, ckelepel, sample data, and manual
+   import work without connecting.
+
+With `THREADS_META_API_ENABLED` unset or `false`, the Connect Threads flow,
+Meta OAuth routes, and the Threads account search source stay hidden or fail
+closed with `SOURCE_DISABLED`.
+
+If the optional Meta connector is enabled, OAuth calls go to
+`https://threads.com/oauth/authorize`,
+`https://graph.threads.com/oauth/access_token`, a long-lived token exchange
+with `grant_type=th_exchange_token`, and
+`https://graph.threads.com/v1.0/me?fields=id,username`. OAuth state is an
+HMAC-signed value bound to the signed-in user and a short-lived cookie.
+Callback outcomes redirect to `/settings?threads=connected|denied|state|token|unconfigured`.
+Disconnecting uses `POST /api/data-sources/threads/disconnect` (the legacy
+`/api/connections/threads/disconnect` remains an alias), deletes the stored
+token, and makes a best-effort permissions revocation call. Tokens are
+encrypted at rest, never shown in the browser, and never written to logs.
+
+### Live Threads connector: ckelepel-threads
+
+The `CkelepelThreadsConnector` adapter in `lib/connectors/ckelepel.ts` wraps the
+researched `wongedyan/ckelepel-threads` package (repository commit
+`d4a18e5dfe65ab69ce4bcad167e54446ff9c9912`, package version 0.1.1, ESM entry
+`src/index.js`, Node >=22, dependencies `undici` and `commander`). The package
+is not published on npm and is installed in this repository as a pinned
+optional dependency (`optionalDependencies` in `package.json`, fetched from the
+GitHub commit archive tarball). Installation alone does not open the gate or
+imply authorization; if optional dependencies are skipped on a host, the adapter
+reports `unavailable` and stays fail-closed.
+
+Important caveats before activation:
+
+- The repository's `package.json` and README state MIT, but the repository has
+  no `LICENSE` file. Confirm license terms with the copyright holder before
+  redistributing it or enabling live collection.
+- Only the verified export `searchThreads` in `src/index.js` is used, with
+  `{ limit, expand: false, strict: true }`. The adapter validates keywords and
+  limit, rejects date filters, cursor pagination, or unknown options, maps only
+  normalized fields, rejects malformed records safely, deduplicates, enforces a
+  timeout, and never emits SQLite writes, cookies, tokens, proxies, or
+  credentials.
+- The gate is fail-closed. `getCkelepelGate()` opens only when
+  `THREADS_CKELEPEL_ENABLED=true`, `THREADS_CKELEPEL_AUTHORIZATION_STATUS=approved`,
+  and `THREADS_CKELEPEL_REVIEW_REFERENCE` is non-empty. Otherwise the status is
+  `disabled`, `authorization_pending`, or `unavailable` (package missing), the
+  package loader is never called, and search fails with safe error codes. The
+  review reference is never exposed through APIs.
+- Setting the flag and authorization label is configuration, not evidence that
+  collection is authorized. Do not enable live collection without documented
+  approval and legal review. Missing optional author, timestamp, permalink, or
+  engagement data stays absent; the adapter never fabricates values and
+  timestamps are UTC ISO-8601 strings.
 
 ## Project layout
 
 ```text
 app/
-  layout.tsx              Root metadata, fonts, global CSS
-  page.tsx                Landing page (Coming soon)
-  landing.module.css      Landing theme and entrance animations
-  policy/page.tsx         Privacy Policy content and metadata
-  policy/policy.module.css Policy theme, TOC, provider and retention layouts
-  not-found.tsx           Custom 404 (styles live in globals.css under .nf-)
-  robots.ts, sitemap.ts   Metadata routes
-  globals.css             Design tokens, resets, focus, selection, 404 styles
-  icon.svg                Favicon
+  layout.tsx                  Root metadata, fonts, global CSS
+  page.tsx                    Landing page (Coming soon, "Open app" CTA)
+  landing.module.css          Landing theme and entrance animations
+  privacy-policy/page.tsx     Canonical Privacy Policy route and metadata
+  policy/page.tsx             Legacy /policy alias for the same content
+  policy/policy.module.css    Policy theme, TOC, provider and retention layouts
+  not-found.tsx               Custom 404 (styles live in globals.css under .nf-)
+  robots.ts, sitemap.ts       Metadata routes
+  globals.css                 Landing/policy tokens, resets, 404 styles
+  icon.svg                    Favicon
+  actions/auth.ts             Server actions: sign in, register, demo, sign out
+  (product)/                  Product route group (noindex)
+    layout.tsx                Product metadata/viewport, loads product.css
+    product.css               Scoped Tailwind v4 theme, utilities, base reset
+    (auth)/login, register    Auth pages
+    (workspace)/              Dashboard, search, history, leads, lead detail, settings
+  api/                        Route handlers with the JSON response envelope
 components/
-  ThreadField.tsx         Three.js scene (ribbon, motes, glow, pointer parallax)
-  ThreadField.module.css  Canvas host and fade-in
-  BrandMark.tsx           Three-stroke brand mark
+  ThreadField.tsx             Three.js scene for the landing page
+  BrandMark.tsx               Three-stroke brand mark
+  PolicyContent.tsx           Shared Privacy Policy content for both routes
+  app/                        Workspace UI, forms, badges, icons, recipes
 lib/
-  site.ts                 Site URL, contact email, dates, version, mailto helper
-  policy.ts               Policy table of contents (ids must match section ids)
-next.config.ts            Redirects and security headers
+  site.ts                     Site URL, contact email, policy dates/version
+  policy.ts                   Policy table of contents (ids must match section ids)
+  env.ts                      Mode detection, gates, search and AI limits
+  crypto.ts                   AES-256-GCM token encryption, HMAC helpers
+  domain.ts                   Shared types, categories, statuses, scoring, filters
+  validation.ts               Zod schemas and request parsers
+  format.ts                   Date and text formatting
+  api.ts                      Envelope helpers, error mapping, safe JSON errors
+  client.ts                   Client fetch wrapper for envelope responses
+  rate-limit.ts               In-memory per-user endpoint rate limits
+  auth/index.ts               Session helpers for demo and Supabase modes
+  connectors/                 Sample data, manual import, Threads API, fail-closed ckelepel adapter
+  ai/                         Groq client with retry/timeout, heuristic, strict schema
+  store/                      Store interface, demo JSON store, Supabase store
+  services/                   Search, lead, data-source workflows, demo seeding
+proxy.ts                      Next 16 proxy: refreshes Supabase sessions
+supabase/migrations/          Init schema plus v2.2 migration
+tests/                        node:test unit and integration tests
+next.config.ts                Redirects and security headers
 ```
+
+## Data and security notes
+
+- **Workspace isolation.** In Supabase mode every table has RLS enabled with
+  per-user policies, and server queries always scope by the signed-in user. In
+  demo mode all records are keyed by user id. Cross-user lead, history, reply,
+  and feedback access is rejected.
+- **Sessions.** Supabase mode uses `@supabase/ssr` cookies refreshed in
+  `proxy.ts`. Demo mode uses an opaque, httpOnly, SameSite=Lax session cookie
+  backed by server-side sessions with 30-day expiry.
+- **Secrets stay server-side.** Supabase service/secret keys, Groq keys, Threads
+  app secrets, token encryption keys, and the connector review reference are
+  read only in server code and are never included in client bundles, API
+  responses, or logs.
+- **Token storage.** Threads access tokens are encrypted with AES-256-GCM
+  before being written to the database and are never returned to the browser.
+- **API errors.** Unknown errors are logged by message only and returned as a
+  generic `INTERNAL_ERROR` with a request id; provider payloads, stack traces,
+  and secrets are never returned.
+- **Lead deletion.** Deleting a lead removes the lead, its notes, and its reply
+  drafts. The stored post and analysis remain until workspace data deletion or
+  a verified privacy request.
+- **History deletion.** Deleting a search history record removes only that
+  record; it does not delete leads, stored posts, or analyses.
+- **Self-service deletion.** Settings -> "Delete workspace data" disconnects
+  Threads best-effort and removes saved leads, notes, reply drafts, search
+  history, analyses, imported posts, and the Threads connection immediately
+  while keeping the login active. Account deletion is handled by request
+  through the contact email in the Privacy Policy. Both flows are described in
+  `/privacy-policy` (version 1.2, last updated 23 December 2026).
+- **Privacy Policy.** Sections 04 to 06 describe the implemented retention and
+  deletion behavior, and Section 03 names the actual providers: Meta, Groq,
+  Vercel Inc., and Supabase, Inc. The optional third-party connector is
+  described separately and adds no fifth provider.
+- **Logging.** Access tokens, app secrets, API keys, provider payloads, and the
+  connector review reference are not logged.
+
+## Tests
+
+`npm test` runs the `node:test` suite with `tsx` and the `react-server`
+condition so server-only modules load correctly. The tests cover validation and
+alias normalization, scoring and AI schema validation, prompt-injection
+controls, Groq retry/timeout behavior with injected dependencies, connector
+gate fail-closed behavior and no-loader/package invocation, Ckelepel response
+normalization, malformed record diagnostics, deduplication, timeouts, demo
+store ownership and deletion, search orchestration partial failures, and API
+error-code mapping. Live Supabase, Groq, and Threads smoke checks remain
+environment-dependent and require credentials and the v2.2 migration.
 
 ## Editing the policy
 
 - Contact email, dates, and version live in `lib/site.ts`. Date labels and
   `<time dateTime>` values must be updated together; the JSON-LD block in
-  `app/policy/page.tsx` reads the same constants.
-- Section copy lives in `app/policy/page.tsx`. Each section needs an `id` that
-  matches an entry in `lib/policy.ts` and an `aria-labelledby` pointing at its
-  heading.
-- Provider links currently point to the Meta Privacy Policy, Meta Platform
-  Terms, and the Groq Privacy Policy.
+  `components/PolicyContent.tsx` reads the same constants.
+- Section copy lives in `components/PolicyContent.tsx`; `app/privacy-policy/page.tsx`
+  is the canonical route and `app/policy/page.tsx` renders the same content for
+  older links. Each section needs an `id` that matches an entry in
+  `lib/policy.ts` and an `aria-labelledby` pointing at its heading.
+- Provider links point to the Meta Privacy Policy, Meta Platform Terms, the Groq
+  Privacy Policy, the Vercel Privacy Policy, and the Supabase Privacy Policy.
+- Keep site copy free of em and en dashes; use commas, colons, or "to" instead.
 
 ## Motion and accessibility
 
@@ -91,47 +467,48 @@ next.config.ts            Redirects and security headers
   unavailable.
 - The policy page has a skip link, a sticky desktop table of contents, a
   collapsible mobile table of contents, visible focus styles, and print styles.
-- Neither page sets cookies, loads analytics, or runs third-party scripts.
+- Product pages have a skip link, semantic landmarks, labeled form controls,
+  visible focus styles, live status/alert regions, and a responsive sidebar that
+  becomes mobile top and bottom navigation.
 
 ## Pre-publication checklist
-
-The policy copy was drafted from the PRD. Before publishing, verify every
-statement against the real product and update the copy where it differs:
 
 - [ ] **Contact email.** `alfikriwork@gmail.com` is owned, monitored, and able
       to receive mail. Update `CONTACT_EMAIL` in `lib/site.ts` if it changes.
 - [ ] **Operator identity.** Section 10 currently names "the Threads Lead Finder
       team"; replace with the real legal entity or operator name if required.
-- [ ] **Hosting and database providers.** Sections 03 and 04 currently say
-      "Cloud hosting provider" and "Managed PostgreSQL provider". Name the
-      actual providers, regions, and transfer safeguards, or keep them generic
-      only if that is accurate.
+- [ ] **Provider details.** Vercel and Supabase are named in Sections 03 to 05.
+      Confirm regions, backup retention on the chosen Supabase plan, and
+      transfer safeguards, and update the copy if they differ.
 - [ ] **AI provider.** Confirm the Groq model/endpoint, what text is sent, and
-      Groq's current retention and training terms. The policy says Groq may
-      retain or use submitted text under its own terms.
-- [ ] **Token storage.** Confirm how Threads access tokens are stored and
-      protected, and that the security wording in Section 04 matches reality.
-- [ ] **Retention periods.** Confirm the stated periods: raw public posts up to
-      90 days, leads and workspace data kept while connected, verified deletion
-      from active systems within 30 days, server logs up to 30 days, backups on
-      a rolling cycle of up to 35 days. Do not claim periods the product does
-      not implement.
-- [ ] **Deletion and access workflow.** Make sure requests sent to the contact
-      address can actually be verified and fulfilled within the stated
-      timeframes, including backup expiry.
+      Groq's current retention and training terms.
+- [ ] **Deletion workflow.** Confirm requests sent to the contact address can be
+      verified and fulfilled within the stated timeframes, including backup
+      expiry, and that Supabase backups match the policy wording.
 - [ ] **No sale or advertising.** Confirm the product does not sell data, run
       ads, or use data for behavioral advertising.
-- [ ] **No cookies or analytics.** Confirm no analytics, pixels, or cookies are
-      added to this site or the product's web surface.
+- [ ] **Analytics.** The landing and policy pages set no cookies, load no
+      analytics, and run no third-party scripts. Product pages set only session
+      cookies needed for sign-in.
 - [ ] **Age policy.** The policy says the service is for adults 18 and over;
       confirm this matches the intended audience and signup controls.
-- [ ] **International transfers.** Confirm the stated safeguards (for example
-      standard contractual clauses) match the providers' agreements.
 - [ ] **Production domain.** Set `NEXT_PUBLIC_SITE_URL` to the live origin and
-      rebuild so canonical, Open Graph, `robots.txt`, and `sitemap.xml` use it.
-- [ ] **Meta App Review.** Use `https://<your-domain>/policy` as the privacy
-      policy URL and confirm it loads over HTTPS without login, geographic
-      blocking, or robots restrictions.
+      rebuild so canonical, Open Graph, auth redirects, `robots.txt`, and
+      `sitemap.xml` use it. Update Threads redirect URI and Supabase Auth site
+      URL/redirect allowlist to match.
+- [ ] **Meta App Review.** Use `https://<your-domain>/privacy-policy` as the
+      privacy policy URL and confirm it loads over HTTPS without login,
+      geographic blocking, or robots restrictions. Live Threads keyword search
+      requires the access and review status your app needs.
+- [ ] **Third-party connector.** The pinned package is installed as an optional
+      dependency and is the deployment's live Threads source. Confirm
+      documented authorization and resolve the missing LICENSE file question
+      and legal review before serving production traffic. Keep the gate closed
+      in any environment where that review has not been recorded.
+- [ ] **HTTPS and cookies.** Serve production over HTTPS and ensure
+      `COOKIE_SECURE` / Vercel detection keeps cookies `Secure`.
+- [ ] **Migrations.** Apply both Supabase migrations in order before pointing
+      production at the project.
 - [ ] **Version and dates.** Update `POLICY_EFFECTIVE_DATE`,
       `POLICY_LAST_UPDATED`, their display labels, and `POLICY_VERSION` whenever
       the policy changes materially.
@@ -140,11 +517,33 @@ statement against the real product and update the copy where it differs:
 
 ## Deployment notes
 
-- Any Node.js host that supports Next.js can serve the app, or deploy to
-  Vercel. The build output is fully static apart from the Next.js runtime.
-- Redirects, trailing-slash normalization (`/policy/` to `/policy`), and
-  security headers (`X-Content-Type-Options`, `X-Frame-Options`,
-  `Referrer-Policy`, `Permissions-Policy`) are configured in `next.config.ts`.
-  `X-Powered-By` is disabled.
+- Deploy to Vercel or any Node.js host that supports Next.js. Add the
+  environment variables from `.env.example` in the host's dashboard.
+- Demo mode writes to a local JSON file and is not suitable for serverless
+  production hosting. Use Supabase mode in production.
+- Redirects, trailing-slash normalization, and security headers
+  (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
+  `Permissions-Policy`) are configured in `next.config.ts`. `X-Powered-By` is
+  disabled. `/privacy` redirects to `/privacy-policy`; `/policy` remains
+  reachable.
 - If a different host or CDN is used, make sure it preserves those headers and
   serves the site over HTTPS.
+
+## Known limitations
+
+- The deployment uses `ckelepel-threads` for live Threads search. It depends on
+  public Threads endpoints and may return no results or be rate limited or
+  changed by Threads over time. The official Meta Threads API connector is
+  optional, disabled by default, and requires `THREADS_META_API_ENABLED=true`
+  plus Meta app credentials and review status.
+- The optional `ckelepel-threads` package is installed as a pinned optional
+  dependency. Live collection is controlled by the fail-closed gate, and its
+  license and authorization review remain an operator responsibility.
+- Supabase email confirmation is enabled on the configured project, so new
+  signups need email confirmation before signing in.
+- The v2.2 Supabase migration must be applied to the live project before live
+  Supabase smoke tests.
+- Account deletion is request-based; workspace data deletion is self-service,
+  and deleting a lead does not delete its stored post or analysis.
+- Reply drafts are copy-only; the app never posts or replies to Threads on the
+  user's behalf.

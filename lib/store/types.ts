@@ -1,0 +1,161 @@
+import type {
+  AnalysisFeedback,
+  ConnectedAccount,
+  ConnectionStatus,
+  DataSource,
+  LeadAnalysisRecord,
+  LeadCategory,
+  LeadDetail,
+  LeadListItem,
+  LeadRecord,
+  LeadStatus,
+  PostRecord,
+  Priority,
+  ReplySuggestionRecord,
+  SearchHistoryRecord,
+  SearchParameters,
+  SearchStatus,
+  User,
+} from "@/lib/domain";
+
+export type UpsertPostInput = {
+  userId: string;
+  source: DataSource;
+  externalPostId: string;
+  authorIdentifier: string | null;
+  content: string;
+  permalink: string | null;
+  publishedAt: string | null;
+  /** UTC ISO-8601 retrieval timestamp. */
+  retrievedAt: string;
+};
+
+export type UpsertAnalysisInput = {
+  userId: string;
+  postId: string;
+  isRelevant: boolean;
+  classification: LeadCategory;
+  intent: string;
+  businessContext: string | null;
+  requirements: string[];
+  intentScore: number;
+  relevanceScore: number;
+  specificityScore: number;
+  opportunityScore: number;
+  score: number;
+  priority: Priority;
+  explanation: string;
+  suggestedReply: string | null;
+  modelProvider: string;
+  modelName: string | null;
+  promptVersion: string | null;
+};
+
+export type SaveConnectionInput = {
+  userId: string;
+  provider: "threads";
+  providerUserId: string;
+  username: string;
+  accessTokenEncrypted: string;
+  tokenExpiresAt: string | null;
+};
+
+export type CreateSearchHistoryInput = {
+  userId: string;
+  dataSource: DataSource;
+  keyword: string;
+  parameters: SearchParameters;
+  status: SearchStatus;
+  resultCount: number;
+  errorMessage: string | null;
+  errorCode?: string | null;
+  completedAt?: string | null;
+};
+
+export type CreateReplyInput = {
+  userId: string;
+  leadId: string;
+  generatedContent: string;
+  modelProvider: string;
+};
+
+/**
+ * Persistence boundary. Two implementations exist:
+ * - DemoStore: file-backed JSON for local demo mode / tests
+ * - SupabaseStore: Supabase Postgres with RLS, scoped to the signed-in user
+ * Every method receives the owning userId and must never read or mutate
+ * another user's rows.
+ */
+export interface DataStore {
+  getUser(userId: string): Promise<User | null>;
+  updateUserFullName(userId: string, fullName: string): Promise<User | null>;
+
+  getConnection(
+    userId: string,
+    provider: "threads",
+  ): Promise<ConnectedAccount | null>;
+  saveConnection(input: SaveConnectionInput): Promise<ConnectedAccount>;
+  setConnectionStatus(
+    userId: string,
+    provider: "threads",
+    status: ConnectionStatus,
+  ): Promise<void>;
+  deleteConnection(userId: string, provider: "threads"): Promise<void>;
+
+  createSearchHistory(
+    input: CreateSearchHistoryInput,
+  ): Promise<SearchHistoryRecord>;
+  listSearchHistory(
+    userId: string,
+    limit?: number,
+    offset?: number,
+  ): Promise<SearchHistoryRecord[]>;
+  countSearchHistory(userId: string): Promise<number>;
+  getSearchHistory(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryRecord | null>;
+  deleteSearchHistory(userId: string, historyId: string): Promise<boolean>;
+
+  upsertPost(input: UpsertPostInput): Promise<PostRecord>;
+  getPost(userId: string, postId: string): Promise<PostRecord | null>;
+  upsertAnalysis(input: UpsertAnalysisInput): Promise<LeadAnalysisRecord>;
+  getAnalysis(
+    userId: string,
+    analysisId: string,
+  ): Promise<LeadAnalysisRecord | null>;
+  setAnalysisFeedback(
+    userId: string,
+    analysisId: string,
+    feedback: AnalysisFeedback,
+  ): Promise<LeadAnalysisRecord | null>;
+
+  createLead(
+    userId: string,
+    postId: string,
+    analysisId: string,
+  ): Promise<LeadRecord>;
+  findLeadByPost(userId: string, postId: string): Promise<LeadRecord | null>;
+  listLeads(userId: string): Promise<LeadListItem[]>;
+  getLeadDetail(userId: string, leadId: string): Promise<LeadDetail | null>;
+  updateLead(
+    userId: string,
+    leadId: string,
+    patch: { status?: LeadStatus; notes?: string },
+  ): Promise<LeadRecord | null>;
+  deleteLead(userId: string, leadId: string): Promise<boolean>;
+
+  createReply(input: CreateReplyInput): Promise<ReplySuggestionRecord>;
+  updateReply(
+    userId: string,
+    replyId: string,
+    content: string,
+  ): Promise<ReplySuggestionRecord | null>;
+  getReply(
+    userId: string,
+    replyId: string,
+  ): Promise<ReplySuggestionRecord | null>;
+
+  /** Clears workspace data but keeps the user account and login. */
+  deleteWorkspaceData(userId: string): Promise<void>;
+}
