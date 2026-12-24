@@ -34,7 +34,7 @@ import {
 import { getAiProviderInfo } from "@/lib/ai";
 import { requireUser } from "@/lib/auth";
 import type { SearchSource } from "@/lib/domain";
-import { getSearchLimits, isDemoMode, isThreadsConfigured } from "@/lib/env";
+import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
 import { CONTACT_EMAIL, privacyMailto } from "@/lib/site";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
@@ -71,12 +71,12 @@ const THREADS_NOTICES: Record<string, Notice> = {
   token: {
     tone: "warning",
     message:
-      "Threads did not complete the connection. Please try again, or check the Threads app configuration on the server.",
+      "Threads did not complete the connection. Please try again.",
   },
   unconfigured: {
     tone: "warning",
     message:
-      "The Meta Threads API account connection is disabled on this deployment. Use the Threads (ckelepel) source on the Search page instead.",
+      "Threads account connection is not available right now. Use Live Threads search on the Search page instead.",
   },
 };
 
@@ -103,7 +103,6 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
     (source) => source.source !== "threads",
   );
   const provider = getAiProviderInfo();
-  const demoMode = isDemoMode();
   const searchLimits = getSearchLimits();
 
   const scheduleSources: ScheduleSourceOption[] = dataSources
@@ -140,7 +139,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const threadsExpired = connection?.connectionStatus === "expired";
   const autoReplyAvailable = threadsConfigured && threadsConnected;
   const autoReplyUnavailableReason = !threadsConfigured
-    ? "Auto-send is disabled on this deployment because the Meta Threads API is not enabled. The hourly search still runs and saves leads, but replies stay unsent."
+    ? "Auto-send is currently unavailable. The hourly search still runs and saves leads, but replies stay unsent."
     : threadsExpired
       ? "Your Threads connection is expired. Reconnect Threads above to enable auto-send."
       : !threadsConnected
@@ -213,8 +212,8 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
             </h2>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
               Choose where searches pull posts from. Live sources appear only
-              when they are configured and available for your account. Sample
-              data and manual import work without connecting an account.
+              when they are available for your account. Sample data and manual
+              import work without connecting an account.
             </p>
 
             <ul className="mt-4 space-y-4">
@@ -255,19 +254,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                           Search reads public Threads posts that your granted
                           permissions allow. Reply drafts are published from
                           your connected account only when you explicitly
-                          confirm Send on a lead page, which requires the{" "}
-                          <code className="font-mono text-[0.6875rem]">
-                            threads_content_publish
-                          </code>{" "}
-                          permission.
+                          confirm Send on a lead page.
                         </p>
                         <p>
-                          Access token expires{" "}
-                          {connection.tokenExpiresAt
-                            ? formatDate(connection.tokenExpiresAt)
-                            : "when revoked or replaced"}
-                          . Tokens are encrypted at rest and never shown in the
-                          browser.
+                          Reconnect Threads if your connection expires or is
+                          revoked.
                         </p>
                       </div>
                     ) : (
@@ -282,9 +273,9 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                       <p className={`${alertWarningClass} mt-3 text-xs`}>
                         <IconAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <span>
-                          The Meta Threads API connection is disabled on this
-                          deployment. Use the Threads (ckelepel) source on the
-                          Search page instead.
+                          Threads account connection is not available right
+                          now. Use Live Threads search on the Search page
+                          instead.
                         </span>
                       </p>
                     ) : null}
@@ -356,11 +347,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
             </ul>
 
             <p className="mt-4 text-xs leading-relaxed text-muted">
-              Disconnecting a source revokes the permission when the provider
-              allows it and deletes the stored token. Searches, leads, notes,
-              and drafts already in your workspace are kept until you delete
-              them. You can delete individual search history entries from Search
-              History.
+              Disconnecting a source revokes the permission when Threads allows
+              it and removes the connection from your workspace. Searches,
+              leads, notes, and drafts already in your workspace are kept until
+              you delete them. You can delete individual search history entries
+              from Search History.
             </p>
           </section>
 
@@ -416,18 +407,18 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                   provider.kind === "groq" ? pillConnected : pillNeutral
                 }
               >
-                {provider.kind === "groq" ? "Groq" : "Local fallback"}
+                {provider.kind === "groq" ? "Model active" : "Built-in"}
               </span>
             </div>
             <p className="mt-3 text-sm font-medium text-ink">
               {provider.kind === "groq"
-                ? `Groq (${provider.model})`
-                : "Deterministic local analyzer"}
+                ? provider.model
+                : "Built-in analyzer"}
             </p>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
               {provider.kind === "groq"
-                ? "New posts and reply drafts are analyzed with Groq. Public post text is sent to Groq for classification and drafting only. Your API key stays on the server."
-                : "GROQ_API_KEY is not set, so posts are classified and reply drafts are written by a deterministic local analyzer. Results are repeatable but less nuanced than a language model."}
+                ? "New posts and reply drafts are analyzed with AI. Public post text is sent for classification and drafting only."
+                : "New posts and reply drafts are analyzed by the built-in analyzer. Results are repeatable and do not use an external AI model."}
             </p>
             <ul className="mt-3.5 space-y-2 text-xs leading-relaxed text-body">
               <li className="flex gap-2">
@@ -450,9 +441,8 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 <span>
                   Reply drafts are suggestions only and are not sent unless you
                   confirm Send on a lead page or turn on auto-send in Hourly
-                  automation. Manual sending requires the optional Meta Threads
-                  API connection and a confirmed reply before it is published
-                  from your connected account.
+                  automation. Manual sending requires a connected Threads
+                  account and a confirmed reply before it is published.
                 </span>
               </li>
             </ul>
@@ -460,7 +450,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               href="/privacy-policy#ai-and-providers"
               className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-accent underline-offset-4 hover:underline"
             >
-              AI providers in the Privacy Policy
+              How AI is used in the Privacy Policy
               <IconArrowRight className="h-3.5 w-3.5" />
             </Link>
           </section>
@@ -583,9 +573,8 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               Session
             </h2>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              {demoMode
-                ? "This workspace runs in local demo mode. Accounts and data are stored in a local demo database on this server."
-                : "This workspace runs on Supabase. Your account and workspace data are stored in your project with row level security."}
+              You are signed in to your private workspace. Sign out when you are
+              done on this device.
             </p>
             <form action={signOutAction} className="mt-4">
               <button type="submit" className={buttonSecondary}>

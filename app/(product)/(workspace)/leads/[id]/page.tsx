@@ -202,16 +202,6 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
             <div className="mt-5 border-t border-line pt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <ProviderBadge provider={analysis.modelProvider} />
-                {analysis.modelName ? (
-                  <span className="text-xs text-muted">
-                    Model {analysis.modelName}
-                  </span>
-                ) : null}
-                {analysis.promptVersion ? (
-                  <span className="text-xs text-muted">
-                    Prompt {analysis.promptVersion}
-                  </span>
-                ) : null}
               </div>
               <div className="mt-3">
                 <AnalysisFeedback

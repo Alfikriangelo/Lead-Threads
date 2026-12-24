@@ -283,7 +283,7 @@ export async function getReplySendReadinessForUser(
       ready: false,
       postSendable: false,
       reason:
-        "This post is from demo data or a manual import, so it cannot be sent through the Meta Threads API. Copy the reply and post it yourself.",
+        "This post is from demo data or a manual import, so it cannot be sent directly. Copy the reply and post it yourself.",
     };
   }
   if (
@@ -294,7 +294,7 @@ export async function getReplySendReadinessForUser(
       ready: false,
       postSendable: false,
       reason:
-        "This Threads post is missing a valid public permalink, so its Threads media ID cannot be resolved. Copy the reply and post it yourself.",
+        "This Threads post is missing a valid public permalink, so it cannot be sent directly. Copy the reply and post it yourself.",
     };
   }
   if (!isThreadsConfigured()) {
@@ -302,7 +302,7 @@ export async function getReplySendReadinessForUser(
       ready: false,
       postSendable: true,
       reason:
-        "Direct send is disabled on this deployment. Copy the reply and post it yourself, or ask the operator to enable the Meta Threads API.",
+        "Direct send is currently unavailable. Copy the reply and post it yourself.",
     };
   }
   const store = options.store ?? (await getStore());
@@ -367,7 +367,7 @@ export async function sendReplyForUser(
   if (!isThreadsReplyTarget(lead.post)) {
     throw new ApiError(
       "REPLY_NOT_SENDABLE",
-      "Only live Threads posts with a numeric post ID can be replied to through the Meta Threads API. Copy this reply and post it yourself.",
+      "Only live Threads posts can be replied to directly. Copy this reply and post it yourself.",
       422,
     );
   }
@@ -377,21 +377,21 @@ export async function sendReplyForUser(
   ) {
     throw new ApiError(
       "REPLY_NOT_SENDABLE",
-      "This Threads post is missing a valid public permalink, so its Threads media ID cannot be resolved. Copy the reply and post it yourself.",
+      "This Threads post is missing a valid public permalink, so it cannot be sent directly. Copy the reply and post it yourself.",
       422,
     );
   }
   if (!isThreadsConfigured()) {
     throw new ConnectorError(
       "not_configured",
-      "Sending replies through the Meta Threads API is disabled on this deployment. Copy the reply and post it yourself, or ask the operator to enable the Meta Threads API.",
+      "Sending replies is currently unavailable. Copy the reply and post it yourself.",
     );
   }
   const connection = await store.getConnection(userId, "threads");
   if (!connection || connection.connectionStatus === "disconnected") {
     throw new ConnectorError(
       "not_connected",
-      "Connect your Threads account in Settings before sending replies through the Meta Threads API.",
+      "Connect your Threads account in Settings before sending replies directly.",
     );
   }
   if (isConnectionExpired(connection)) {
@@ -404,7 +404,7 @@ export async function sendReplyForUser(
   if (!encryptionKey) {
     throw new ConnectorError(
       "not_configured",
-      "Sending replies through the Meta Threads API is not configured on this deployment. Copy the reply and post it yourself.",
+      "Sending replies is not available right now. Copy the reply and post it yourself.",
     );
   }
   let accessToken: string;
@@ -413,7 +413,7 @@ export async function sendReplyForUser(
   } catch {
     throw new ConnectorError(
       "not_authorized",
-      "Your stored Threads connection could not be read. Reconnect Threads in Settings and try again.",
+      "Your Threads connection could not be read. Reconnect Threads in Settings and try again.",
     );
   }
 

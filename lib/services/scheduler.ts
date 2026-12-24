@@ -272,7 +272,7 @@ async function sendScheduledReplies(
       replied: 0,
       errors: [],
       blockedReasons: [
-        "Auto-send is enabled but the Meta Threads API is disabled on this deployment, so replies were not sent.",
+        "Auto-send is enabled, but sending replies is currently unavailable, so replies were not sent.",
       ],
       incomplete: false,
     };

@@ -393,7 +393,10 @@ describe("hourly search scheduler", () => {
     assert.equal(leads[0].status, "New");
     const schedule = await store.getSearchSchedule(userId);
     assert.equal(schedule?.lastRunStatus, "partial");
-    assert.match(schedule?.lastRunError ?? "", /Meta Threads API is disabled/i);
+    assert.match(
+      schedule?.lastRunError ?? "",
+      /sending replies is currently unavailable/i,
+    );
 
     // Manual mode still allows the saved lead to be drafted later.
     const detail = await store.getLeadDetail(userId, leads[0].id);

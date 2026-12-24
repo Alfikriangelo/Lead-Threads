@@ -410,7 +410,7 @@ describe("Meta Threads reply publishing", () => {
     );
     assert.equal(readiness.ready, false);
     assert.equal(readiness.postSendable, true);
-    assert.match(readiness.reason ?? "", /disabled/i);
+    assert.match(readiness.reason ?? "", /unavailable/i);
   });
 
   it("requires a connected, unexpired Threads account", async () => {
@@ -469,7 +469,7 @@ describe("Meta Threads reply publishing", () => {
       (error: unknown) =>
         error instanceof ConnectorError &&
         error.code === "not_authorized" &&
-        /threads_content_publish/.test(error.message) &&
+        /publish replies/i.test(error.message) &&
         /Reconnect Threads/i.test(error.message),
     );
     const reloaded = await store.getReply("send-user-403", reply.id);

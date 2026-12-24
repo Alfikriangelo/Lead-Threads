@@ -141,9 +141,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               </li>
               <li>
                 Live Threads search retrieves public posts that match your
-                keywords through the self-hosted ckelepel connector. Searching
-                only reads public posts, and nothing is posted or replied to on
-                your behalf.
+                keywords on Threads. Searching only reads public posts, and
+                nothing is posted or replied to on your behalf.
               </li>
             </ul>
             <Link href="/leads" className={`${buttonSecondary} mt-4 w-full`}>

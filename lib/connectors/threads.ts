@@ -74,7 +74,7 @@ function classifyThreadsError(
     return new ConnectorError(
       "not_authorized",
       action === "publish"
-        ? "Your Threads connection is not allowed to publish replies. Reconnect Threads in Settings and approve the threads_content_publish permission."
+        ? "Your Threads connection is not allowed to publish replies. Reconnect Threads in Settings and approve reply publishing permission."
         : "Your Threads connection is missing permission for this request. Reconnect Threads in Settings and approve the requested permissions.",
     );
   }
@@ -481,7 +481,7 @@ export class ThreadsConnector extends AuthorizedDataConnector {
         available: false,
         requiresAccount: true,
         message:
-          "The Meta Threads API source is disabled on this deployment. Use the Threads (ckelepel) source on the Search page instead.",
+          "Threads account connection is unavailable right now. Use Live Threads search on the Search page instead.",
       });
     }
     return emptyConnectorStatus(this.source, {
@@ -514,7 +514,7 @@ export class ThreadsConnector extends AuthorizedDataConnector {
     if (!this.isConfigured()) {
       throw new ConnectorError(
         "not_configured",
-        "The Meta Threads API source is disabled on this deployment. Use the Threads (ckelepel) source instead.",
+        "Threads account connection is unavailable right now. Use Live Threads search instead.",
       );
     }
 

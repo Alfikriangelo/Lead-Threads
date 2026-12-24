@@ -597,7 +597,7 @@ describe("search orchestration", () => {
     assert.equal(history.length, 1);
     assert.equal(history[0].status, "failed");
     assert.equal(history[0].errorCode, "SOURCE_DISABLED");
-    assert.ok(/Threads \(ckelepel\)/.test(history[0].errorMessage ?? ""));
+    assert.ok(/Live Threads search/.test(history[0].errorMessage ?? ""));
   });
 
   it("keeps posts with null analysis and marks partial when AI fails (TC-009)", async () => {

@@ -88,7 +88,8 @@ export default function ReplyPanel({
             Draft a helpful reply, then edit and copy it. Replies are not
             posted automatically unless you turn on hourly auto-send in
             Settings. When direct send is available, the Send button publishes
-            the reply through the Meta Threads API only after you confirm.
+            the reply from your connected Threads account only after you
+            confirm.
           </p>
           {sendReadiness.reason ? (
             <p className={`${hintClass} mt-2`}>

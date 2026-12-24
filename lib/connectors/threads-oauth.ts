@@ -44,7 +44,7 @@ function requireOAuthConfig() {
   if (!config.appId || !config.appSecret) {
     throw new ConnectorError(
       "not_configured",
-      "Threads is not configured on this deployment yet.",
+      "Threads account connection is not available right now.",
     );
   }
   return config;
@@ -165,7 +165,7 @@ export async function exchangeThreadsCode(code: string): Promise<{
       "provider_error",
       errorMessage(
         longPayload,
-        "Could not obtain a long-lived Threads token. Please try again.",
+        "Could not complete the Threads connection. Please try again.",
       ),
     );
   }
@@ -213,7 +213,7 @@ export async function fetchThreadsProfile(accessToken: string): Promise<{
     if (payload?.error?.code === 190 || response.status === 401) {
       throw new ConnectorError(
         "token_expired",
-        "Threads did not accept the new token. Please try connecting again.",
+        "Threads rejected the connection. Please try connecting again.",
       );
     }
     throw new ConnectorError(

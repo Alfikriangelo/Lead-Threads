@@ -52,7 +52,7 @@ export type SearchSource = (typeof SEARCH_SOURCES)[number];
 export const DATA_SOURCE_LABELS: Record<DataSource, string> = {
   demo: "Sample data",
   threads: "Threads",
-  ckelepel_threads: "Threads (ckelepel)",
+  ckelepel_threads: "Live Threads search",
   manual: "Manual import",
 };
 

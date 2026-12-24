@@ -146,19 +146,19 @@ describe("Ckelepel connector gating", () => {
       packageAvailable: () => false,
     });
     const status = connector.getStatus();
-    assert.equal(status.label, "Threads (ckelepel)");
+    assert.equal(status.label, "Live Threads search");
     assert.equal(status.state, "unavailable");
     assert.equal(status.available, false);
   });
 
-  it("reports Threads (ckelepel) available without an account when gate and package are ready", () => {
+  it("reports Live Threads search available without an account when gate and package are ready", () => {
     const connector = new CkelepelThreadsConnector({
       gate: () => gateState(true, true, "REV-SECRET-VALUE"),
       loader: async () => ({}),
       packageAvailable: () => true,
     });
     const status = connector.getStatus();
-    assert.equal(status.label, "Threads (ckelepel)");
+    assert.equal(status.label, "Live Threads search");
     assert.equal(status.state, "available");
     assert.equal(status.available, true);
     assert.equal(status.requiresAccount, false);

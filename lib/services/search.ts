@@ -888,7 +888,7 @@ export async function runSearch(
 
   if (input.source === "threads" && !isThreadsConfigured()) {
     const message =
-      "The Meta Threads API source is not enabled on this deployment. Use Threads (ckelepel) instead.";
+      "Threads account connection is unavailable right now. Use Live Threads search instead.";
     await recordHistory("failed", 0, message, "SOURCE_DISABLED");
     recordMetric("search_status_failed_total");
     throw new ConnectorError("disabled", message);
@@ -955,7 +955,7 @@ export async function runSearch(
     if (!encryptionKey) {
       const error = new ConnectorError(
         "not_configured",
-        "Threads token encryption is not configured on this deployment.",
+        "Threads connection is not available right now. Reconnect Threads in Settings and try again.",
       );
       await recordHistory("failed", 0, error.message, "SOURCE_DISABLED");
       recordMetric("search_status_failed_total");
@@ -966,7 +966,7 @@ export async function runSearch(
     } catch {
       const error = new ConnectorError(
         "token_expired",
-        "Your stored Threads token could not be read. Reconnect Threads in Settings.",
+        "Your Threads connection could not be read. Reconnect Threads in Settings.",
       );
       await recordHistory("failed", 0, error.message, "SOURCE_NOT_AUTHORIZED");
       recordMetric("search_status_failed_total");

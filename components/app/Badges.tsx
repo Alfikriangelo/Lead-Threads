@@ -103,9 +103,9 @@ const CONNECTOR_STATE_LABELS: Record<ConnectorStatusState, string> = {
   connected: "Connected",
   not_connected: "Not connected",
   expired: "Expired",
-  disabled: "Disabled",
-  authorization_pending: "Authorization pending",
-  not_configured: "Not configured",
+  disabled: "Unavailable",
+  authorization_pending: "Unavailable",
+  not_configured: "Unavailable",
   unavailable: "Unavailable",
 };
 
@@ -160,17 +160,16 @@ export function SearchStatusBadge({ status }: { status: SearchStatus }) {
 }
 
 export function ProviderBadge({ provider }: { provider: string }) {
-  const isGroq = provider.startsWith("groq:");
-  const label = isGroq
-    ? "Groq AI"
+  const model = provider.startsWith("groq:")
+    ? provider.slice("groq:".length).trim()
+    : "";
+  const label = model
+    ? model
     : provider === "demo-heuristic"
-      ? "Local heuristic (demo-heuristic)"
-      : provider || "AI";
+      ? "Built-in analyzer"
+      : "AI";
   return (
-    <span
-      className={`${badgeBase} border-line bg-paper text-muted`}
-      title={provider}
-    >
+    <span className={`${badgeBase} border-line bg-paper text-muted`}>
       <IconSparkles className="h-3.5 w-3.5" />
       {label}
     </span>

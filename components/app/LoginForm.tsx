@@ -122,9 +122,8 @@ export default function LoginForm({
             </p>
             <p className="mt-1 text-[0.8125rem] leading-relaxed text-body">
               Open a sample workspace with searches, analyzed posts, and a few
-              leads. Data stays local to this demo server. New analysis uses
-              Groq when the server has a GROQ_API_KEY, otherwise the local
-              sample analyzer.
+              leads. Data stays in this demo workspace. New analysis uses the
+              AI model when available, otherwise the built-in analyzer.
             </p>
             <DemoWorkspaceButton />
           </div>

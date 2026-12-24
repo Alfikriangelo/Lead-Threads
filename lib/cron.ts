@@ -30,7 +30,7 @@ export function verifyCronRequest(request: Request) {
   if (!secret) {
     return jsonError(
       "CRON_NOT_CONFIGURED",
-      "Scheduled jobs are not configured on this deployment.",
+      "Scheduled jobs are currently unavailable.",
       503,
     );
   }

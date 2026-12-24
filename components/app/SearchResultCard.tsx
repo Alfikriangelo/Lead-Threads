@@ -177,7 +177,7 @@ export default function SearchResultCard({
                 ? ` Attempts: ${item.analysisAttempts}.`
                 : ""}{" "}
               Use Retry failed above to process only failed or pending posts
-              again, or save it as a lead with a local relevant/not-relevant
+              again, or save it as a lead with a basic relevant/not-relevant
               classification.
             </span>
           ) : item.analysisError ? (

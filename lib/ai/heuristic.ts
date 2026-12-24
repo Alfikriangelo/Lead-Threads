@@ -358,10 +358,10 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
   }
 
   const explanation = isRelevant
-    ? `Demo heuristic: ${matched.join("; ")}. Weighted score ${score}/100, so priority is ${priority}.`
+    ? `Analysis: ${matched.join("; ")}. Score ${score}/100, so priority is ${priority}.`
     : category === "General Business Discussion"
-      ? `Demo heuristic: ${matched.join("; ")}. It reads as a general discussion rather than an active buying signal.`
-      : `Demo heuristic: ${matched.join("; ")}. No clear website development need is present.`;
+      ? `Analysis: ${matched.join("; ")}. It reads as a general discussion rather than an active buying signal.`
+      : `Analysis: ${matched.join("; ")}. No clear website development need is present.`;
 
   return {
     isRelevant,

@@ -47,7 +47,7 @@ export class DemoConnector extends AuthorizedDataConnector {
       state: "available",
       available: true,
       message:
-        "Built-in synthetic sample posts for exploring search, AI analysis, and lead management. No live Threads data is used.",
+        "Built-in sample posts for exploring search, AI analysis, and lead management. No live Threads data is used.",
       testData: true,
     });
   }

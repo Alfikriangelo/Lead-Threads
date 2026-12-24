@@ -116,8 +116,8 @@ export default function RegisterForm({
       <p className={hintClass}>
         Use at least 8 characters.{" "}
         {demoEnabled
-          ? "In local demo mode, accounts and data stay on this server's demo store."
-          : "Your account is created through Supabase Auth."}
+          ? "In demo mode, accounts and data stay in this demo workspace."
+          : "Your account and workspace data stay private to you."}
       </p>
 
       <button

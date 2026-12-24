@@ -237,9 +237,8 @@ export default function SettingsScheduleForm({
         <span>
           Run this search every hour
           <span className="mt-1 block text-xs leading-relaxed text-muted">
-            GitHub Actions triggers the hourly job. When enabled, the job
-            searches for fresh matching posts, analyzes them, and saves relevant
-            leads automatically.
+            When enabled, the hourly job searches for fresh matching posts,
+            analyzes them, and saves relevant leads automatically.
           </span>
         </span>
       </label>
@@ -391,12 +390,8 @@ export default function SettingsScheduleForm({
             Only High priority leads (lead score 75 or higher) are auto-replied.
             It generates a reply draft in the post&apos;s language with the free
             demo offer and portfolio link, then publishes it from your connected
-            Threads account. Requires the Meta Threads API and{" "}
-            <code className="font-mono text-[0.6875rem]">
-              threads_content_publish
-            </code>
-            . Lower-scoring posts are saved as leads for manual review, and posts
-            that cannot be sent are skipped.
+            Threads account. Lower-scoring posts are saved as leads for manual
+            review, and posts that cannot be sent are skipped.
           </span>
         </span>
       </label>
@@ -406,7 +401,7 @@ export default function SettingsScheduleForm({
           <IconAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             {autoReplyUnavailableReason ??
-              "Auto-send is unavailable until the Meta Threads API is enabled and a Threads account is connected."}
+              "Auto-send is unavailable until a Threads account is connected."}
           </span>
         </div>
       ) : null}

@@ -210,7 +210,7 @@ export default function SearchWorkbench({
   async function runSearch() {
     if (running) return;
     if (!selectedSource) {
-      setError("No data source is available on this deployment.");
+      setError("No data source is available right now.");
       return;
     }
 
@@ -457,8 +457,8 @@ export default function SearchWorkbench({
               </div>
               {selectedSource.testData ? (
                 <p className="text-xs leading-relaxed text-muted">
-                  Sample data returns built-in synthetic posts for evaluation.
-                  No live Threads data is used.
+                  Sample data returns built-in example posts for trying out
+                  searches. No live Threads data is used.
                 </p>
               ) : null}
               {!selectedSource.capabilities.dateFilters ? (

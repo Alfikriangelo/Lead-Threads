@@ -18,7 +18,7 @@ export default function ThreadsDisconnectButton({
   async function disconnect() {
     if (pending) return;
     const confirmed = window.confirm(
-      `Disconnect Threads (@${username})? We will revoke access when Threads allows it and delete the stored token. Data already in your workspace is kept until you delete it.`,
+      `Disconnect Threads (@${username})? We will revoke access when Threads allows it and remove the connection from this workspace. Data already in your workspace is kept until you delete it.`,
     );
     if (!confirmed) return;
     setError(null);

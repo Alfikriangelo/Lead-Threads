@@ -214,19 +214,19 @@ export function normalizeCkelepelResults(
   if (!isRecord(raw)) {
     throw new ConnectorError(
       "invalid_response",
-      "The third-party Threads connector returned an unexpected response.",
+      "Live Threads search returned an unexpected response.",
     );
   }
   if (typeof raw.status === "string" && raw.status !== "ok") {
     throw new ConnectorError(
       "provider_error",
-      "The third-party Threads connector could not complete the search.",
+      "Live Threads search could not complete the search.",
     );
   }
   if (!Array.isArray(raw.results)) {
     throw new ConnectorError(
       "invalid_response",
-      "The third-party Threads connector returned an unexpected response.",
+      "Live Threads search returned an unexpected response.",
     );
   }
 
@@ -313,7 +313,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
   getStatus(): ConnectorStatus {
     const gate = this.gate();
     const base = {
-      label: "Threads (ckelepel)",
+      label: "Live Threads search",
       kind: "third_party_connector" as const,
       requiresAccount: false,
       testData: false,
@@ -323,8 +323,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         ...base,
         state: "disabled",
         available: false,
-        message:
-          "The third-party Threads connector is disabled on this deployment. No live collection runs.",
+        message: "Live Threads search is currently unavailable.",
       });
     }
     if (gate.reason === "authorization_pending") {
@@ -332,8 +331,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         ...base,
         state: "authorization_pending",
         available: false,
-        message:
-          "The third-party Threads connector is waiting for documented authorization and remains unavailable.",
+        message: "Live Threads search is not available right now.",
       });
     }
     if (gate.reason === "review_reference_missing") {
@@ -341,8 +339,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         ...base,
         state: "disabled",
         available: false,
-        message:
-          "The third-party Threads connector configuration is incomplete and remains unavailable.",
+        message: "Live Threads search is not available right now.",
       });
     }
     if (!this.packageAvailable()) {
@@ -350,8 +347,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         ...base,
         state: "unavailable",
         available: false,
-        message:
-          "The third-party Threads connector package is not installed on this server, so live search remains unavailable.",
+        message: "Live Threads search is not available right now.",
       });
     }
     return emptyConnectorStatus(this.source, {
@@ -359,7 +355,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
       state: "available",
       available: true,
       message:
-        "Live public Threads search is enabled through ckelepel-threads. Searches retrieve public posts matching your keywords without connecting a Threads account.",
+        "Live public Threads search is enabled. Searches retrieve public posts matching your keywords without connecting a Threads account.",
     });
   }
 
@@ -369,15 +365,13 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     if (gate.reason === "disabled") {
       throw new ConnectorError(
         "disabled",
-        "The third-party Threads connector is disabled on this deployment.",
+        "Live Threads search is currently unavailable.",
       );
     }
     if (gate.reason !== "enabled") {
       throw new ConnectorError(
         "not_authorized",
-        gate.reason === "authorization_pending"
-          ? "The third-party Threads connector is waiting for documented authorization and cannot run."
-          : "The third-party Threads connector configuration is incomplete and cannot run.",
+        "Live Threads search is not available right now.",
       );
     }
 
@@ -394,7 +388,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     ) {
       throw new ConnectorError(
         "invalid_request",
-        "The connector search keywords are invalid.",
+        "Search keywords are invalid.",
       );
     }
     if (
@@ -404,7 +398,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     ) {
       throw new ConnectorError(
         "invalid_request",
-        "The connector result limit is invalid.",
+        "Result limit is invalid.",
       );
     }
     let cursorOffset = 0;
@@ -416,14 +410,14 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
       ) {
         throw new ConnectorError(
           "invalid_request",
-          "The connector cursor is invalid.",
+          "Search pagination is invalid.",
         );
       }
       cursorOffset = Number(input.cursor.trim());
       if (cursorOffset < 0 || cursorOffset >= MAX_SEARCH_CANDIDATE_LIMIT) {
         throw new ConnectorError(
           "invalid_request",
-          "The connector cursor is out of range.",
+          "Search pagination is out of range.",
         );
       }
     }
@@ -434,13 +428,13 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     ) {
       throw new ConnectorError(
         "invalid_request",
-        "The connector date range is invalid.",
+        "Date range is invalid.",
       );
     }
     if (input.language !== undefined && !isSearchPostLanguage(input.language)) {
       throw new ConnectorError(
         "invalid_request",
-        "The connector language filter is invalid.",
+        "Language filter is invalid.",
       );
     }
 
@@ -450,14 +444,14 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     } catch {
       throw new ConnectorError(
         "not_configured",
-        "The third-party Threads connector package is not installed on this server.",
+        "Live Threads search is not available right now.",
       );
     }
     const searchThreads = loadedModule?.searchThreads;
     if (typeof searchThreads !== "function") {
       throw new ConnectorError(
         "not_configured",
-        "The installed third-party Threads connector does not expose the verified search function.",
+        "Live Threads search is not available right now.",
       );
     }
 
@@ -483,7 +477,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
       if (remainingMs <= 0) {
         throw new ConnectorError(
           "timeout",
-          "The third-party Threads connector took too long to respond.",
+          "Live Threads search took too long to respond. Please try again.",
         );
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -501,7 +495,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
               reject(
                 new ConnectorError(
                   "timeout",
-                  "The third-party Threads connector took too long to respond.",
+                  "Live Threads search took too long to respond. Please try again.",
                 ),
               );
             }, remainingMs);
@@ -511,7 +505,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         if (error instanceof ConnectorError) throw error;
         throw new ConnectorError(
           "provider_error",
-          "The third-party Threads connector could not complete the search.",
+          "Live Threads search could not complete the search.",
         );
       } finally {
         if (timer) clearTimeout(timer);
@@ -545,7 +539,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     if (deduped.duplicates > 0) {
       diagnostics.push({
         code: "duplicate_record",
-        message: `Merged ${deduped.duplicates} duplicate connector record${deduped.duplicates === 1 ? "" : "s"}.`,
+        message: `Merged ${deduped.duplicates} duplicate record${deduped.duplicates === 1 ? "" : "s"}.`,
       });
     }
     const dateFiltered = deduped.posts.filter((post) =>
@@ -569,10 +563,10 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
       note:
         posts.length === 0
           ? hasLanguageFilter
-            ? "The connector found no matching posts in the selected language. Try another language or broader keywords."
+            ? "No matching posts were found in the selected language. Try another language or broader keywords."
             : hasDateFilter
-              ? "The connector found no matching posts in the selected date range. Try a wider range or broader keywords."
-              : "The connector returned no matching posts. Try broader keywords."
+              ? "No matching posts were found in the selected date range. Try a wider range or broader keywords."
+              : "No matching posts were found. Try broader keywords."
           : undefined,
     };
   }

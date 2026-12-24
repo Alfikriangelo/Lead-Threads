@@ -269,7 +269,7 @@ async function groqChat(
       recordMetric("ai_provider_error_responses_total");
       throw new AiError(
         "auth",
-        "The Groq API key was rejected. Check GROQ_API_KEY on the server.",
+        "The AI service is not available right now. Please try again later.",
         { status },
       );
     }

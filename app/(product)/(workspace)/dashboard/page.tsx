@@ -32,7 +32,6 @@ import {
   LEAD_STATUSES,
   PRIORITIES,
 } from "@/lib/domain";
-import { isDemoMode } from "@/lib/env";
 import { formatDate, truncate } from "@/lib/format";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
 import { getStore } from "@/lib/store";
@@ -94,7 +93,6 @@ export default async function DashboardPage() {
   ]);
 
   const provider = getAiProviderInfo();
-  const demoMode = isDemoMode();
 
   const total = leads.length;
   const highPriority = leads.filter(
@@ -130,13 +128,11 @@ export default async function DashboardPage() {
   ];
 
   const aiTitle =
-    provider.kind === "groq"
-      ? `Groq (${provider.model})`
-      : "Local demo analyzer";
+    provider.kind === "groq" ? provider.model : "Built-in analyzer";
   const aiNote =
     provider.kind === "groq"
-      ? "New posts and reply drafts are analyzed with Groq. Public post text is sent for analysis only."
-      : "GROQ_API_KEY is not set, so a deterministic local analyzer classifies posts and drafts replies.";
+      ? "New posts and reply drafts are analyzed with AI. Public post text is sent for analysis only."
+      : "New posts and reply drafts are analyzed by the built-in analyzer.";
 
   const displayName = user.fullName.trim() || user.email.split("@")[0] || "there";
 
@@ -436,10 +432,6 @@ export default async function DashboardPage() {
               <p className="mt-1.5 text-sm font-medium text-ink">{aiTitle}</p>
               <p className="mt-1 text-xs leading-relaxed text-body">{aiNote}</p>
             </div>
-
-            <p className="mt-3 text-xs text-muted">
-              Workspace mode: {demoMode ? "Local demo" : "Supabase"}
-            </p>
           </section>
         </aside>
       </div>

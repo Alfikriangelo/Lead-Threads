@@ -221,7 +221,7 @@ export async function signInDemo(): Promise<AuthResult> {
     return {
       ok: false,
       error:
-        "The demo workspace is only available in local demo mode. Sign in with your account instead.",
+        "The demo workspace is not available right now. Sign in with your account instead.",
     };
   }
 
