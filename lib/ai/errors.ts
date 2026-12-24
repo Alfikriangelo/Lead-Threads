@@ -8,10 +8,27 @@ export type AiErrorCode =
 
 export class AiError extends Error {
   readonly code: AiErrorCode;
+  /** Parsed Retry-After hint from a provider response, in milliseconds. */
+  readonly retryAfterMs: number | null;
+  /** Safe HTTP status from the provider response, when available. */
+  readonly status: number | null;
+  /** Safe provider error code (never the raw message or payload). */
+  readonly providerCode: string | null;
 
-  constructor(code: AiErrorCode, message: string) {
+  constructor(
+    code: AiErrorCode,
+    message: string,
+    options: {
+      retryAfterMs?: number | null;
+      status?: number | null;
+      providerCode?: string | null;
+    } = {},
+  ) {
     super(message);
     this.name = "AiError";
     this.code = code;
+    this.retryAfterMs = options.retryAfterMs ?? null;
+    this.status = options.status ?? null;
+    this.providerCode = options.providerCode ?? null;
   }
 }

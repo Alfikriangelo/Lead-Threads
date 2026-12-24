@@ -157,6 +157,12 @@ function readPositiveInt(name: string, fallback: number, min: number, max: numbe
 export const DEFAULT_SEARCH_MAX_KEYWORDS = 5;
 export const DEFAULT_SEARCH_MAX_RESULTS = 50;
 export const DEFAULT_AI_REQUEST_TIMEOUT_MS = 30_000;
+export const DEFAULT_AI_MAX_CONCURRENCY = 1;
+export const DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH = 25;
+export const DEFAULT_AI_TOKEN_BUDGET_PER_MIN = 6_000;
+export const DEFAULT_AI_REQUESTS_PER_MIN = 15;
+export const DEFAULT_AI_MIN_REQUEST_INTERVAL_MS = 1_500;
+export const DEFAULT_AI_RETRY_BASE_DELAY_MS = 500;
 
 export function getSearchLimits(): { maxKeywords: number; maxResults: number } {
   return {
@@ -182,6 +188,78 @@ export function getAiRequestTimeoutMs(): number {
     1_000,
     120_000,
   );
+}
+
+/** Analysis worker concurrency per search. Defaults to 1 to protect provider quotas. */
+export function getAiMaxConcurrency(): number {
+  return readPositiveInt(
+    "AI_MAX_CONCURRENCY",
+    DEFAULT_AI_MAX_CONCURRENCY,
+    1,
+    5,
+  );
+}
+
+/** Maximum posts per search that are queued for AI analysis. */
+export function getAiAnalysisCapPerSearch(): number {
+  return readPositiveInt(
+    "AI_ANALYSIS_CAP_PER_SEARCH",
+    DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH,
+    1,
+    100,
+  );
+}
+
+export type AiRateLimitConfig = {
+  requestsPerMin: number;
+  tokensPerMin: number;
+  minIntervalMs: number;
+};
+
+/** Client-side budget and pacing shared by every Groq request. */
+export function getAiRateLimitConfig(): AiRateLimitConfig {
+  return {
+    requestsPerMin: readPositiveInt(
+      "AI_REQUESTS_PER_MIN",
+      DEFAULT_AI_REQUESTS_PER_MIN,
+      1,
+      120,
+    ),
+    tokensPerMin: readPositiveInt(
+      "AI_TOKEN_BUDGET_PER_MIN",
+      DEFAULT_AI_TOKEN_BUDGET_PER_MIN,
+      500,
+      200_000,
+    ),
+    minIntervalMs: readPositiveInt(
+      "AI_MIN_REQUEST_INTERVAL_MS",
+      DEFAULT_AI_MIN_REQUEST_INTERVAL_MS,
+      0,
+      60_000,
+    ),
+  };
+}
+
+export function getAiRetryBaseDelayMs(): number {
+  return readPositiveInt(
+    "AI_RETRY_BASE_DELAY_MS",
+    DEFAULT_AI_RETRY_BASE_DELAY_MS,
+    0,
+    10_000,
+  );
+}
+
+/**
+ * When the AI provider keeps returning 429 after bounded retries, fall back to
+ * the deterministic local heuristic and label the analysis `demo-heuristic`.
+ * Enabled by default; set to `false` to surface failed analyses instead.
+ */
+export function isAiHeuristicFallbackEnabled(): boolean {
+  const explicit = read("AI_FALLBACK_HEURISTIC_ON_429")?.toLowerCase();
+  if (explicit === "false" || explicit === "0" || explicit === "no" || explicit === "off") {
+    return false;
+  }
+  return true;
 }
 
 export function getDemoDataFile(): string | undefined {

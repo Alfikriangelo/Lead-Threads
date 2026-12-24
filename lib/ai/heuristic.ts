@@ -2,6 +2,7 @@ import {
   computeLeadScore,
   priorityFromScore,
   type LeadCategory,
+  type PostIntent,
 } from "@/lib/domain";
 import type { AiAnalysis } from "./schema";
 
@@ -18,47 +19,49 @@ type CategoryMatch = {
 };
 
 const NEGATIVE_NEED =
-  /\b(don'?t|do not|doesn'?t|does not|never)\s+(really\s+)?need\b[^.!?]{0,60}\b(website|web site|site|landing page)\b/i;
+  /\b(don'?t|do not|doesn'?t|does not|never|tidak|nggak|ngga|enggak|gak|ga|belum)\s+(?:really\s+|benar-benar\s+|terlalu\s+)?(?:need|needs|perlu|butuh|membutuhkan)\b[^.!?]{0,70}\b(website|web site|site|situs|situs web|landing page|web app|aplikasi web)\b/i;
 
-const REDESIGN = /\b(redesign|redesigning|revamp|refresh)\b/i;
+const REDESIGN =
+  /\b(redesign|redesigning|redesain|revamp|refresh|remake|rombak|overhaul|perbarui|perbaharui|ganti tampilan|ubah tampilan)\b/i;
+
 const WEBSITE_TERM =
-  /\b(website|web site|landing page|company profile|webpage|web page|wordpress site|product catalog|web presence)\b/i;
+  /\b(website|web site|landing page|company profile|profil perusahaan|webpage|web page|laman web|halaman web|wordpress site|situs wordpress|product catalog|katalog produk|web presence|situs(?: web)?)\b/i;
 
 const ECOMMERCE =
-  /\b(e-?commerce|online store|online shop|sell(?:ing)? online|shopify|woocommerce|checkout|product catalog|toko online)\b/i;
+  /\b(e-?commerce|online store|online shop|toko online|toko daring|olshop|lapak online|jualan online|jual online|berjualan online|sell(?:ing)? online|shopify|woocommerce|checkout|product catalog|katalog produk|marketplace)\b/i;
 
 const WEB_APP =
-  /\b(web app|web application|saas|dashboard|booking system|member portal|members area|internal (?:web )?app|inventory (?:system|app)|purchase orders|visit reports|client portal)\b/i;
+  /\b(web app|web application|aplikasi web|saas|dashboard|booking system|sistem booking|sistem reservasi|sistem pemesanan|sistem informasi|sistem internal|aplikasi internal|member portal|member area|members area|membership area|client portal|portal klien|internal (?:web )?app|inventory (?:system|app)|sistem inventaris|aplikasi inventaris|purchase orders|visit reports|point of sale|aplikasi kasir|sistem kasir|pos|kasir|erp|crm|aplikasi absensi|sistem absensi|booking online)\b/i;
 
 const DEVELOPER_NEED =
-  /\b(looking for|looking to hire|hiring|need|need to hire|searching for|recommend(?:ations?)? for|can anyone recommend|does anyone know|anyone know|know a)\b[^.!?]{0,55}\b(web developer|developer|freelancer|dev team|dev shop|programmer|software developer)\b/i;
+  /\b(?:looking for|looking to hire|hiring|need|need to hire|searching for|recommend(?:ations?)? for|can anyone recommend|does anyone know|anyone know|know a|butuh|membutuhkan|perlu|cari|mencari|sedang cari|lagi cari|rekomendasi|minta rekomendasi)\b[^.!?]{0,60}\b(?:web developer|developer|pengembang web|pengembang aplikasi|programmer|pemrogram|freelancer|dev team|tim developer|dev shop|software developer|software engineer|web programmer|programmer web)\b/i;
 
 const NEED_THEN_WEBSITE =
-  /\b(need|needs|need help|looking for|looking to|want|wants|searching for|hire|hiring|recommend(?:ations?)? for|anyone know(?: a| any)?|is there anyone|who can|who should we talk to)\b[^.!?]{0,70}\b(website|web site|landing page|company profile|webpage|web page|wordpress site|site)\b/i;
+  /\b(?:need|needs|need help|looking for|looking to|want|wants|searching for|hire|hiring|recommend(?:ations?)? for|anyone know(?: a| any)?|is there anyone|who can|who should we talk to|butuh|membutuhkan|perlu|mau|ingin|pengen|pingin|cari|mencari|carikan|bikin|bikinin|bikinkan|buatkan)\b[^.!?]{0,70}\b(?:website|web site|landing page|company profile|profil perusahaan|webpage|web page|wordpress site|situs wordpress|situs|situs web|laman web|halaman web|aplikasi web|web app|toko online|online store)\b/i;
 
 const WEBSITE_THEN_NEED =
-  /\b(website|web site|landing page|site)\b[^.!?]{0,50}\b(needs?|looking for|help us|help me)\b/i;
+  /\b(?:website|web site|landing page|site|situs|situs web|web app|aplikasi web)\b[^.!?]{0,50}\b(?:needs?|looking for|help us|help me|butuh|membutuhkan|perlu|perlu dibuat|perlu dibuatkan|minta dibuatkan|minta bikin|mau dibuatkan|ingin dibuatkan|pengen dibuatkan|sedang dicari|dicari)\b/i;
 
 const BUSINESS_TERMS =
-  /\b(business|businesses|startup|company|brand|marketing|sales|customers?|seo|ads|social media|content|freelanc\w*|agency|client|clients|pricing|price|project|shopify|store|website|landing page|app|product|service|services|design)\b/i;
+  /\b(business|businesses|startup|company|brand|marketing|sales|customers?|seo|ads|social media|content|freelanc\w*|agency|client|clients|pricing|price|project|shopify|store|website|landing page|app|product|service|services|design|bisnis|usaha|umkm|perusahaan|merek|pemasaran|penjualan|pelanggan|klien|iklan|promosi|konten|agensi|proyek|produk|layanan|jasa|toko|warung|kafe|cafe|restoran|restaurant|klinik|bengkel|salon|studio|platform|aplikasi|situs|desain|organisasi|komunitas|sekolah|kampus)\b/i;
 
 const HESITATION =
-  /\b(thinking about|not sure|worth it|for now|maybe|considering|explain the difference|change my mind|just curious|probably)\b/i;
+  /\b(thinking about|not sure|worth it|for now|maybe|considering|explain the difference|change my mind|just curious|probably|belum yakin|masih ragu|ragu|pertimbangkan|mempertimbangkan|pikir-pikir|mikir|tanya dulu|tanya-tanya|penasaran|ingin tahu|mau tahu)\b/i;
 
 const NEGATIVE_DEV_ACTIVITY =
-  /\b(finally shipped|we shipped|just shipped|i built|we built|my side project|learned a lot)\b/i;
+  /\b(finally shipped|we shipped|just shipped|i built|we built|my side project|learned a lot|baru saja rilis|sudah rilis|baru rilis|baru saja launch|baru launch|proyek sampingan|side project|akhirnya rilis|akhirnya jadi juga)\b/i;
 
 const STRONG_NEED =
-  /\b(need|needs|looking for|looking to|hiring|want|wants|searching for|recommend(?:ations?)? for|who can help|who should we talk to|please dm|dm me|drop your portfolio|is there anyone)\b/i;
+  /\b(need|needs|looking for|looking to|hiring|want|wants|searching for|recommend(?:ations?)? for|who can help|who should we talk to|please dm|dm me|drop your portfolio|is there anyone|butuh|membutuhkan|perlu|mencari|cari|ingin|mau|pengen|pingin|rekomendasi|minta rekomendasi|bisa bantu|ada yang bisa|lowongan|loker|dibutuhkan|dicari|kirim cv)\b/i;
 
 const URGENCY =
-  /\b(asap|this month|next month|this week|start early|start asap|end of january|deadline|timeline|before (?:our|the|next)|by (?:january|february|march|april|may|june|july|august|september|october|november|december)|weeks?|months?|launch(?:ing)?)\b/gi;
+  /\b(?:asap|secepatnya|segera|urgent|this month|next month|this week|next week|start early|start asap|end of january|deadline|timeline|launch(?:ing)?|rilis|bulan ini|bulan depan|minggu ini|minggu depan|akhir bulan|awal bulan|akhir tahun|target|sebelum (?:lebaran|hari raya|natal|tahun baru|bulan|akhir)|dibutuhkan segera|butuh cepat|by (?:january|february|march|april|may|june|july|august|september|october|november|december)|before (?:our|the|next))\b|\b\d+\s*(?:-|to|sampai|hingga)?\s*\d*\s*(?:weeks?|months?|days?|minggu|bulan|hari)\b/gi;
 
 const BUDGET =
-  /\b(budget|price|pricing|idr|million|usd|\$|pay|quote|cost|approved)\b/gi;
+  /\b(?:budget|anggaran|price|pricing|harga|tarif|biaya|idr|rp|juta|ribuan?|jt|rb|million|usd|pay|bayar|quote|penawaran|cost|approved|disetujui|cash|transfer|dp)\b|\$/gi;
 
 const CONCRETE_DETAIL =
-  /\b(\d+\s*(?:-|to)?\s*\d*\s*(?:pages?|weeks?|months?|branches|users|beta users|million|idr)|payment gateway|booking form|reservation form|appointment reminders?|offline mode|figma|dashboard|billing|login|checkout|variants|vouchers|tracking page|multilingual|portfolio|cms|migration|reminders?|inventory|purchase orders|whatsapp|product catalog|company profile|project gallery|menu|location map)\b/gi;
+  /\b(?:\d+\s*(?:-|to|sampai|hingga)?\s*\d*\s*(?:pages?|halaman|weeks?|minggu|months?|bulan|days?|hari|branches|cabang|users|pengguna|beta users|million|juta|idr)|payment gateway|midtrans|xendit|qris|booking form|form booking|reservation form|form reservasi|form pemesanan|appointment reminders?|pengingat (?:janji|booking|reservasi)|offline mode|mode offline|figma|dashboard|billing|login|checkout|keranjang|variants|varian|vouchers|voucher|tracking page|halaman tracking|multilingual|multi bahasa|multibahasa|portfolio|portofolio|cms|migration|migrasi|reminders?|pengingat|inventory|inventaris|purchase orders|whatsapp|product catalog|katalog produk|company profile|profil perusahaan|project gallery|galeri proyek|menu|location map|peta lokasi|ongkir|pengiriman|pembayaran|payment|notifikasi|notification|laporan|report|integrasi|integration|otentikasi|barcode|struk|receipt|langganan|subscription)\b/gi;
 
 function extractRequirements(text: string): string[] {
   const seen = new Set<string>();
@@ -77,7 +80,7 @@ function extractRequirements(text: string): string[] {
 }
 
 const OPPORTUNITY_CUE =
-  /\b(any recommendations?|anyone|recommend\w*|who can help|who should we talk to|dm me|drop your portfolio|is there anyone|please only recommend|can anyone|where do i start|\?)/gi;
+  /\b(any recommendations?|anyone|recommend\w*|who can help|who should we talk to|dm me|drop your portfolio|is there anyone|please only recommend|can anyone|where do i start|rekomendasi|rekomen|saran|bisa bantu|boleh bantu|hubungi|kontak|share pengalaman|menurut)\b|\?/gi;
 
 function matchCount(text: string, pattern: RegExp): number {
   const regex = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
@@ -86,13 +89,19 @@ function matchCount(text: string, pattern: RegExp): number {
 
 function detectCategory(text: string): CategoryMatch {
   const hesitant = HESITATION.test(text);
+  const discourse = DISCOURSE_PATTERN.test(text);
 
   if (NEGATIVE_NEED.test(text)) {
     return { category: "Not Relevant", matched: ["explicitly says a website is not needed"], hesitant };
   }
 
   const redesign = REDESIGN.exec(text);
-  if (redesign && WEBSITE_TERM.test(text) && !NEGATIVE_DEV_ACTIVITY.test(text)) {
+  if (
+    redesign &&
+    !discourse &&
+    WEBSITE_TERM.test(text) &&
+    !NEGATIVE_DEV_ACTIVITY.test(text)
+  ) {
     return {
       category: "Website Redesign Needed",
       matched: [`mentions "${redesign[0].toLowerCase()}"`, "references an existing website"],
@@ -100,7 +109,7 @@ function detectCategory(text: string): CategoryMatch {
     };
   }
 
-  const ecommerce = ECOMMERCE.exec(text);
+  const ecommerce = !discourse ? ECOMMERCE.exec(text) : null;
   if (
     ecommerce &&
     !NEGATIVE_DEV_ACTIVITY.test(text) &&
@@ -114,7 +123,7 @@ function detectCategory(text: string): CategoryMatch {
     };
   }
 
-  const webApp = WEB_APP.exec(text);
+  const webApp = !discourse ? WEB_APP.exec(text) : null;
   if (
     webApp &&
     !NEGATIVE_DEV_ACTIVITY.test(text) &&
@@ -128,7 +137,7 @@ function detectCategory(text: string): CategoryMatch {
     };
   }
 
-  if (DEVELOPER_NEED.test(text) && !NEGATIVE_DEV_ACTIVITY.test(text)) {
+  if (!discourse && DEVELOPER_NEED.test(text) && !NEGATIVE_DEV_ACTIVITY.test(text)) {
     return {
       category: "Looking for Web Developer",
       matched: ["asks for or is hiring a developer"],
@@ -137,7 +146,8 @@ function detectCategory(text: string): CategoryMatch {
   }
 
   const websiteNeed =
-    NEED_THEN_WEBSITE.test(text) || WEBSITE_THEN_NEED.test(text);
+    !discourse &&
+    (NEED_THEN_WEBSITE.test(text) || WEBSITE_THEN_NEED.test(text));
   if (websiteNeed && !NEGATIVE_DEV_ACTIVITY.test(text)) {
     return {
       category: "Website Development Needed",
@@ -160,6 +170,21 @@ function detectCategory(text: string): CategoryMatch {
     hesitant,
   };
 }
+
+const JOB_POSTING_PATTERN =
+  /\b(?:hiring|now hiring|we are hiring|job opening|open position|open role|lowongan|loker|vacancy|vacancies|recruitment|rekrutmen|merekrut|dibutuhkan|dicari|butuh karyawan|mencari kandidat|cari kandidat|membuka lowongan|buka lowongan|kirim cv|send (?:your )?cv|apply now|apply via|join our team|bergabung dengan tim)\b/i;
+
+const OFFERING_SERVICE_PATTERN =
+  /\b(?:open for (?:work|project|projects|commission|hire)|open commission|hire me|dm me for|saya (?:buka )?jasa|kami (?:buka )?jasa|(?:saya|kami|kita) (?:menyediakan|menawarkan|membuka) jasa|menyediakan jasa|menerima jasa|terima jasa|menerima (?:order|pesanan|proyek|pembuatan)|terima (?:order|pesanan|proyek|pembuatan)|we build (?:websites|web apps|apps)|i build (?:websites|web apps|apps)|freelance (?:web|website|developer|designer) available)\b/i;
+
+const NEEDS_SERVICE_PATTERN =
+  /\b(?:butuh|membutuhkan|need|needs|looking for|cari|mencari|want|ingin|pengen|who can help|anyone know|recommend(?:ation|ations)?|rekomendasi|butuh bantuan|minta rekomendasi)\b/i;
+
+const DISCOURSE_PATTERN =
+  /^(?:diskusi|apakah|menurut|pendapat|opini|hot take|bahas|membahas|info tentang)\b/i;
+
+const DEVELOPER_TERM =
+  /\b(web developer|developer web|dev web|developer|pengembang web|pengembang aplikasi|programmer|programmer web|web programmer|pemrogram|software engineer|software developer|frontend|front-end|backend|back-end|full stack|fullstack|full-stack|tim developer|software house|agensi web)\b/i;
 
 const INTENT_BY_CATEGORY: Record<LeadCategory, string> = {
   "Website Development Needed": "Needs a new website built",
@@ -184,6 +209,50 @@ function intentLabelFor(
 
 function clamp(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function detectPostIntent(
+  text: string,
+  category: LeadCategory,
+): PostIntent {
+  if (OFFERING_SERVICE_PATTERN.test(text)) return "offering_service";
+  if (JOB_POSTING_PATTERN.test(text)) return "hiring";
+  if (category !== "Not Relevant" && category !== "General Business Discussion") {
+    return "needs_service";
+  }
+  if (!DISCOURSE_PATTERN.test(text)) {
+    if (NEEDS_SERVICE_PATTERN.test(text)) return "needs_service";
+    if (/\bjasa\b/i.test(text)) return "offering_service";
+  }
+  if (category === "General Business Discussion") return "discussion";
+  return "other";
+}
+
+function detectTopics(text: string): string[] {
+  const topics: string[] = [];
+  if (WEBSITE_TERM.test(text) || NEED_THEN_WEBSITE.test(text)) {
+    topics.push("website");
+  }
+  if (ECOMMERCE.test(text)) topics.push("ecommerce");
+  if (WEB_APP.test(text)) topics.push("web app");
+  if (DEVELOPER_TERM.test(text) || DEVELOPER_NEED.test(text)) {
+    topics.push("web developer");
+  }
+  if (JOB_POSTING_PATTERN.test(text)) topics.push("job opening");
+  if (/\b(logo|desain logo|logo design)\b/i.test(text)) {
+    topics.push("logo design");
+  }
+  if (/\b(desain grafis|graphic design)\b/i.test(text)) {
+    topics.push("graphic design");
+  }
+  if (
+    /\b(seo|digital marketing|pemasaran digital|iklan online|social media|media sosial|sosmed|instagram|tiktok)\b/i.test(
+      text,
+    )
+  ) {
+    topics.push("digital marketing");
+  }
+  return Array.from(new Set(topics)).slice(0, 6);
 }
 
 export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
@@ -291,6 +360,8 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
   return {
     isRelevant,
     classification: category,
+    postIntent: detectPostIntent(text, category),
+    topics: detectTopics(text),
     intent,
     businessContext,
     requirements,
@@ -322,6 +393,30 @@ const REPLY_TEMPLATES: Record<LeadCategory, string> = {
     "Happy to help if you ever need a website or web application built. Feel free to reach out whenever it is useful.",
 };
 
+const REPLY_TEMPLATES_ID: Record<LeadCategory, string> = {
+  "Website Development Needed":
+    "Halo, siap bantu untuk website barunya. Kita bisa bahas halaman yang dibutuhkan, perkiraan timeline, dan budget dulu sebelum lanjut. Boleh ceritakan tujuan dan fitur yang wajib ada?",
+  "Website Redesign Needed":
+    "Halo, siap bantu untuk redesign-nya. Kami biasanya mulai dengan melihat apa yang membuat website sekarang lambat atau sulit diubah, lalu menyusun scope dan timeline yang jelas. Boleh share link website dan prioritas utamanya?",
+  "E-commerce Website Needed":
+    "Halo, siap bantu untuk toko online-nya. Kita bisa petakan katalog produk, checkout, serta opsi pembayaran dan pengiriman yang disebutkan, lalu buat rencana peluncuran yang realistis. Produk apa dan metode pembayaran apa yang ingin didukung lebih dulu?",
+  "Web Application Needed":
+    "Halo, siap bantu membangun aplikasi web-nya. Kita bisa mulai dari alur kerja inti dan peran pengguna yang disebutkan, lalu sepakati timeline bertahap agar versi awal cepat dipakai. Fitur apa saja yang wajib ada di versi pertama?",
+  "Looking for Web Developer":
+    "Halo, siap bantu untuk proyek ini. Kita bisa bahas scope, timeline, dan budget dulu, lalu saya kirim contoh pekerjaan yang relevan sebelum Anda memutuskan. Apa cara terbaik untuk diskusi detailnya?",
+  "General Business Discussion":
+    "Halo, siap bantu kalau mau dibahas lebih lanjut. Kita bisa bahas opsi, scope, timeline, dan budget secara gamblang tanpa komitmen.",
+  "Not Relevant":
+    "Halo, siap bantu kapan pun butuh website atau aplikasi web. Silakan hubungi kalau ada yang bisa dibantu.",
+};
+
+const INDONESIAN_TEXT_MARKER =
+  /\b(yang|dan|untuk|dengan|saya|aku|kami|kita|butuh|membutuhkan|ingin|mau|pengen|tidak|gak|nggak|enggak|belum|bisa|ada|di|ke|dari|ini|itu|jasa|bisnis|usaha|toko|harga|biaya|pembuatan|bikin|buat|rekomendasi|cari|mencari|lowongan|loker|kirim|dong|kak|min|nya)\b/i;
+
+function looksIndonesian(text: string): boolean {
+  return INDONESIAN_TEXT_MARKER.test(text);
+}
+
 export function generateHeuristicReply(input: {
   category: LeadCategory;
   input: AnalyzeInput;
@@ -330,8 +425,15 @@ export function generateHeuristicReply(input: {
     .replace(/^@/, "")
     .replace(/[^a-zA-Z0-9._]/g, "")
     .slice(0, 30);
-  const greeting = handle ? `Hi @${handle},` : "Hi there,";
-  const body = REPLY_TEMPLATES[input.category];
+  const useIndonesian = looksIndonesian(input.input.content);
+  const greeting = handle
+    ? `${useIndonesian ? "Halo" : "Hi"} @${handle},`
+    : useIndonesian
+      ? "Halo,"
+      : "Hi there,";
+  const body = (
+    useIndonesian ? REPLY_TEMPLATES_ID : REPLY_TEMPLATES
+  )[input.category];
   const full = `${greeting} ${body}`;
   return full.length > 450 ? `${full.slice(0, 447).trimEnd()}...` : full;
 }

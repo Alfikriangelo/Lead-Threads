@@ -4,6 +4,7 @@ import {
   jsonSuccess,
   unauthorizedResponse,
 } from "@/lib/api";
+import { summarizeSearchAnalysis, type SearchResultItem } from "@/lib/domain";
 import { getSessionUser } from "@/lib/auth";
 import { getStore } from "@/lib/store";
 
@@ -20,7 +21,15 @@ export async function GET(_request: Request, context: RouteContext) {
     if (!history) {
       return jsonError("NOT_FOUND", "Search history record not found.", 404);
     }
-    return jsonSuccess({ history });
+    const items: SearchResultItem[] = await store.getSearchHistoryResults(
+      user.id,
+      id,
+    );
+    return jsonSuccess({
+      history,
+      items,
+      metrics: summarizeSearchAnalysis(items),
+    });
   } catch (error) {
     return handleRouteError(error);
   }

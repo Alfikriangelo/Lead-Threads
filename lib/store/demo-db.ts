@@ -2,14 +2,17 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type {
-  ConnectedAccount,
-  LeadAnalysisRecord,
-  LeadRecord,
-  PostRecord,
-  ReplySuggestionRecord,
-  SearchHistoryRecord,
-  User,
+import {
+  isAnalysisStatus,
+  isPostIntent,
+  type AnalysisStatus,
+  type ConnectedAccount,
+  type LeadAnalysisRecord,
+  type PostRecord,
+  type LeadRecord,
+  type ReplySuggestionRecord,
+  type SearchHistoryRecord,
+  type User,
 } from "@/lib/domain";
 import { getDemoDataFile } from "@/lib/env";
 
@@ -23,12 +26,24 @@ export type DemoSessionRecord = {
   createdAt: string;
 };
 
+export type DemoSearchHistoryResultLink = {
+  userId: string;
+  searchId: string;
+  postId: string;
+  position: number;
+  analysisStatus: AnalysisStatus;
+  analysisErrorCode: string | null;
+  analysisErrorMessage: string | null;
+  analysisAttempts: number;
+};
+
 export type DemoDatabase = {
   version: 1;
   users: DemoUserRecord[];
   sessions: DemoSessionRecord[];
   connectedAccounts: ConnectedAccount[];
   searchHistory: SearchHistoryRecord[];
+  searchHistoryResults: DemoSearchHistoryResultLink[];
   posts: PostRecord[];
   analyses: LeadAnalysisRecord[];
   leads: LeadRecord[];
@@ -42,6 +57,7 @@ export function emptyDemoDatabase(): DemoDatabase {
     sessions: [],
     connectedAccounts: [],
     searchHistory: [],
+    searchHistoryResults: [],
     posts: [],
     analyses: [],
     leads: [],
@@ -73,6 +89,69 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
   const base = emptyDemoDatabase();
   if (!raw || typeof raw !== "object") return base;
   const value = raw as Partial<DemoDatabase>;
+  const analyses = Array.isArray(value.analyses)
+    ? (value.analyses as unknown[])
+        .filter((item): item is LeadAnalysisRecord =>
+          Boolean(item) && typeof item === "object",
+        )
+        .map((item) => ({
+          ...item,
+          postIntent: isPostIntent(item.postIntent) ? item.postIntent : null,
+          topics: Array.isArray(item.topics)
+            ? item.topics.filter(
+                (topic): topic is string => typeof topic === "string",
+              )
+            : [],
+        }))
+    : [];
+  const rawLinks = Array.isArray(value.searchHistoryResults)
+    ? value.searchHistoryResults
+    : [];
+  const searchHistoryResults: DemoSearchHistoryResultLink[] = rawLinks
+    .filter(
+      (item): item is DemoSearchHistoryResultLink =>
+        Boolean(item) && typeof item === "object",
+    )
+    .map((item) => {
+      const record = item as Partial<DemoSearchHistoryResultLink>;
+      const userId = typeof record.userId === "string" ? record.userId : "";
+      const searchId = typeof record.searchId === "string" ? record.searchId : "";
+      const postId = typeof record.postId === "string" ? record.postId : "";
+      const hasAnalysis = analyses.some(
+        (analysis) =>
+          analysis &&
+          typeof analysis === "object" &&
+          analysis.userId === userId &&
+          analysis.postId === postId,
+      );
+      return {
+        userId,
+        searchId,
+        postId,
+        position:
+          typeof record.position === "number" && Number.isFinite(record.position)
+            ? record.position
+            : 0,
+        analysisStatus: isAnalysisStatus(record.analysisStatus)
+          ? record.analysisStatus
+          : hasAnalysis
+            ? "completed"
+            : "pending",
+        analysisErrorCode:
+          typeof record.analysisErrorCode === "string"
+            ? record.analysisErrorCode
+            : null,
+        analysisErrorMessage:
+          typeof record.analysisErrorMessage === "string"
+            ? record.analysisErrorMessage
+            : null,
+        analysisAttempts:
+          typeof record.analysisAttempts === "number" &&
+          Number.isFinite(record.analysisAttempts)
+            ? record.analysisAttempts
+            : 0,
+      };
+    });
   return {
     version: 1,
     users: Array.isArray(value.users) ? value.users : [],
@@ -81,8 +160,9 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
       ? value.connectedAccounts
       : [],
     searchHistory: Array.isArray(value.searchHistory) ? value.searchHistory : [],
+    searchHistoryResults,
     posts: Array.isArray(value.posts) ? value.posts : [],
-    analyses: Array.isArray(value.analyses) ? value.analyses : [],
+    analyses,
     leads: Array.isArray(value.leads) ? value.leads : [],
     replies: Array.isArray(value.replies) ? value.replies : [],
   };

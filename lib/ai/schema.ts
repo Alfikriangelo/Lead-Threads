@@ -1,21 +1,29 @@
 import { z } from "zod";
 import {
   LEAD_CATEGORIES,
+  POST_INTENTS,
   computeLeadScore,
   priorityFromScore,
   type LeadCategory,
+  type PostIntent,
   type Priority,
 } from "@/lib/domain";
 
 /** Scores must be finite numbers within 0-100; out-of-range values fail validation. */
 const rawScore = z.coerce.number().finite().min(0).max(100);
 
-export const AI_PROMPT_VERSION = "v2.2";
+export const AI_PROMPT_VERSION = "v2.4";
 
 export const rawAiAnalysisSchema = z
   .object({
     is_relevant: z.boolean(),
     category: z.enum(LEAD_CATEGORIES),
+    post_intent: z.enum(POST_INTENTS),
+    topics: z
+      .array(z.string().trim().min(1).max(60))
+      .max(8)
+      .optional()
+      .default([]),
     intent: z.string().trim().min(3).max(240),
     business_context: z.string().trim().max(400).nullable().optional(),
     requirements: z
@@ -37,6 +45,8 @@ export type RawAiAnalysis = z.output<typeof rawAiAnalysisSchema>;
 export type AiAnalysis = {
   isRelevant: boolean;
   classification: LeadCategory;
+  postIntent: PostIntent;
+  topics: string[];
   intent: string;
   businessContext: string | null;
   requirements: string[];
@@ -77,14 +87,40 @@ function cleanRequirements(values: string[] | undefined): string[] {
   return result;
 }
 
+function cleanTopics(values: string[] | undefined): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const cleaned = cleanText(value, 60);
+    if (cleaned.length < 2) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+    if (result.length >= 8) break;
+  }
+  return result;
+}
+
 /**
  * Applies our own scoring formula and invariants regardless of what the model
  * returned, so category, relevance flag, score, and priority never disagree.
  * The underlying raw values have already passed strict 0-100 validation.
  */
 export function normalizeAiAnalysis(raw: RawAiAnalysis): AiAnalysis {
-  const isRelevant = raw.is_relevant && raw.category !== "Not Relevant";
-  const classification: LeadCategory = isRelevant ? raw.category : "Not Relevant";
+  const rawCategory = raw.category;
+  const isRelevant =
+    raw.is_relevant &&
+    rawCategory !== "Not Relevant" &&
+    rawCategory !== "General Business Discussion";
+  const classification: LeadCategory =
+    rawCategory === "General Business Discussion"
+      ? "General Business Discussion"
+      : isRelevant
+        ? rawCategory
+        : "Not Relevant";
   const intentScore = clampScore(raw.intent_score);
   const relevanceScore = clampScore(raw.relevance_score);
   const specificityScore = clampScore(raw.specificity_score);
@@ -103,6 +139,8 @@ export function normalizeAiAnalysis(raw: RawAiAnalysis): AiAnalysis {
   return {
     isRelevant,
     classification,
+    postIntent: raw.post_intent,
+    topics: cleanTopics(raw.topics),
     intent: cleanText(raw.intent, 200),
     businessContext: context ? cleanText(context, 300) : null,
     requirements: cleanRequirements(raw.requirements),

@@ -247,4 +247,68 @@ export const DEMO_POSTS: DemoPostSeed[] = [
     permalink: null,
     publishedAt: "2026-12-10T08:35:00.000Z",
   },
+  {
+    externalPostId: "demo-031",
+    authorIdentifier: "dapur.melati",
+    content:
+      "Butuh jasa pembuatan website untuk toko kue rumahan. Mau ada katalog produk, form pesanan, dan pembayaran QRIS. Budget sekitar 5 juta, target selesai bulan depan.",
+    permalink: null,
+    publishedAt: "2026-12-23T08:30:00.000Z",
+  },
+  {
+    externalPostId: "demo-032",
+    authorIdentifier: "rangga.pratama",
+    content:
+      "Cari web developer untuk bikin landing page peluncuran produk. Deadline 3 minggu, copy dan desain di Figma sudah siap.",
+    permalink: null,
+    publishedAt: "2026-12-22T13:45:00.000Z",
+  },
+  {
+    externalPostId: "demo-033",
+    authorIdentifier: "nurul.hidayah",
+    content:
+      "Saya sedang mencari web developer untuk membuat aplikasi web internal: absensi dan inventaris untuk 4 cabang. Budget sudah disetujui, bisa mulai bulan ini.",
+    permalink: null,
+    publishedAt: "2026-12-21T09:10:00.000Z",
+  },
+  {
+    externalPostId: "demo-034",
+    authorIdentifier: "klinik.senyum",
+    content:
+      "Website klinik gigi kami lambat dan susah diupdate. Butuh redesign sekaligus migrasi ke CMS yang gampang dipakai, ada rekomendasi tim?",
+    permalink: null,
+    publishedAt: "2026-12-20T15:20:00.000Z",
+  },
+  {
+    externalPostId: "demo-035",
+    authorIdentifier: "tas.kulit.arka",
+    content:
+      "Toko online saya di marketplace mulai ramai. Saya mau buka website toko online sendiri dengan katalog produk, ongkir, dan payment gateway lokal. Who can help?",
+    permalink: null,
+    publishedAt: "2026-12-19T12:00:00.000Z",
+  },
+  {
+    externalPostId: "demo-036",
+    authorIdentifier: "rekrutmen.nusantara",
+    content:
+      "Lowongan web developer untuk tim kami, kirim CV dan portofolio. Bisa remote, mulai Januari.",
+    permalink: null,
+    publishedAt: "2026-12-18T10:15:00.000Z",
+  },
+  {
+    externalPostId: "demo-037",
+    authorIdentifier: "studio.karya.digital",
+    content:
+      "Kami menyediakan jasa pembuatan website untuk UMKM, open commission. Paket company profile dan toko online tersedia.",
+    permalink: null,
+    publishedAt: "2026-12-17T11:45:00.000Z",
+  },
+  {
+    externalPostId: "demo-038",
+    authorIdentifier: "andi.wirausaha",
+    content:
+      "Diskusi: apakah UMKM sekarang wajib punya website atau cukup jualan di media sosial?",
+    permalink: null,
+    publishedAt: "2026-12-16T08:30:00.000Z",
+  },
 ];

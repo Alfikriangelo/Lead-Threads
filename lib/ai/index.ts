@@ -1,5 +1,6 @@
 import "server-only";
-import { getGroqConfig } from "@/lib/env";
+import { getGroqConfig, isAiHeuristicFallbackEnabled } from "@/lib/env";
+import { recordMetric } from "@/lib/observability";
 import { AiError } from "./errors";
 import { analyzeWithGroq, generateReplyWithGroq, type GroqDeps } from "./groq";
 import {
@@ -16,6 +17,7 @@ import {
 
 export type { AiAnalysis, AnalyzeInput };
 export { AiError, AI_PROMPT_VERSION };
+export { planSearch } from "./planner";
 
 export type AiProviderInfo = {
   kind: "groq" | "heuristic";
@@ -56,7 +58,11 @@ export type AnalyzePostResult = {
  */
 export async function analyzePost(
   input: AnalyzeInput,
-  options: { forceHeuristic?: boolean; groqDeps?: GroqDeps } = {},
+  options: {
+    forceHeuristic?: boolean;
+    fallbackHeuristicOnRateLimit?: boolean;
+    groqDeps?: GroqDeps;
+  } = {},
 ): Promise<AnalyzePostResult> {
   const provider = getAiProviderInfo();
   if (provider.kind === "heuristic" || options.forceHeuristic) {
@@ -68,18 +74,37 @@ export async function analyzePost(
     };
   }
 
-  const raw: RawAiAnalysis = await analyzeWithGroq(
-    input,
-    getGroqConfig().apiKey!,
-    provider.model,
-    options.groqDeps,
-  );
-  return {
-    analysis: normalizeAiAnalysis(raw),
-    modelProvider: provider.name,
-    modelName: provider.model,
-    promptVersion: AI_PROMPT_VERSION,
-  };
+  try {
+    const raw: RawAiAnalysis = await analyzeWithGroq(
+      input,
+      getGroqConfig().apiKey!,
+      provider.model,
+      options.groqDeps,
+    );
+    return {
+      analysis: normalizeAiAnalysis(raw),
+      modelProvider: provider.name,
+      modelName: provider.model,
+      promptVersion: AI_PROMPT_VERSION,
+    };
+  } catch (error) {
+    const fallbackEnabled =
+      options.fallbackHeuristicOnRateLimit ?? isAiHeuristicFallbackEnabled();
+    if (
+      fallbackEnabled &&
+      error instanceof AiError &&
+      error.code === "rate_limit"
+    ) {
+      recordMetric("ai_heuristic_fallbacks_total");
+      return {
+        analysis: analyzeHeuristic(input),
+        modelProvider: "demo-heuristic",
+        modelName: "heuristic",
+        promptVersion: AI_PROMPT_VERSION,
+      };
+    }
+    throw error;
+  }
 }
 
 /**

@@ -1,22 +1,25 @@
 import "server-only";
-import type {
-  AnalysisFeedback,
-  ConnectedAccount,
-  ConnectionStatus,
-  DataSource,
-  LeadAnalysisRecord,
-  LeadCategory,
-  LeadDetail,
-  LeadListItem,
-  LeadRecord,
-  LeadStatus,
-  PostRecord,
-  Priority,
-  ReplySuggestionRecord,
-  SearchHistoryRecord,
-  SearchParameters,
-  SearchStatus,
-  User,
+import {
+  isPostIntent,
+  sortByPublishedAtDesc,
+  type AnalysisFeedback,
+  type ConnectedAccount,
+  type ConnectionStatus,
+  type DataSource,
+  type LeadAnalysisRecord,
+  type LeadCategory,
+  type LeadDetail,
+  type LeadListItem,
+  type LeadRecord,
+  type LeadStatus,
+  type PostRecord,
+  type Priority,
+  type ReplySuggestionRecord,
+  type SearchHistoryRecord,
+  type SearchParameters,
+  type SearchResultItem,
+  type SearchStatus,
+  type User,
 } from "@/lib/domain";
 import type { SupabaseServerClient } from "./supabase/server";
 import type {
@@ -24,6 +27,9 @@ import type {
   CreateSearchHistoryInput,
   DataStore,
   SaveConnectionInput,
+  SearchHistoryResultInput,
+  UpdateSearchHistoryInput,
+  UpdateSearchResultStatusInput,
   UpsertAnalysisInput,
   UpsertPostInput,
 } from "./types";
@@ -151,6 +157,8 @@ function mapAnalysis(row: Row): LeadAnalysisRecord {
     modelProvider: asString(row.model_provider),
     modelName: asNullableString(row.model_name),
     promptVersion: asNullableString(row.prompt_version),
+    postIntent: isPostIntent(row.post_intent) ? row.post_intent : null,
+    topics: mapRequirements(row.topics),
     feedback:
       row.feedback === "relevant" || row.feedback === "irrelevant"
         ? (row.feedback as AnalysisFeedback)
@@ -290,7 +298,10 @@ export class SupabaseStore implements DataStore {
   async createSearchHistory(
     input: CreateSearchHistoryInput,
   ): Promise<SearchHistoryRecord> {
-    const completedAt = input.completedAt ?? new Date().toISOString();
+    const completedAt =
+      input.completedAt === undefined
+        ? new Date().toISOString()
+        : input.completedAt;
     const { data, error } = await this.supabase
       .from("search_history")
       .insert({
@@ -347,6 +358,211 @@ export class SupabaseStore implements DataStore {
       .maybeSingle();
     if (error) fail("Could not load search history record", error);
     return data ? mapSearchHistory(asRow(data)) : null;
+  }
+
+  async updateSearchHistory(
+    userId: string,
+    historyId: string,
+    patch: UpdateSearchHistoryInput,
+  ): Promise<SearchHistoryRecord | null> {
+    const update: Record<string, unknown> = {};
+    if (patch.status !== undefined) update.status = patch.status;
+    if (patch.resultCount !== undefined) update.result_count = patch.resultCount;
+    if (patch.errorMessage !== undefined) {
+      update.error_message = patch.errorMessage;
+    }
+    if (patch.errorCode !== undefined) update.error_code = patch.errorCode;
+    if (patch.completedAt !== undefined) update.completed_at = patch.completedAt;
+    if (Object.keys(update).length === 0) {
+      return this.getSearchHistory(userId, historyId);
+    }
+    const { data, error } = await this.supabase
+      .from("search_history")
+      .update(update)
+      .eq("id", historyId)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not update search history", error);
+    return data ? mapSearchHistory(asRow(data)) : null;
+  }
+
+  async setSearchHistoryResults(
+    userId: string,
+    historyId: string,
+    results: Array<string | SearchHistoryResultInput>,
+  ): Promise<void> {
+    const history = await this.getSearchHistory(userId, historyId);
+    if (!history) return;
+
+    const { error: deleteError } = await this.supabase
+      .from("search_history_results")
+      .delete()
+      .eq("search_id", historyId)
+      .eq("user_id", userId);
+    if (deleteError) {
+      fail("Could not replace search history results", deleteError);
+    }
+
+    const seen = new Set<string>();
+    const entries = results
+      .map((entry) =>
+        typeof entry === "string" ? { postId: entry } : entry,
+      )
+      .filter((entry) => {
+        if (seen.has(entry.postId)) return false;
+        seen.add(entry.postId);
+        return true;
+      });
+    if (entries.length === 0) return;
+
+    const unique = entries.map((entry) => entry.postId);
+    const { data: ownedPosts, error: postError } = await this.supabase
+      .from("posts")
+      .select("id")
+      .eq("user_id", userId)
+      .in("id", unique);
+    if (postError) fail("Could not verify search history posts", postError);
+    const owned = new Set(asRows(ownedPosts).map((row) => asString(row.id)));
+    const rows = entries
+      .filter((entry) => owned.has(entry.postId))
+      .map((entry, position) => ({
+        search_id: historyId,
+        post_id: entry.postId,
+        user_id: userId,
+        position,
+        analysis_status: entry.analysisStatus ?? "pending",
+        analysis_error_code: entry.analysisErrorCode ?? null,
+        analysis_error_message: entry.analysisErrorMessage ?? null,
+        analysis_attempts: entry.analysisAttempts ?? 0,
+      }));
+    if (rows.length === 0) return;
+
+    const { error } = await this.supabase
+      .from("search_history_results")
+      .insert(rows);
+    if (error) fail("Could not save search history results", error);
+  }
+
+  async getSearchHistoryResults(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchResultItem[]> {
+    const history = await this.getSearchHistory(userId, historyId);
+    if (!history) return [];
+
+    const { data, error } = await this.supabase
+      .from("search_history_results")
+      .select(
+        "position, analysis_status, analysis_error_code, analysis_error_message, analysis_attempts, post:posts(*)",
+      )
+      .eq("search_id", historyId)
+      .eq("user_id", userId)
+      .order("position", { ascending: true });
+    if (error) fail("Could not load search history results", error);
+
+    const rows = asRows(data);
+    const posts: PostRecord[] = [];
+    const statusByPost = new Map<
+      string,
+      {
+        status: SearchResultItem["analysisStatus"];
+        errorCode: string | null;
+        errorMessage: string | null;
+        attempts: number;
+      }
+    >();
+    for (const row of rows) {
+      const postRow = row.post;
+      if (!postRow || typeof postRow !== "object") continue;
+      const post = mapPost(asRow(postRow));
+      if (post.userId !== userId) continue;
+      posts.push(post);
+      statusByPost.set(post.id, {
+        status: (asString(row.analysis_status, "pending") ||
+          "pending") as SearchResultItem["analysisStatus"],
+        errorCode: asNullableString(row.analysis_error_code),
+        errorMessage: asNullableString(row.analysis_error_message),
+        attempts: asNumber(row.analysis_attempts),
+      });
+    }
+    if (posts.length === 0) return [];
+
+    const postIds = posts.map((post) => post.id);
+    const [analysisResult, leadResult] = await Promise.all([
+      this.supabase
+        .from("lead_analysis")
+        .select("*")
+        .eq("user_id", userId)
+        .in("post_id", postIds),
+      this.supabase
+        .from("leads")
+        .select("id, post_id")
+        .eq("user_id", userId)
+        .in("post_id", postIds),
+    ]);
+    if (analysisResult.error) {
+      fail("Could not load search history analyses", analysisResult.error);
+    }
+    if (leadResult.error) {
+      fail("Could not load search history leads", leadResult.error);
+    }
+
+    const analysisByPost = new Map<string, LeadAnalysisRecord>();
+    for (const row of asRows(analysisResult.data)) {
+      const analysis = mapAnalysis(asRow(row));
+      analysisByPost.set(analysis.postId, analysis);
+    }
+    const leadByPost = new Map<string, string>();
+    for (const row of asRows(leadResult.data)) {
+      const postId = asString(row.post_id);
+      const leadId = asString(row.id);
+      if (postId && leadId) leadByPost.set(postId, leadId);
+    }
+
+    const items = posts.map((post) => {
+      const analysis = analysisByPost.get(post.id) ?? null;
+      const state = statusByPost.get(post.id);
+      return {
+        post,
+        analysis,
+        analysisError: state?.errorMessage ?? null,
+        analysisErrorCode: state?.errorCode ?? null,
+        analysisStatus:
+          state?.status ?? (analysis ? "completed" : "pending"),
+        analysisAttempts: state?.attempts ?? 0,
+        leadId: leadByPost.get(post.id) ?? null,
+      };
+    });
+    return sortByPublishedAtDesc(items, (item) => item.post.publishedAt);
+  }
+
+  async updateSearchResultStatus(
+    userId: string,
+    historyId: string,
+    postId: string,
+    patch: UpdateSearchResultStatusInput,
+  ): Promise<void> {
+    const update: Record<string, unknown> = {
+      analysis_status: patch.analysisStatus,
+      updated_at: new Date().toISOString(),
+    };
+    if (patch.analysisErrorCode !== undefined) {
+      update.analysis_error_code = patch.analysisErrorCode;
+    }
+    if (patch.analysisErrorMessage !== undefined) {
+      update.analysis_error_message = patch.analysisErrorMessage;
+    }
+    if (patch.analysisAttempts !== undefined) {
+      update.analysis_attempts = patch.analysisAttempts;
+    }
+    const { error } = await this.supabase
+      .from("search_history_results")
+      .update(update)
+      .eq("search_id", historyId)
+      .eq("post_id", postId)
+      .eq("user_id", userId);
+    if (error) fail("Could not update search result analysis status", error);
   }
 
   async deleteSearchHistory(
@@ -421,6 +637,8 @@ export class SupabaseStore implements DataStore {
           model_provider: input.modelProvider,
           model_name: input.modelName,
           prompt_version: input.promptVersion,
+          post_intent: input.postIntent ?? null,
+          topics: input.topics ?? [],
           feedback: null,
         },
         { onConflict: "post_id" },
@@ -440,6 +658,20 @@ export class SupabaseStore implements DataStore {
       .select("*")
       .eq("id", analysisId)
       .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load analysis", error);
+    return data ? mapAnalysis(asRow(data)) : null;
+  }
+
+  async getAnalysisByPost(
+    userId: string,
+    postId: string,
+  ): Promise<LeadAnalysisRecord | null> {
+    const { data, error } = await this.supabase
+      .from("lead_analysis")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("post_id", postId)
       .maybeSingle();
     if (error) fail("Could not load analysis", error);
     return data ? mapAnalysis(asRow(data)) : null;
@@ -626,6 +858,7 @@ export class SupabaseStore implements DataStore {
       { table: "reply_suggestions", label: "reply drafts" },
       { table: "leads", label: "leads" },
       { table: "lead_analysis", label: "analyses" },
+      { table: "search_history_results", label: "search history results" },
       { table: "posts", label: "posts" },
       { table: "search_history", label: "search history" },
       { table: "connected_accounts", label: "connections" },

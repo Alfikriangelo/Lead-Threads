@@ -29,17 +29,36 @@ hardening, and the fail-closed third-party connector adapter).
   tracking, and disconnect with best-effort revocation. It is hidden and
   rejected with `SOURCE_DISABLED` while `THREADS_META_API_ENABLED` is not
   `true`.
-- **AI lead analysis.** Seven categories, buying intent, four scores (intent,
-  relevance, specificity, opportunity), priority (High/Medium/Low), business
-  context, requirements, explanation, and relevant / not relevant feedback.
-  Uses Groq when `GROQ_API_KEY` is set, otherwise a deterministic local
-  analyzer. Post text is treated as untrusted input, output is validated
-  against a strict JSON schema, retries are bounded, and requests time out.
+- **AI lead analysis.** Seven categories, universal author intent
+  (`needs_service`, `hiring`, `offering_service`, `discussion`, `other`),
+  topic tags, buying intent, four scores (intent, relevance, specificity,
+  opportunity), priority (High/Medium/Low), business context, requirements,
+  explanation, and relevant / not relevant feedback. Indonesian, English, and
+  other languages are analyzed by meaning, not English-only keyword matching;
+  reply drafts follow the post's language. Uses Groq when
+  `GROQ_API_KEY` is set, otherwise a deterministic local analyzer that also
+  understands common Indonesian and English phrasings. Post text is treated as
+  untrusted input, output is validated against a strict JSON schema, retries are
+  bounded, and requests time out.
+- **Goal search.** Describe what you want to find in natural language (for
+  example "saya ingin mencari customer yang butuh website" or "cari info loker
+  web developer"). A planner turns the goal into effective source queries plus
+  match criteria, runs the search, and filters results by the stored AI intent
+  and topic signals. Generated queries and include/exclude criteria mix
+  Indonesian and English phrasings even when the goal is written in one
+  language, so Indonesian posts are not drowned out by English-only queries.
+  Optional topic keywords keep the search focused. If the AI planner is
+  unavailable or returns invalid output, a deterministic rules planner with the
+  same bilingual behavior is used. The goal and generated plan are stored with
+  search history and shown with the results. Results are ordered by post
+  publish date, newest first (posts without a valid date go last).
 - **Search.** Multi-keyword search (comma or new line separated, up to the
-  configured limit), result limit, optional AI analysis, date filters only for
-  sources that support them, category and relevance filters, partial-result
-  and per-post AI failure states, source diagnostics, and saved search history
-  including empty, partial, failed, and rate-limited runs.
+  configured limit), goal-driven search, result limit, optional AI analysis,
+  date filters only for sources that support them, category and relevance
+  filters, a result-view AI category filter that supports any category or
+  multiple selected categories, partial-result and per-post AI failure states,
+  source diagnostics, and saved search history including empty, partial, failed,
+  and rate-limited runs.
 - **Lead management.** Save leads from search results or manual import,
   statuses (New, Qualified, Contacted, Converted, Not Interested), notes,
   filters including source, pagination, lead deletion, and re-analysis of a
@@ -77,7 +96,7 @@ Product pages (all require a signed-in session except auth pages):
 | --- | --- |
 | `/login`, `/register` | Sign in, create an account, or enter the demo workspace |
 | `/dashboard` | Overview, stats, distributions, recent activity, source statuses, quick search |
-| `/search` | Multi-keyword search, filters, results, recent search history, manual import |
+| `/search` | Goal search, optional topic keywords, source queries, filters, results, recent search history, manual import |
 | `/history` | Full search history with pagination and per-entry delete |
 | `/leads` | Saved lead list with filters, source filter, and pagination |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
@@ -87,6 +106,7 @@ API routes (all JSON routes use the response envelope above):
 
 - `POST /api/search`
 - `GET /api/search-history`, `GET /api/search-history/[id]`, `DELETE /api/search-history/[id]`
+- `POST /api/search-history/[id]/analyze` (retry failed or pending post analyses)
 - `GET /api/leads`, `POST /api/leads`, `GET/PATCH/DELETE /api/leads/[id]`
 - `POST /api/leads/[id]/analyze`
 - `POST /api/leads/[id]/reply-suggestion` and compatible alias
@@ -170,6 +190,13 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model used for analysis and drafting |
 | `AI_REQUEST_TIMEOUT_MS` | `30000` | Per-request AI timeout in milliseconds, clamped from 1000 to 120000 |
+| `AI_MAX_CONCURRENCY` | `1` | Background analysis worker concurrency per search, clamped from 1 to 5 |
+| `AI_ANALYSIS_CAP_PER_SEARCH` | `25` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
+| `AI_REQUESTS_PER_MIN` | `15` | Client-side AI request budget per minute, clamped from 1 to 120 |
+| `AI_TOKEN_BUDGET_PER_MIN` | `6000` | Client-side estimated token budget per minute, clamped from 500 to 200000 |
+| `AI_MIN_REQUEST_INTERVAL_MS` | `1500` | Minimum delay between AI requests in milliseconds, clamped from 0 to 60000 |
+| `AI_RETRY_BASE_DELAY_MS` | `500` | Base delay for 429 exponential backoff in milliseconds, clamped from 0 to 10000 |
+| `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When provider 429 retries are exhausted, fall back to the labeled local heuristic; set `false` to keep a failed `partial` state for retry |
 | `SEARCH_MAX_KEYWORDS` | `5` | Maximum keywords per search, clamped from 1 to 20 |
 | `SEARCH_MAX_RESULTS` | `50` | Maximum result limit per search, clamped from 1 to 100 |
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
@@ -197,6 +224,12 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261223000001_init.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261223000002_v22.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261224000001_search_history_results.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261224000002_search_result_analysis_status.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261224000003_search_goal_and_post_intent.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -208,7 +241,19 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    `lead_analysis.requirements`, `lead_analysis.model_name`,
    `lead_analysis.prompt_version`, `search_history.error_code`, and
    `search_history.completed_at`, and adds the supporting constraints and
-   indexes. Preserve both migrations; do not replace them.
+   indexes. The third migration adds `search_history_results` (with RLS and
+   grants) so each search history entry can reopen its ordered result list,
+   including posts that were never saved as leads. The fourth migration adds
+   per-result analysis queue state (`analysis_status`, safe error fields,
+   `analysis_attempts`, `updated_at`) and backfills existing links as
+   `completed` when an analysis exists or `skipped` when analysis was off.
+   The fifth migration adds nullable `lead_analysis.post_intent`, normalized
+   `lead_analysis.topics`, and the allowed intent check constraint. Existing
+   analyses stay valid and fall back to their category and post content when
+   matched against a goal. Preserve all migrations; do not replace them.
+   Existing deployments must apply the third, fourth, and fifth migrations
+   before using search history details, per-post analysis states, and goal
+   filtering.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
    `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
    confirmation and recovery links through `/api/auth/confirm`.
@@ -237,10 +282,24 @@ AI hardening details:
   embedded instructions and not infer sensitive attributes or invent facts.
 - Output must match a strict JSON object schema. Scores are integers from 0 to
   100; missing or extra fields and out-of-range scores fail validation.
-- Invalid provider responses are retried at most once (bounded to two attempts,
-  maximum three), while timeout, rate limit, and authentication errors fail
-  fast with safe error codes.
-- Post text sent to the model is truncated to 2000 characters per request.
+- Invalid provider responses (including Groq JSON mode `json_validate_failed`
+  400 responses) are retried with a bounded invalid-response budget (default two
+  attempts, maximum three). Provider HTTP 429 responses are retried with bounded
+  exponential backoff plus jitter (up to four attempts), honoring
+  `Retry-After`; transient HTTP 5xx/408/425 and network failures get a bounded
+  three-attempt retry. Auth failures, non-transient validation errors, and
+  timeouts fail fast with safe error codes and never include raw provider
+  payloads. Provider errors shown to users include only the safe HTTP status.
+- Every AI request passes through a shared client-side limiter with configurable
+  concurrency, pacing, requests-per-minute, and estimated-token-per-minute
+  budgets. Completion budgets stay small and post text sent to the model is
+  truncated to 2000 characters per request.
+- If Groq keeps returning 429 after bounded retries and
+  `AI_FALLBACK_HEURISTIC_ON_429` is enabled (default), the post is analyzed by
+  the deterministic local heuristic and explicitly labeled `demo-heuristic`.
+  Disable the fallback to keep a failed `partial` state with a retry action.
+- Prompts ask for compact, evidence-only JSON and never include secrets or raw
+  provider payloads; observability counters record only safe event counts.
 
 ### Lead scoring
 
@@ -260,15 +319,54 @@ calibration against a manually reviewed evaluation set.
 
 ### Search behavior
 
-- `POST /api/search` accepts `keywords[]` (or the legacy `keyword`), `source`,
-  `limit`, `analyze`, and optional `dateFrom`, `dateTo`, `category`,
-  `analysisStatus`. Unknown filter keys return 422 `UNSUPPORTED_FILTER`.
+- `POST /api/search` accepts a natural-language `goal`, `keywords[]` (or the
+  legacy `keyword`), `source`, `limit`, `analyze`, and optional `dateFrom`,
+  `dateTo`, `category`, `analysisStatus`. At least one of `goal` or keywords is
+  required. Unknown filter keys return 422 `UNSUPPORTED_FILTER`.
+- Goal searches always run AI analysis. The planner receives the goal and any
+  topic keywords and returns up to `SEARCH_MAX_KEYWORDS` connector queries and
+  match criteria (author intents, include/exclude keywords, relevance).
+  Groq is used when configured; invalid output, provider errors, or a missing
+  key fall back to the deterministic rules planner. Both planners mix
+  Indonesian and English query phrasings and include bilingual synonyms even
+  when the goal is in only one language; AI plans that return one language only
+  are rebalanced from the rules plan. The goal and plan are stored in
+  `search_history.parameters` and shown with the results.
+- Search results (API, history pages, and stored result lists) are sorted by
+  `publishedAt` descending, newest first. Posts with a missing or invalid
+  `publishedAt` come last, and equal timestamps keep their original connector
+  order so repeated searches stay stable.
+- Goal criteria are matched against each post's stored AI signals
+  (`post_intent`, topic tags, category, relevance, content). Analyses created
+  before `post_intent` existed infer it from category and content. Pending and
+  failed analyses stay visible while processing and can be retried; skipped
+  posts never satisfy an active goal plan. Goal criteria combine with the
+  category and relevance filters.
+- When only keywords are given, no planner runs and behavior is unchanged.
 - Default limit is `min(20, SEARCH_MAX_RESULTS)`; requests above
   `SEARCH_MAX_RESULTS` fail validation.
-- `analyze` defaults to true. AI analysis is capped at 25 posts per search with
-  concurrency 3. Per-post AI failure keeps the post with `analysis: null` and a
-  safe `analysisError`, and the search status becomes `partial`. Posts past the
-  analysis cap are returned without analysis.
+- `analyze` defaults to true. `POST /api/search` stores the posts and returns
+  quickly with status `queued`; AI analysis then runs in the background after
+  the response. Results track per-post states (`pending`, `running`,
+  `completed`, `failed`, `skipped`) with attempts and safe error codes. The UI
+  polls `GET /api/search-history/:id` while analysis is active and shows
+  `Analyzing...` until pending posts finish.
+- Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 25) with
+  worker concurrency `AI_MAX_CONCURRENCY` (default 1). Posts past the cap are
+  returned as `skipped` with `ANALYSIS_LIMIT`.
+- Successful analyses are reused per post and never overwritten by re-runs.
+  Failed posts keep the stored post with `analysis: null`, a safe
+  `analysisError` and `analysisErrorCode`, and the search status becomes
+  `partial` with a clear reason. `POST /api/search-history/:id/analyze` retries
+  only failed or pending posts, and `GET /api/search-history/:id` includes
+  summary metrics (completed, failed, pending, rate-limited, heuristic).
+- When the provider remains rate limited after retries, the optional local
+  heuristic fallback labels the analysis `demo-heuristic`; otherwise the failed
+  post stays retryable. Provider 429s, retry attempts, fallbacks, and
+  completion/failure counts are recorded as safe observability counters.
+- Search responses include the search record, items, and analysis metrics;
+  history queries return the same per-result state so posts can be reviewed
+  after a reload.
 - Date filters are rejected with 422 `UNSUPPORTED_FILTER` for sources whose
   capabilities do not include `dateFilters`; the UI hides unsupported filters.
 - Source IDs accept PRD aliases (`mock`, `threads_authorized_api`,
@@ -276,7 +374,11 @@ calibration against a manually reviewed evaluation set.
   remain `demo`, `threads`, `ckelepel_threads`, and `manual`.
 - Every attempt is recorded in search history with parameters, status, result
   count, safe error code, and completion time. History records can be listed,
-  fetched, and deleted per user.
+  fetched, and deleted per user. On success, the returned posts are also linked
+  to their history record in result order, so opening a history entry (or
+  `GET /api/search-history/:id`) shows the stored results even for posts that
+  were never saved as leads. Deleting a history record removes those links but
+  keeps posts and analyses.
 
 ### Threads setup
 
@@ -380,7 +482,8 @@ lib/
   policy.ts                   Policy table of contents (ids must match section ids)
   env.ts                      Mode detection, gates, search and AI limits
   crypto.ts                   AES-256-GCM token encryption, HMAC helpers
-  domain.ts                   Shared types, categories, statuses, scoring, filters
+  domain.ts                   Shared types, categories, statuses, intents, plan types, scoring, filters
+  search-plan.ts              Rules planner, plan normalization, stored-signal matching
   validation.ts               Zod schemas and request parsers
   format.ts                   Date and text formatting
   api.ts                      Envelope helpers, error mapping, safe JSON errors
@@ -388,11 +491,11 @@ lib/
   rate-limit.ts               In-memory per-user endpoint rate limits
   auth/index.ts               Session helpers for demo and Supabase modes
   connectors/                 Sample data, manual import, Threads API, fail-closed ckelepel adapter
-  ai/                         Groq client with retry/timeout, heuristic, strict schema
+  ai/                         Groq client with retry/timeout, goal planner, heuristic, strict schema
   store/                      Store interface, demo JSON store, Supabase store
   services/                   Search, lead, data-source workflows, demo seeding
 proxy.ts                      Next 16 proxy: refreshes Supabase sessions
-supabase/migrations/          Init schema plus v2.2 migration
+supabase/migrations/          Init, v2.2, search-history-results, analysis-status, goal/post-intent migrations
 tests/                        node:test unit and integration tests
 next.config.ts                Redirects and security headers
 ```
@@ -419,7 +522,8 @@ next.config.ts                Redirects and security headers
   drafts. The stored post and analysis remain until workspace data deletion or
   a verified privacy request.
 - **History deletion.** Deleting a search history record removes only that
-  record; it does not delete leads, stored posts, or analyses.
+  record and its stored result links; it does not delete leads, stored posts,
+  or analyses.
 - **Self-service deletion.** Settings -> "Delete workspace data" disconnects
   Threads best-effort and removes saved leads, notes, reply drafts, search
   history, analyses, imported posts, and the Threads connection immediately
@@ -441,9 +545,11 @@ alias normalization, scoring and AI schema validation, prompt-injection
 controls, Groq retry/timeout behavior with injected dependencies, connector
 gate fail-closed behavior and no-loader/package invocation, Ckelepel response
 normalization, malformed record diagnostics, deduplication, timeouts, demo
-store ownership and deletion, search orchestration partial failures, and API
-error-code mapping. Live Supabase, Groq, and Threads smoke checks remain
-environment-dependent and require credentials and the v2.2 migration.
+store ownership and deletion, stored search history results, search
+orchestration partial failures, goal planning and fallback, goal criteria
+matching, and API error-code mapping. Live Supabase,
+Groq, and Threads smoke checks remain environment-dependent and require
+credentials and the latest migrations.
 
 ## Editing the policy
 
@@ -507,8 +613,8 @@ environment-dependent and require credentials and the v2.2 migration.
       in any environment where that review has not been recorded.
 - [ ] **HTTPS and cookies.** Serve production over HTTPS and ensure
       `COOKIE_SECURE` / Vercel detection keeps cookies `Secure`.
-- [ ] **Migrations.** Apply both Supabase migrations in order before pointing
-      production at the project.
+- [ ] **Migrations.** Apply all five Supabase migrations in order before
+      pointing production at the project.
 - [ ] **Version and dates.** Update `POLICY_EFFECTIVE_DATE`,
       `POLICY_LAST_UPDATED`, their display labels, and `POLICY_VERSION` whenever
       the policy changes materially.
@@ -541,8 +647,10 @@ environment-dependent and require credentials and the v2.2 migration.
   license and authorization review remain an operator responsibility.
 - Supabase email confirmation is enabled on the configured project, so new
   signups need email confirmation before signing in.
-- The v2.2 Supabase migration must be applied to the live project before live
-  Supabase smoke tests.
+- The v2.2 Supabase migration plus the search-history, per-result-status, and
+  goal/post-intent migrations must be applied to the live project before live
+  Supabase smoke tests. Analyses saved before `post_intent` existed use the
+  category/content fallback until they are re-analyzed.
 - Account deletion is request-based; workspace data deletion is self-service,
   and deleting a lead does not delete its stored post or analysis.
 - Reply drafts are copy-only; the app never posts or replies to Threads on the

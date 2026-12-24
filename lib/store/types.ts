@@ -1,5 +1,6 @@
 import type {
   AnalysisFeedback,
+  AnalysisStatus,
   ConnectedAccount,
   ConnectionStatus,
   DataSource,
@@ -10,10 +11,12 @@ import type {
   LeadRecord,
   LeadStatus,
   PostRecord,
+  PostIntent,
   Priority,
   ReplySuggestionRecord,
   SearchHistoryRecord,
   SearchParameters,
+  SearchResultItem,
   SearchStatus,
   User,
 } from "@/lib/domain";
@@ -49,6 +52,8 @@ export type UpsertAnalysisInput = {
   modelProvider: string;
   modelName: string | null;
   promptVersion: string | null;
+  postIntent?: PostIntent | null;
+  topics?: string[];
 };
 
 export type SaveConnectionInput = {
@@ -69,7 +74,31 @@ export type CreateSearchHistoryInput = {
   resultCount: number;
   errorMessage: string | null;
   errorCode?: string | null;
+  /** Pass null for searches whose AI analysis is still queued. */
   completedAt?: string | null;
+};
+
+export type UpdateSearchHistoryInput = {
+  status?: SearchStatus;
+  resultCount?: number;
+  errorMessage?: string | null;
+  errorCode?: string | null;
+  completedAt?: string | null;
+};
+
+export type SearchHistoryResultInput = {
+  postId: string;
+  analysisStatus?: AnalysisStatus;
+  analysisErrorCode?: string | null;
+  analysisErrorMessage?: string | null;
+  analysisAttempts?: number;
+};
+
+export type UpdateSearchResultStatusInput = {
+  analysisStatus: AnalysisStatus;
+  analysisErrorCode?: string | null;
+  analysisErrorMessage?: string | null;
+  analysisAttempts?: number;
 };
 
 export type CreateReplyInput = {
@@ -115,6 +144,28 @@ export interface DataStore {
     userId: string,
     historyId: string,
   ): Promise<SearchHistoryRecord | null>;
+  updateSearchHistory(
+    userId: string,
+    historyId: string,
+    patch: UpdateSearchHistoryInput,
+  ): Promise<SearchHistoryRecord | null>;
+  /** Replaces the stored result list for one history record, preserving order. */
+  setSearchHistoryResults(
+    userId: string,
+    historyId: string,
+    results: Array<string | SearchHistoryResultInput>,
+  ): Promise<void>;
+  /** Returns posts, analyses, and analysis queue states newest published first. */
+  getSearchHistoryResults(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchResultItem[]>;
+  updateSearchResultStatus(
+    userId: string,
+    historyId: string,
+    postId: string,
+    patch: UpdateSearchResultStatusInput,
+  ): Promise<void>;
   deleteSearchHistory(userId: string, historyId: string): Promise<boolean>;
 
   upsertPost(input: UpsertPostInput): Promise<PostRecord>;
@@ -123,6 +174,10 @@ export interface DataStore {
   getAnalysis(
     userId: string,
     analysisId: string,
+  ): Promise<LeadAnalysisRecord | null>;
+  getAnalysisByPost(
+    userId: string,
+    postId: string,
   ): Promise<LeadAnalysisRecord | null>;
   setAnalysisFeedback(
     userId: string,

@@ -1,12 +1,18 @@
+import Link from "next/link";
 import type { SearchHistoryRecord, SearchParameters } from "@/lib/domain";
 import { formatDateTime } from "@/lib/format";
 import { SearchStatusBadge, SourceBadge, TestDataBadge } from "./Badges";
 import HistoryDeleteButton from "./HistoryDeleteButton";
 import { IconClock } from "./icons";
-import { emptyStateClass } from "./ui";
+import { buttonSmall, emptyStateClass } from "./ui";
 
-function summarizeParameters(parameters: SearchParameters): string | null {
+export function summarizeParameters(
+  parameters: SearchParameters,
+): string | null {
   const parts: string[] = [];
+  if (parameters.plan && parameters.plan.queries.length > 0) {
+    parts.push(`Queries: ${parameters.plan.queries.join(", ")}`);
+  }
   if (parameters.dateFrom || parameters.dateTo) {
     parts.push(
       `${parameters.dateFrom ?? "any date"} to ${parameters.dateTo ?? "any date"}`,
@@ -58,9 +64,12 @@ export default function SearchHistoryList({
             <div className="flex flex-wrap items-start gap-2">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="min-w-0 break-words text-sm font-medium text-ink">
+                  <Link
+                    href={`/history/${item.id}`}
+                    className="min-w-0 break-words text-sm font-medium text-ink underline-offset-4 hover:text-accent hover:underline"
+                  >
                     {item.keyword}
-                  </p>
+                  </Link>
                   <SourceBadge source={item.dataSource} />
                   {item.dataSource === "demo" ? <TestDataBadge /> : null}
                   <SearchStatusBadge status={item.status} />
@@ -92,9 +101,18 @@ export default function SearchHistoryList({
                   </p>
                 ) : null}
               </div>
-              {showDelete ? (
-                <HistoryDeleteButton id={item.id} keyword={item.keyword} />
-              ) : null}
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <Link
+                  href={`/history/${item.id}`}
+                  className={`${buttonSmall} h-8 px-3 text-xs`}
+                  aria-label={`View history details: ${item.keyword}`}
+                >
+                  {item.resultCount > 0 ? "View results" : "Details"}
+                </Link>
+                {showDelete ? (
+                  <HistoryDeleteButton id={item.id} keyword={item.keyword} />
+                ) : null}
+              </div>
             </div>
           </li>
         );

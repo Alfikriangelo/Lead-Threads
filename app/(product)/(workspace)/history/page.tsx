@@ -53,7 +53,9 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
             Every search you run is recorded with its keywords, source,
             filters, result count, and status, including empty, partial, and
-            failed runs. Delete an entry to remove only that record.
+            failed runs. Open an entry to review the posts it returned,
+            including posts you never saved as leads. Delete an entry to remove
+            only that record and its stored result links.
           </p>
         </div>
         <Link href="/search" className={`${buttonSecondary} shrink-0`}>
@@ -81,9 +83,10 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
           </p>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-muted">
-          Deleting a history record does not delete saved leads, reply drafts,
-          stored posts, or analyses. Use Delete workspace data in Settings to
-          remove all workspace data.
+          Deleting a history record removes only that record and its stored
+          result links. It does not delete saved leads, reply drafts, stored
+          posts, or analyses. Use Delete workspace data in Settings to remove
+          all workspace data.
         </p>
         <div className="mt-4">
           <SearchHistoryList items={items} showDelete />

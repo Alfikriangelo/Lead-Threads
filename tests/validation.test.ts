@@ -22,6 +22,8 @@ function validRawAnalysis(overrides: Record<string, unknown> = {}) {
   return {
     is_relevant: true,
     category: "Website Development Needed",
+    post_intent: "needs_service",
+    topics: ["website"],
     intent: "Needs a new business website",
     business_context: "A local bakery",
     requirements: ["Menu page"],
@@ -53,6 +55,36 @@ describe("search validation", () => {
     assert.deepEqual(parsed.keywords, ["web app", "online store", "website"]);
     assert.equal(parsed.limit, 20);
     assert.equal(parsed.analyze, true);
+  });
+
+  it("accepts a goal without keywords and forces AI analysis for goal searches", () => {
+    const parsed = searchSchema.parse({
+      goal: "  Saya ingin mencari customer yang butuh website  ",
+      source: "demo",
+      analyze: false,
+    });
+    assert.equal(parsed.goal, "Saya ingin mencari customer yang butuh website");
+    assert.deepEqual(parsed.keywords, []);
+    assert.equal(parsed.analyze, true);
+
+    const withKeywords = searchSchema.parse({
+      goal: "cari info loker web developer",
+      keywords: ["web developer"],
+      source: "demo",
+    });
+    assert.deepEqual(withKeywords.keywords, ["web developer"]);
+  });
+
+  it("rejects an empty goal with no keywords and too-short goals", () => {
+    assert.equal(searchSchema.safeParse({ source: "demo" }).success, false);
+    assert.equal(
+      searchSchema.safeParse({ goal: "   ", source: "demo" }).success,
+      false,
+    );
+    assert.equal(
+      searchSchema.safeParse({ goal: "hi", source: "demo" }).success,
+      false,
+    );
   });
 
   it("normalizes PRD source aliases and rejects manual as a search source", () => {
@@ -211,5 +243,24 @@ describe("scoring and AI output validation", () => {
     assert.ok(normalized.score <= 49);
     assert.equal(normalized.suggestedReply, null);
     assert.deepEqual(normalized.requirements, ["Menu", "Booking form"]);
+    assert.equal(normalized.postIntent, "needs_service");
+    assert.deepEqual(normalized.topics, ["website"]);
+  });
+
+  it("never marks a General Business Discussion as relevant", () => {
+    const raw = rawAiAnalysisSchema.parse(
+      validRawAnalysis({
+        is_relevant: true,
+        category: "General Business Discussion",
+        post_intent: "discussion",
+      }),
+    );
+    const normalized = normalizeAiAnalysis(raw);
+    assert.equal(normalized.isRelevant, false);
+    assert.equal(normalized.classification, "General Business Discussion");
+    assert.equal(normalized.priority, "Low");
+    assert.ok(normalized.score <= 49);
+    assert.equal(normalized.suggestedReply, null);
+    assert.equal(normalized.postIntent, "discussion");
   });
 });

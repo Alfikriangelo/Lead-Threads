@@ -90,6 +90,8 @@ export function isSearchSource(value: unknown): value is SearchSource {
 }
 
 export const SEARCH_STATUSES = [
+  "queued",
+  "running",
   "completed",
   "partial",
   "empty",
@@ -99,6 +101,8 @@ export const SEARCH_STATUSES = [
 export type SearchStatus = (typeof SEARCH_STATUSES)[number];
 
 export const SEARCH_STATUS_LABELS: Record<SearchStatus, string> = {
+  queued: "Queued",
+  running: "Analyzing...",
   completed: "Completed",
   partial: "Partial results",
   empty: "No results",
@@ -106,9 +110,89 @@ export const SEARCH_STATUS_LABELS: Record<SearchStatus, string> = {
   rate_limited: "Rate limited",
 };
 
+export const ANALYSIS_STATUSES = [
+  "pending",
+  "running",
+  "completed",
+  "failed",
+  "skipped",
+] as const;
+export type AnalysisStatus = (typeof ANALYSIS_STATUSES)[number];
+
+export function isAnalysisStatus(value: unknown): value is AnalysisStatus {
+  return (
+    typeof value === "string" &&
+    (ANALYSIS_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+export const ANALYSIS_STATUS_LABELS: Record<AnalysisStatus, string> = {
+  pending: "Pending",
+  running: "Analyzing...",
+  completed: "Completed",
+  failed: "Failed",
+  skipped: "Not analyzed",
+};
+
 export type AnalysisFeedback = "relevant" | "irrelevant";
 
 export type AnalysisStatusFilter = "all" | "relevant" | "not_relevant";
+
+/** Universal author intent stored with every AI analysis, independent of the goal. */
+export const POST_INTENTS = [
+  "needs_service",
+  "hiring",
+  "offering_service",
+  "discussion",
+  "other",
+] as const;
+export type PostIntent = (typeof POST_INTENTS)[number];
+
+export function isPostIntent(value: unknown): value is PostIntent {
+  return (
+    typeof value === "string" &&
+    (POST_INTENTS as readonly string[]).includes(value)
+  );
+}
+
+export const POST_INTENT_LABELS: Record<PostIntent, string> = {
+  needs_service: "Needs a service",
+  hiring: "Hiring / job opening",
+  offering_service: "Offers a service",
+  discussion: "Discussion",
+  other: "Other",
+};
+
+/** Goal-derived criteria matched against stored post analyses. */
+export type SearchPlanCriteria = {
+  /** Author intents that satisfy the goal. Empty means any intent. */
+  intents: PostIntent[];
+  /** Topic keywords; a post must mention at least one. Empty means any topic. */
+  includeKeywords: string[];
+  /** Keywords that disqualify a post when present. */
+  excludeKeywords: string[];
+  /** When true, only analyses marked relevant qualify. */
+  relevantOnly: boolean;
+};
+
+/** Plan produced from a natural-language search goal before hitting a source. */
+export type SearchPlan = {
+  /** One-sentence interpretation of the goal shown to the user. */
+  summary: string;
+  /** Short phrases sent to the source connector. */
+  queries: string[];
+  criteria: SearchPlanCriteria;
+  source: "ai" | "rules";
+};
+
+export function isPlanCriteriaActive(criteria: SearchPlanCriteria): boolean {
+  return (
+    criteria.intents.length > 0 ||
+    criteria.includeKeywords.length > 0 ||
+    criteria.excludeKeywords.length > 0 ||
+    criteria.relevantOnly
+  );
+}
 
 export type User = {
   id: string;
@@ -135,6 +219,10 @@ export type ConnectedAccount = {
 
 export type SearchParameters = {
   keywords?: string[];
+  /** Natural-language goal the user typed; when set, the plan drove the search. */
+  goal?: string;
+  /** Goal-to-search plan generated before querying the source. */
+  plan?: SearchPlan;
   limit?: number;
   analyze?: boolean;
   dateFrom?: string;
@@ -193,6 +281,10 @@ export type LeadAnalysisRecord = {
   modelProvider: string;
   modelName?: string | null;
   promptVersion?: string | null;
+  /** Universal author intent; null/undefined on analyses created before v2.4. */
+  postIntent?: PostIntent | null;
+  /** Short topic tags extracted from the post. */
+  topics?: string[];
   feedback: AnalysisFeedback | null;
   createdAt: string;
 };
@@ -226,6 +318,121 @@ export type LeadListItem = LeadRecord & {
 export type LeadDetail = LeadListItem & {
   replies: ReplySuggestionRecord[];
 };
+
+export type SearchResultItem = {
+  post: PostRecord;
+  analysis: LeadAnalysisRecord | null;
+  /** Safe per-post AI error message when analysis failed or was skipped. */
+  analysisError?: string | null;
+  /** Safe machine-readable AI error category for a failed analysis. */
+  analysisErrorCode?: string | null;
+  /** Queue state for AI analysis of this post in the owning search. */
+  analysisStatus?: AnalysisStatus;
+  /** Number of worker attempts made to analyze this post for the search. */
+  analysisAttempts?: number;
+  leadId: string | null;
+};
+
+export type SearchAnalysisMetrics = {
+  total: number;
+  completed: number;
+  failed: number;
+  pending: number;
+  running: number;
+  skipped: number;
+  attempts: number;
+  /** Posts whose last failure was an AI provider 429 rate limit. */
+  rateLimited: number;
+  /** Posts whose stored analysis came from the local heuristic analyzer. */
+  heuristic: number;
+};
+
+function publishedAtTime(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * Newest `publishedAt` first. Missing or invalid timestamps go last, and
+ * equal timestamps keep their original order so queue and history stay stable.
+ */
+export function sortByPublishedAtDesc<T>(
+  items: readonly T[],
+  getPublishedAt: (item: T) => string | null | undefined,
+): T[] {
+  return items
+    .map((item, index) => ({
+      item,
+      index,
+      time: publishedAtTime(getPublishedAt(item)),
+    }))
+    .sort((a, b) => {
+      if (a.time !== null && b.time !== null) {
+        if (a.time !== b.time) return b.time - a.time;
+      } else if (a.time !== null) {
+        return -1;
+      } else if (b.time !== null) {
+        return 1;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.item);
+}
+
+export function summarizeSearchAnalysis(
+  items: SearchResultItem[],
+): SearchAnalysisMetrics {
+  const metrics: SearchAnalysisMetrics = {
+    total: items.length,
+    completed: 0,
+    failed: 0,
+    pending: 0,
+    running: 0,
+    skipped: 0,
+    attempts: 0,
+    rateLimited: 0,
+    heuristic: 0,
+  };
+  for (const item of items) {
+    const status: AnalysisStatus =
+      item.analysisStatus ??
+      (item.analysis ? "completed" : item.analysisError ? "failed" : "pending");
+    metrics[status] += 1;
+    metrics.attempts += item.analysisAttempts ?? 0;
+    if (item.analysisErrorCode === "AI_RATE_LIMIT") metrics.rateLimited += 1;
+    if (item.analysis?.modelProvider === "demo-heuristic") {
+      metrics.heuristic += 1;
+    }
+  }
+  return metrics;
+}
+
+export function filterSearchResultsByCategories(
+  items: SearchResultItem[],
+  categories: readonly LeadCategory[],
+): SearchResultItem[] {
+  if (categories.length === 0) return items;
+  const selected = new Set(categories);
+  return items.filter(
+    (item) =>
+      item.analysis !== null && selected.has(item.analysis.classification),
+  );
+}
+
+export function countSearchResultCategories(
+  items: SearchResultItem[],
+): Array<{ category: LeadCategory; count: number }> {
+  const counts = new Map<LeadCategory, number>();
+  for (const item of items) {
+    if (!item.analysis) continue;
+    const category = item.analysis.classification;
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  return LEAD_CATEGORIES.filter((category) => counts.has(category)).map(
+    (category) => ({ category, count: counts.get(category) ?? 0 }),
+  );
+}
 
 export type LeadFilters = {
   status?: LeadStatus;

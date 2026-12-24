@@ -166,9 +166,10 @@ export default async function DashboardPage() {
               Quick search
             </h2>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Enter a keyword to open Search and analyze matching posts right
-              away. It starts on Sample data; choose another available source
-              on the Search page for live posts you are authorized to read.
+              Describe what you want to find to open Search and analyze
+              matching posts right away. It starts on Sample data; choose
+              another available source on the Search page for live posts you are
+              authorized to read.
             </p>
           </div>
           <form
@@ -177,17 +178,17 @@ export default async function DashboardPage() {
             className="flex flex-col gap-2 sm:flex-row"
           >
             <input type="hidden" name="run" value="1" />
-            <label htmlFor="quick-keyword" className="sr-only">
-              Keyword or phrase
+            <label htmlFor="quick-goal" className="sr-only">
+              Your goal
             </label>
             <input
-              id="quick-keyword"
-              name="keyword"
+              id="quick-goal"
+              name="goal"
               type="search"
               required
-              minLength={2}
-              maxLength={100}
-              placeholder="e.g. need a website"
+              minLength={3}
+              maxLength={300}
+              placeholder="e.g. cari customer yang butuh website"
               autoComplete="off"
               className={`${inputClass} sm:min-w-0 sm:flex-1`}
             />
@@ -228,8 +229,8 @@ export default async function DashboardPage() {
               No leads yet
             </h2>
             <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
-              Run a keyword search against Sample data, review the analyzed
-              posts, and save the ones worth pursuing. You can also paste a post
+              Run a goal search against Sample data, review the analyzed posts,
+              and save the ones worth pursuing. You can also paste a post
               manually on the Search page.
             </p>
           </div>

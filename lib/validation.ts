@@ -107,6 +107,16 @@ const keywordSchema = z
       "Keywords can only contain letters, numbers, spaces, and basic punctuation.",
   });
 
+const goalSchema = z
+  .string()
+  .trim()
+  .max(300, "Keep your goal under 300 characters.")
+  .optional()
+  .transform((value) => (value ? value : undefined))
+  .refine((value) => value === undefined || value.length >= 3, {
+    message: "Describe your goal in at least 3 characters.",
+  });
+
 const searchSourceSchema = z
   .string()
   .trim()
@@ -138,6 +148,8 @@ const analysisStatusSchema = z
 
 export const searchSchema = z
   .object({
+    /** Natural-language goal translated into a search plan by the planner. */
+    goal: goalSchema,
     keywords: z.array(keywordSchema).optional(),
     /** Legacy v2.0 single-keyword field; still accepted for compatibility. */
     keyword: keywordSchema.optional(),
@@ -157,11 +169,11 @@ export const searchSchema = z
   .superRefine((data, ctx) => {
     const limits = getSearchLimits();
     const rawKeywords = [...(data.keywords ?? []), ...(data.keyword ? [data.keyword] : [])];
-    if (rawKeywords.length === 0) {
+    if (rawKeywords.length === 0 && !data.goal) {
       ctx.addIssue({
         code: "custom",
-        path: ["keywords"],
-        message: "Enter at least one keyword.",
+        path: ["goal"],
+        message: "Describe your goal or enter at least one keyword.",
       });
     }
     const keywords = normalizeKeywords(rawKeywords);
@@ -199,6 +211,8 @@ export const searchSchema = z
       keywords,
       keyword: keywords.join(", "),
       limit,
+      // Goal matching depends on AI signals, so a goal search always analyzes.
+      analyze: data.analyze || Boolean(data.goal),
     };
   });
 

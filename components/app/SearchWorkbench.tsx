@@ -12,40 +12,26 @@ import type {
 import {
   LEAD_CATEGORIES,
   type AnalysisStatusFilter,
-  type LeadAnalysisRecord,
-  type PostRecord,
   type SearchHistoryRecord,
+  type SearchResultItem,
   type SearchSource,
   type SearchStatus,
 } from "@/lib/domain";
-import { formatDateTime } from "@/lib/format";
-import AnalysisFeedback from "./AnalysisFeedback";
 import {
-  CategoryBadge,
-  PriorityBadge,
-  SearchStatusBadge,
-  SourceBadge,
   TestDataBadge,
 } from "./Badges";
-import ScoreBars from "./ScoreBars";
+import SearchResultsSection from "./SearchResultsSection";
 import {
   IconAlert,
-  IconArrowRight,
-  IconCheck,
-  IconExternal,
   IconSearch,
   IconSparkles,
 } from "./icons";
 import {
   alertErrorClass,
-  alertWarningClass,
   buttonPrimary,
   buttonSecondary,
-  buttonSmall,
-  buttonSmallPrimary,
   cardClass,
   cardPad,
-  emptyStateClass,
   hintClass,
   inputClass,
   labelClass,
@@ -56,13 +42,6 @@ import {
 
 export type SearchSourceOption = ConnectorStatus & {
   capabilities: ConnectorCapabilities;
-};
-
-type SearchResultItem = {
-  post: PostRecord;
-  analysis: LeadAnalysisRecord | null;
-  analysisError?: string | null;
-  leadId: string | null;
 };
 
 type SearchResponse = {
@@ -114,12 +93,14 @@ function sourceOptionLabel(item: ConnectorStatus): string {
 
 export default function SearchWorkbench({
   initialKeyword,
+  initialGoal,
   autoRun,
   sources,
   maxKeywords,
   maxResults,
 }: {
   initialKeyword: string;
+  initialGoal: string;
   autoRun: boolean;
   sources: SearchSourceOption[];
   maxKeywords: number;
@@ -135,6 +116,7 @@ export default function SearchWorkbench({
     );
   const defaultLimit = Math.min(20, maxResults);
 
+  const [goalInput, setGoalInput] = useState(initialGoal);
   const [keywordInput, setKeywordInput] = useState(initialKeyword);
   const [source, setSource] = useState<SearchSource>(
     selectableSources[0]?.source ?? "demo",
@@ -150,15 +132,15 @@ export default function SearchWorkbench({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<SearchResponse | null>(null);
-  const [savedLeads, setSavedLeads] = useState<Record<string, string>>({});
-  const [savingPostId, setSavingPostId] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const autoRan = useRef(false);
 
   const selectedSource =
     selectableSources.find((item) => item.source === source) ??
     selectableSources[0];
   const parsedKeywords = parseKeywordInput(keywordInput);
+  const goalText = goalInput.trim();
+  const goalActive = goalText.length > 0;
+  const effectiveAnalyze = analyze || goalActive;
 
   function resetFilters() {
     setDateFrom("");
@@ -184,9 +166,18 @@ export default function SearchWorkbench({
       return;
     }
 
+    const goal = goalInput.trim();
     const keywords = parseKeywordInput(keywordInput);
-    if (keywords.length === 0) {
-      setError("Enter at least one keyword.");
+    if (!goal && keywords.length === 0) {
+      setError("Describe your goal or enter at least one keyword.");
+      return;
+    }
+    if (goal.length > 0 && goal.length < 3) {
+      setError("Describe your goal in at least 3 characters.");
+      return;
+    }
+    if (goal.length > 300) {
+      setError("Keep your goal under 300 characters.");
       return;
     }
     if (keywords.length > maxKeywords) {
@@ -201,7 +192,11 @@ export default function SearchWorkbench({
       setError("Keep each keyword under 100 characters.");
       return;
     }
-    if (keywords.length > 1 && !selectedSource.capabilities.multiKeyword) {
+    if (
+      !goal &&
+      keywords.length > 1 &&
+      !selectedSource.capabilities.multiKeyword
+    ) {
       setError("This source does not support multiple keywords in one search.");
       return;
     }
@@ -230,19 +225,20 @@ export default function SearchWorkbench({
 
     setRunning(true);
     setError(null);
-    setSaveError(null);
 
+    const analyzeRequested = analyze || goal.length > 0;
     const payload: Record<string, unknown> = {
       source: selectedSource.source,
-      keywords,
       limit: numericLimit,
-      analyze,
+      analyze: analyzeRequested,
     };
+    if (goal) payload.goal = goal;
+    if (keywords.length > 0) payload.keywords = keywords;
     if (selectedSource.capabilities.dateFilters) {
       if (dateFrom) payload.dateFrom = dateFrom;
       if (dateTo) payload.dateTo = dateTo;
     }
-    if (analyze) {
+    if (analyzeRequested) {
       if (category) payload.category = category;
       if (analysisStatus !== "all") payload.analysisStatus = analysisStatus;
     }
@@ -260,19 +256,18 @@ export default function SearchWorkbench({
       return;
     }
 
-    const saved: Record<string, string> = {};
-    for (const item of result.data.items) {
-      if (item.leadId) saved[item.post.id] = item.leadId;
-    }
-    setSavedLeads(saved);
     setOutcome(result.data);
     router.refresh();
   }
 
   useEffect(() => {
     if (!autoRun || autoRan.current) return;
-    const trimmed = initialKeyword.trim();
-    if (trimmed.length < 2 || trimmed.length > 100) return;
+    const trimmedGoal = initialGoal.trim();
+    const trimmedKeyword = initialKeyword.trim();
+    const validGoal = trimmedGoal.length >= 3 && trimmedGoal.length <= 300;
+    const validKeyword =
+      trimmedKeyword.length >= 2 && trimmedKeyword.length <= 100;
+    if (!validGoal && !validKeyword) return;
     const timer = setTimeout(() => {
       if (autoRan.current) return;
       autoRan.current = true;
@@ -281,30 +276,10 @@ export default function SearchWorkbench({
     return () => clearTimeout(timer);
     // Only run once for the query string the page was opened with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoRun, initialKeyword]);
-
-  async function saveLead(item: SearchResultItem) {
-    if (savingPostId || !item.analysis) return;
-    setSaveError(null);
-    setSavingPostId(item.post.id);
-    const result = await apiRequest<{ lead: { id: string } }>("/api/leads", {
-      method: "POST",
-      json: { postId: item.post.id, analysisId: item.analysis.id },
-    });
-    setSavingPostId(null);
-    if (!result.ok) {
-      setSaveError(result.error.message);
-      return;
-    }
-    setSavedLeads((previous) => ({
-      ...previous,
-      [item.post.id]: result.data.lead.id,
-    }));
-    router.refresh();
-  }
+  }, [autoRun, initialGoal, initialKeyword]);
 
   const showDateFilters = Boolean(selectedSource?.capabilities.dateFilters);
-  const showAnalysisFilters = analyze;
+  const showAnalysisFilters = effectiveAnalyze;
   const showFilters = showDateFilters || showAnalysisFilters;
 
   return (
@@ -313,10 +288,10 @@ export default function SearchWorkbench({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.16em] text-accent">
-              Keyword search
+              Goal search
             </p>
             <h2 id="search-form-title" className={`mt-1.5 ${sectionTitleClass}`}>
-              Find posts that sound like buyers
+              Describe who or what you want to find
             </h2>
           </div>
         </div>
@@ -338,25 +313,24 @@ export default function SearchWorkbench({
 
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_240px]">
             <div>
-              <label htmlFor="search-keyword" className={labelClass}>
-                Keywords or phrases
+              <label htmlFor="search-goal" className={labelClass}>
+                Your goal
               </label>
               <textarea
-                id="search-keyword"
-                name="keywords"
+                id="search-goal"
+                name="goal"
                 rows={2}
-                value={keywordInput}
-                onChange={(event) => setKeywordInput(event.target.value)}
-                placeholder="e.g. need a website, online store, web app"
-                maxLength={600}
+                value={goalInput}
+                onChange={(event) => setGoalInput(event.target.value)}
+                placeholder="e.g. Saya ingin mencari customer yang butuh website, or cari info loker web developer"
+                maxLength={300}
                 autoComplete="off"
                 className={textareaClass}
               />
               <p className={hintClass}>
-                Separate up to {maxKeywords} keywords with commas or new lines.
-                {parsedKeywords.length > 0
-                  ? ` ${parsedKeywords.length} of ${maxKeywords} used.`
-                  : ""}
+                Write what you want to find in natural language. The planner
+                turns it into effective search phrases and filters results to
+                match your goal.
               </p>
             </div>
             <div>
@@ -384,6 +358,30 @@ export default function SearchWorkbench({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="search-keyword" className={labelClass}>
+              Topic keywords (optional)
+            </label>
+            <input
+              id="search-keyword"
+              name="keywords"
+              type="text"
+              value={keywordInput}
+              onChange={(event) => setKeywordInput(event.target.value)}
+              placeholder="e.g. website, web developer"
+              maxLength={600}
+              autoComplete="off"
+              className={inputClass}
+            />
+            <p className={hintClass}>
+              Optional topic hints. Separate up to {maxKeywords} keywords with
+              commas. Without a goal, keywords are searched directly.
+              {parsedKeywords.length > 0
+                ? ` ${parsedKeywords.length} of ${maxKeywords} used.`
+                : ""}
+            </p>
           </div>
 
           {selectedSource ? (
@@ -449,7 +447,8 @@ export default function SearchWorkbench({
                   id="search-analyze"
                   name="analyze"
                   type="checkbox"
-                  checked={analyze}
+                  checked={effectiveAnalyze}
+                  disabled={goalActive}
                   onChange={(event) => setAnalyze(event.target.checked)}
                   className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
                 />
@@ -458,9 +457,11 @@ export default function SearchWorkbench({
                     Analyze results with AI
                   </span>
                   <span className="mt-0.5 block text-xs leading-relaxed text-muted">
-                    Classifies, scores, and extracts requirements. Up to{" "}
-                    {AI_ANALYSIS_CAP} posts per search are analyzed; extra
-                    posts are returned without analysis.
+                    {goalActive
+                      ? "Required for goal search: AI analysis matches each post to your goal. Up to "
+                      : "Classifies, scores, and extracts requirements. Up to "}
+                    {AI_ANALYSIS_CAP} posts per search are analyzed; extra posts
+                    are returned without analysis.
                   </span>
                 </span>
               </label>
@@ -563,15 +564,11 @@ export default function SearchWorkbench({
               disabled={running || !selectedSource}
             >
               {running ? (
-                analyze ? (
-                  "Searching and analyzing..."
-                ) : (
-                  "Searching..."
-                )
+                "Searching..."
               ) : (
                 <>
                   <IconSearch className="h-4 w-4" />
-                  {analyze ? "Search and analyze" : "Search"}
+                  {effectiveAnalyze ? "Search and analyze" : "Search"}
                 </>
               )}
             </button>
@@ -591,233 +588,16 @@ export default function SearchWorkbench({
       </section>
 
       {outcome ? (
-        <section aria-labelledby="search-results-title" className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 id="search-results-title" className={sectionTitleClass}>
-                  Results
-                </h2>
-                <SearchStatusBadge status={outcome.status} />
-                <SourceBadge source={outcome.source} />
-                {outcome.source === "demo" ? <TestDataBadge /> : null}
-              </div>
-              <p className="mt-1 text-sm text-muted">
-                {outcome.items.length}{" "}
-                {outcome.items.length === 1 ? "post" : "posts"} for{" "}
-                &ldquo;{outcome.history.keyword}&rdquo;
-              </p>
-            </div>
-            {outcome.note || outcome.hasMore ? (
-              <p className="max-w-md text-xs leading-relaxed text-muted">
-                {outcome.note}
-                {outcome.hasMore
-                  ? `${outcome.note ? " " : ""}More matching posts are available than the ${limit} requested. Increase the result limit to see more.`
-                  : ""}
-              </p>
-            ) : null}
-          </div>
-
-          {outcome.diagnostics && outcome.diagnostics.length > 0 ? (
-            <div className={alertWarningClass} role="status">
-              <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-semibold">
-                  Source diagnostics ({outcome.diagnostics.length})
-                </p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
-                  {outcome.diagnostics.slice(0, 5).map((diagnostic, index) => (
-                    <li key={`${diagnostic.code}-${diagnostic.index ?? index}`}>
-                      {diagnostic.message}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          ) : null}
-
-          {saveError ? (
-            <div className={alertErrorClass} role="alert">
-              <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{saveError}</span>
-            </div>
-          ) : null}
-
-          {outcome.items.length === 0 ? (
-            <div className={emptyStateClass}>
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
-                <IconSearch className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-ink">
-                  No matching posts found
-                </p>
-                <p className="mx-auto mt-1 max-w-md text-[0.8125rem] leading-relaxed text-muted">
-                  Try a broader phrase such as &ldquo;need a website&rdquo; or
-                  &ldquo;web app&rdquo;, widen the date range, or clear the
-                  category and relevance filters.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <ul className="space-y-4">
-              {outcome.items.map((item) => {
-                const { post, analysis } = item;
-                const savedLeadId = savedLeads[post.id] ?? item.leadId;
-                return (
-                  <li key={post.id}>
-                    <article className={`${cardClass} ${cardPad}`}>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <SourceBadge source={post.source} />
-                        {post.source === "demo" ? <TestDataBadge /> : null}
-                        {analysis ? (
-                          <>
-                            <CategoryBadge category={analysis.classification} />
-                            <PriorityBadge priority={analysis.priority} />
-                            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark">
-                              Score {analysis.score}/100
-                            </span>
-                          </>
-                        ) : (
-                          <span className="ml-auto inline-flex items-center rounded-full border border-line bg-paper px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-muted">
-                            Not analyzed
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-3.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                        <span className="text-sm font-semibold text-ink">
-                          {post.authorIdentifier
-                            ? `@${post.authorIdentifier}`
-                            : "Unknown author"}
-                        </span>
-                        <span aria-hidden="true" className="text-muted">
-                          ·
-                        </span>
-                        {post.publishedAt ? (
-                          <time
-                            dateTime={post.publishedAt}
-                            className="text-xs text-muted"
-                          >
-                            {formatDateTime(post.publishedAt)}
-                          </time>
-                        ) : (
-                          <span className="text-xs text-muted">
-                            Date not provided
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="mt-2 whitespace-pre-line break-words text-[0.9375rem] leading-relaxed text-body">
-                        {post.content}
-                      </p>
-
-                      {analysis ? (
-                        <div className="mt-4 rounded-xl border border-line bg-paper/70 p-4">
-                          <div className="flex items-start gap-2.5">
-                            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-                              <IconSparkles className="h-4 w-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-ink">
-                                {analysis.intent}
-                              </p>
-                              <p className="mt-1 break-words text-[0.8125rem] leading-relaxed text-body">
-                                {analysis.explanation}
-                              </p>
-                              {analysis.businessContext ? (
-                                <p className="mt-2 break-words text-xs leading-relaxed text-muted">
-                                  Business context: {analysis.businessContext}
-                                </p>
-                              ) : null}
-                              {analysis.requirements.length > 0 ? (
-                                <p className="mt-1 break-words text-xs leading-relaxed text-muted">
-                                  Requirements:{" "}
-                                  {analysis.requirements.join(", ")}
-                                </p>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="mt-4 border-t border-line pt-3.5">
-                            <ScoreBars analysis={analysis} compact />
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="mt-4 rounded-xl border border-dashed border-line-strong bg-paper/70 p-4 text-[0.8125rem] leading-relaxed text-muted">
-                          {item.analysisError ? (
-                            <span>
-                              <span className="font-medium text-ink">
-                                AI analysis unavailable.{" "}
-                              </span>
-                              {item.analysisError}
-                            </span>
-                          ) : analyze ? (
-                            <span>
-                              This post was not analyzed. AI analysis covers up
-                              to {AI_ANALYSIS_CAP} posts per search, so posts
-                              beyond that limit are shown without analysis.
-                            </span>
-                          ) : (
-                            <span>
-                              AI analysis was turned off for this search. Run
-                              the search again with analysis enabled to score
-                              this post and save it as a lead.
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                        {analysis ? (
-                          <AnalysisFeedback
-                            analysisId={analysis.id}
-                            initialFeedback={analysis.feedback}
-                          />
-                        ) : (
-                          <span />
-                        )}
-                        <div className="flex flex-wrap items-center gap-2">
-                          {post.permalink ? (
-                            <a
-                              href={post.permalink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={buttonSmall}
-                            >
-                              Open post
-                              <IconExternal className="h-3.5 w-3.5" />
-                            </a>
-                          ) : null}
-                          {analysis && savedLeadId ? (
-                            <Link
-                              href={`/leads/${savedLeadId}`}
-                              className={buttonSmall}
-                            >
-                              <IconCheck className="h-3.5 w-3.5 text-positive" />
-                              Saved to leads
-                              <IconArrowRight className="h-3.5 w-3.5" />
-                            </Link>
-                          ) : analysis ? (
-                            <button
-                              type="button"
-                              className={buttonSmallPrimary}
-                              onClick={() => void saveLead(item)}
-                              disabled={savingPostId !== null}
-                            >
-                              {savingPostId === post.id
-                                ? "Saving..."
-                                : "Save as lead"}
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    </article>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+        <SearchResultsSection
+          key={outcome.history.id}
+          initialHistory={outcome.history}
+          initialItems={outcome.items}
+          hasMore={outcome.hasMore}
+          note={outcome.note}
+          diagnostics={outcome.diagnostics ?? []}
+          analyze={outcome.history.parameters.analyze !== false}
+          aiAnalysisCap={AI_ANALYSIS_CAP}
+        />
       ) : (
         <section className={`${cardClass} ${cardPad}`}>
           <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">

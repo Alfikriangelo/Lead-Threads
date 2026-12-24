@@ -21,7 +21,7 @@ import { getStore } from "@/lib/store";
 export const metadata: Metadata = {
   title: "Search",
   description:
-    "Search authorized sources for website development leads and analyze posts with AI.",
+    "Describe who or what you want to find in natural language and search authorized sources with AI analysis.",
 };
 
 type SearchPageProps = {
@@ -36,7 +36,11 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   const rawKeyword =
     typeof params.keyword === "string" ? params.keyword : "";
   const keywordParam = rawKeyword.trim().slice(0, 100);
-  const autoRun = params.run === "1" && keywordParam.length >= 2;
+  const rawGoal = typeof params.goal === "string" ? params.goal : "";
+  const goalParam = rawGoal.trim().slice(0, 300);
+  const autoRun =
+    params.run === "1" &&
+    (goalParam.length >= 3 || keywordParam.length >= 2);
 
   const [history, dataSources] = await Promise.all([
     store.listSearchHistory(user.id, 12),
@@ -56,9 +60,9 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         <p className={eyebrowClass}>Lead discovery</p>
         <h1 className={`mt-2 ${pageTitleClass}`}>Search</h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-          Search authorized sources for people asking for a website, online
-          store, or web app. Every post is analyzed for buying intent,
-          classified, and scored before you save it as a lead.
+          Describe what you want to find in natural language. The planner turns
+          your goal into effective search phrases, and AI analysis matches each
+          post to what you are looking for.
         </p>
       </header>
 
@@ -66,6 +70,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         <div className="min-w-0 space-y-6">
           <SearchWorkbench
             initialKeyword={keywordParam}
+            initialGoal={goalParam}
             autoRun={autoRun}
             sources={sources}
             maxKeywords={limits.maxKeywords}
@@ -107,14 +112,15 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
             </h2>
             <ul className="mt-3 space-y-3 text-[0.8125rem] leading-relaxed text-body">
               <li>
-                Use phrases people write when they need help, such as
-                &ldquo;need a website&rdquo;, &ldquo;redesign my site&rdquo;,
-                &ldquo;online store&rdquo;, or &ldquo;web app&rdquo;.
+                Write your goal the way you would tell a colleague, such as
+                &ldquo;saya ingin mencari customer yang butuh website&rdquo; or
+                &ldquo;cari info loker web developer&rdquo;.
               </li>
               <li>
-                Separate multiple keywords with commas or new lines to search
-                up to {limits.maxKeywords} phrases in one run. Each keyword
-                matches all of its words; broader words return more posts.
+                The planner generates up to {limits.maxKeywords} effective
+                search phrases from your goal. You can add topic keywords such
+                as &ldquo;website&rdquo; or &ldquo;web developer&rdquo; to keep
+                the search focused.
               </li>
               <li>
                 The result limit controls how many posts a source returns. AI

@@ -90,6 +90,8 @@ export async function seedDemoWorkspace(userId: string): Promise<void> {
         postId: savedPost.id,
         isRelevant: analysis.isRelevant,
         classification: analysis.classification,
+        postIntent: analysis.postIntent,
+        topics: analysis.topics,
         intent: analysis.intent,
         businessContext: analysis.businessContext,
         requirements: analysis.requirements,
@@ -108,7 +110,7 @@ export async function seedDemoWorkspace(userId: string): Promise<void> {
       analyzed.push({ post: savedPost, analysis: savedAnalysis });
     }
 
-    await store.createSearchHistory({
+    const history = await store.createSearchHistory({
       userId,
       dataSource: "demo",
       keyword: plan.keyword,
@@ -123,6 +125,11 @@ export async function seedDemoWorkspace(userId: string): Promise<void> {
       errorCode: null,
       completedAt: new Date().toISOString(),
     });
+    await store.setSearchHistoryResults(
+      userId,
+      history.id,
+      analyzed.map((item) => item.post.id),
+    );
 
     const candidates = analyzed
       .filter((item) => item.analysis.isRelevant)

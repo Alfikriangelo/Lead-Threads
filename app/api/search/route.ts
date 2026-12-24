@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import {
   handleRouteError,
   jsonError,
@@ -7,7 +8,7 @@ import {
 } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import { runSearch } from "@/lib/services/search";
+import { runSearch, runSearchAnalysis } from "@/lib/services/search";
 import {
   firstIssue,
   hasUnsupportedKeys,
@@ -38,6 +39,13 @@ export async function POST(request: Request) {
 
     enforceRateLimit(user.id, "search", { limit: 30, windowMs: 60_000 });
     const outcome = await runSearch(user.id, parsed.data);
+    if (outcome.status === "queued") {
+      // AI analysis runs after the response so the search UI can render the
+      // stored posts immediately while progress is polled per result.
+      after(async () => {
+        await runSearchAnalysis(user.id, outcome.history.id);
+      });
+    }
     return jsonSuccess({
       searchId: outcome.history.id,
       source: outcome.source,
@@ -47,6 +55,7 @@ export async function POST(request: Request) {
       note: outcome.note,
       diagnostics: outcome.diagnostics,
       history: outcome.history,
+      metrics: outcome.metrics,
     });
   } catch (error) {
     return handleRouteError(error);

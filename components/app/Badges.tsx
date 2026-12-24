@@ -129,8 +129,10 @@ export function ConnectorStateBadge({
 }
 
 export function SearchStatusBadge({ status }: { status: SearchStatus }) {
-  const tone =
-    status === "completed"
+  const active = status === "queued" || status === "running";
+  const tone = active
+    ? "border-accent-line bg-accent-soft text-accent-dark"
+    : status === "completed"
       ? "border-[#bfe3d2] bg-positive-soft text-positive"
       : status === "empty"
         ? "border-line bg-paper text-muted"
@@ -140,6 +142,10 @@ export function SearchStatusBadge({ status }: { status: SearchStatus }) {
   const icon =
     status === "completed" ? (
       <IconCheck className="h-3.5 w-3.5" />
+    ) : active ? (
+      <IconRefresh
+        className={`h-3.5 w-3.5 ${status === "running" ? "animate-spin" : ""}`}
+      />
     ) : status === "rate_limited" || status === "partial" ? (
       <IconClock className="h-3.5 w-3.5" />
     ) : status === "failed" ? (
@@ -158,7 +164,7 @@ export function ProviderBadge({ provider }: { provider: string }) {
   const label = isGroq
     ? "Groq AI"
     : provider === "demo-heuristic"
-      ? "Local analyzer"
+      ? "Local heuristic (demo-heuristic)"
       : provider || "AI";
   return (
     <span

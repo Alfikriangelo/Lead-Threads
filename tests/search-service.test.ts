@@ -5,7 +5,11 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { ApiError } from "@/lib/api";
 import { ConnectorError } from "@/lib/connectors/types";
-import { runSearch } from "@/lib/services/search";
+import {
+  requestSearchAnalysisRetry,
+  runSearch,
+  runSearchAnalysis,
+} from "@/lib/services/search";
 import { getStore } from "@/lib/store";
 import { searchSchema } from "@/lib/validation";
 
@@ -19,6 +23,14 @@ before(async () => {
   process.env.APP_MODE = "demo";
   process.env.DEMO_DATA_FILE = dbFile;
   process.env.GROQ_API_KEY = " ";
+  // Keep the client-side limiter fast in tests while still exercising it.
+  process.env.AI_MAX_CONCURRENCY = "1";
+  process.env.AI_ANALYSIS_CAP_PER_SEARCH = "25";
+  process.env.AI_REQUESTS_PER_MIN = "120";
+  process.env.AI_TOKEN_BUDGET_PER_MIN = "200000";
+  process.env.AI_MIN_REQUEST_INTERVAL_MS = "0";
+  process.env.AI_RETRY_BASE_DELAY_MS = "0";
+  delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
   delete process.env.THREADS_CKELEPEL_ENABLED;
   delete process.env.THREADS_CKELEPEL_AUTHORIZATION_STATUS;
   delete process.env.THREADS_CKELEPEL_REVIEW_REFERENCE;
@@ -30,8 +42,81 @@ after(async () => {
   await fs.rm(tempDir, { recursive: true, force: true });
 });
 
+function groqAnalysis(overrides: Record<string, unknown> = {}) {
+  return {
+    is_relevant: true,
+    category: "Website Development Needed",
+    post_intent: "needs_service",
+    topics: ["website"],
+    intent: "Needs a new business website",
+    business_context: "A local bakery",
+    requirements: ["Menu page"],
+    intent_score: 80,
+    relevance_score: 85,
+    specificity_score: 70,
+    opportunity_score: 75,
+    explanation: "The author asks for help building a website.",
+    suggested_reply: "Happy to help with your bakery website.",
+    ...overrides,
+  };
+}
+
+function chatResponse(content: string): Response {
+  return new Response(
+    JSON.stringify({ choices: [{ message: { content } }] }),
+    {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    },
+  );
+}
+
+async function withAiEnv(
+  options: {
+    key?: string;
+    fallback?: string;
+    cap?: string;
+  },
+  fn: () => Promise<void>,
+) {
+  const originalFetch = globalThis.fetch;
+  const keys = [
+    "GROQ_API_KEY",
+    "AI_FALLBACK_HEURISTIC_ON_429",
+    "AI_ANALYSIS_CAP_PER_SEARCH",
+  ] as const;
+  const previous = new Map<string, string | undefined>();
+  for (const key of keys) previous.set(key, process.env[key]);
+
+  if (options.key === undefined) delete process.env.GROQ_API_KEY;
+  else process.env.GROQ_API_KEY = options.key;
+
+  if (options.fallback === undefined) {
+    delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
+  } else {
+    process.env.AI_FALLBACK_HEURISTIC_ON_429 = options.fallback;
+  }
+
+  if (options.cap === undefined) {
+    process.env.AI_ANALYSIS_CAP_PER_SEARCH = "25";
+  } else {
+    process.env.AI_ANALYSIS_CAP_PER_SEARCH = options.cap;
+  }
+
+  try {
+    await fn();
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of keys) {
+      const value = previous.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 describe("search orchestration", () => {
-  it("runs multi-keyword demo search, analyzes with the heuristic, and records history", async () => {
+  it("queues search results quickly, then analyzes them with the heuristic and records history", async () => {
     const input = searchSchema.parse({
       keywords: ["web app", "online store"],
       source: "mock",
@@ -40,37 +125,142 @@ describe("search orchestration", () => {
     const outcome = await runSearch("search-user-1", input);
 
     assert.equal(outcome.source, "demo");
-    assert.equal(outcome.status, "completed");
+    assert.equal(outcome.status, "queued");
+    assert.equal(outcome.history.status, "queued");
+    assert.equal(outcome.history.completedAt, null);
     assert.ok(outcome.items.length > 0);
     assert.ok(outcome.items.length <= 4);
     assert.ok(outcome.note && /sample dataset/i.test(outcome.note));
     for (const item of outcome.items) {
       assert.equal(item.post.source, "demo");
       assert.ok(item.post.retrievedAt?.endsWith("Z"));
+      assert.equal(item.analysis, null);
+      assert.equal(item.analysisStatus, "pending");
+      assert.equal(item.analysisError, null);
+      assert.equal(item.analysisAttempts, 0);
+      assert.equal(item.leadId, null);
+    }
+
+    const summary = await runSearchAnalysis(
+      "search-user-1",
+      outcome.history.id,
+    );
+    assert.ok(summary);
+    assert.equal(summary.history.status, "completed");
+    assert.equal(summary.history.errorMessage, null);
+    assert.equal(summary.history.resultCount, summary.items.length);
+    assert.ok(summary.history.completedAt?.endsWith("Z"));
+    for (const item of summary.items) {
       assert.ok(item.analysis);
       assert.equal(item.analysis.modelProvider, "demo-heuristic");
       assert.equal(item.analysis.modelName, "heuristic");
-      assert.equal(item.analysis.promptVersion, "v2.2");
+      assert.equal(item.analysis.promptVersion, "v2.4");
+      assert.equal(item.analysisStatus, "completed");
       assert.equal(item.analysisError, null);
+      assert.equal(item.analysisAttempts, 1);
       assert.equal(item.leadId, null);
     }
-    assert.equal(outcome.history.userId, "search-user-1");
-    assert.equal(outcome.history.dataSource, "demo");
-    assert.equal(outcome.history.keyword, "web app, online store");
-    assert.deepEqual(outcome.history.parameters.keywords, [
+    assert.equal(summary.metrics.completed, summary.items.length);
+    assert.equal(summary.metrics.attempts, summary.items.length);
+
+    assert.equal(summary.history.userId, "search-user-1");
+    assert.equal(summary.history.dataSource, "demo");
+    assert.equal(summary.history.keyword, "web app, online store");
+    assert.deepEqual(summary.history.parameters.keywords, [
       "web app",
       "online store",
     ]);
-    assert.equal(outcome.history.parameters.limit, 4);
-    assert.equal(outcome.history.parameters.analyze, true);
-    assert.equal(outcome.history.resultCount, outcome.items.length);
-    assert.ok(outcome.history.completedAt?.endsWith("Z"));
+    assert.equal(summary.history.parameters.limit, 4);
+    assert.equal(summary.history.parameters.analyze, true);
 
     const history = await getStore().then((store) =>
       store.listSearchHistory("search-user-1", 10, 0),
     );
     assert.equal(history.length, 1);
     assert.equal(history[0].id, outcome.history.id);
+    assert.equal(history[0].status, "completed");
+
+    const storedResults = await getStore().then((store) =>
+      store.getSearchHistoryResults("search-user-1", outcome.history.id),
+    );
+    assert.deepEqual(
+      storedResults.map((item) => item.post.id),
+      outcome.items.map((item) => item.post.id),
+    );
+    assert.ok(storedResults.every((item) => item.analysis !== null));
+    assert.ok(storedResults.every((item) => item.analysisStatus === "completed"));
+    assert.ok(storedResults.every((item) => item.analysisAttempts === 1));
+    assert.ok(storedResults.every((item) => item.leadId === null));
+  });
+
+  it("returns and stores search results ordered by newest published date", async () => {
+    const input = searchSchema.parse({
+      keywords: ["website"],
+      source: "demo",
+      limit: 10,
+      analyze: false,
+    });
+    const outcome = await runSearch("search-user-sort", input);
+    assert.ok(outcome.items.length >= 3);
+    const times = outcome.items.map((item) =>
+      item.post.publishedAt ? Date.parse(item.post.publishedAt) : null,
+    );
+    for (let index = 1; index < times.length; index += 1) {
+      const previous = times[index - 1];
+      const current = times[index];
+      if (previous === null) {
+        assert.equal(current, null);
+      } else if (current !== null) {
+        assert.ok(previous >= current);
+      }
+    }
+    assert.equal(outcome.items[0].post.externalPostId, "demo-031");
+
+    const storedResults = await getStore().then((store) =>
+      store.getSearchHistoryResults("search-user-sort", outcome.history.id),
+    );
+    assert.deepEqual(
+      storedResults.map((item) => item.post.id),
+      outcome.items.map((item) => item.post.id),
+    );
+  });
+
+  it("plans a goal search, stores the plan, and filters results to the goal", async () => {
+    const input = searchSchema.parse({
+      goal: "saya ingin mencari customer yang butuh website",
+      source: "demo",
+      limit: 10,
+    });
+    const outcome = await runSearch("search-user-goal", input);
+    assert.equal(
+      outcome.history.parameters.goal,
+      "saya ingin mencari customer yang butuh website",
+    );
+    assert.ok(outcome.history.parameters.plan);
+    assert.equal(outcome.history.parameters.plan.source, "rules");
+    assert.deepEqual(
+      outcome.history.parameters.keywords,
+      outcome.history.parameters.plan.queries,
+    );
+    assert.ok(
+      outcome.history.parameters.plan.queries.includes("need a website"),
+    );
+    assert.ok(outcome.items.length > 0);
+    assert.ok(outcome.items.every((item) => item.analysisStatus === "pending"));
+    assert.equal(outcome.history.status, "queued");
+
+    const summary = await runSearchAnalysis(
+      "search-user-goal",
+      outcome.history.id,
+    );
+    assert.ok(summary);
+    assert.equal(summary.history.status, "completed");
+    assert.ok(summary.items.length > 0);
+    for (const item of summary.items) {
+      assert.equal(item.analysisStatus, "completed");
+      assert.equal(item.analysis?.postIntent, "needs_service");
+      assert.equal(item.analysis?.promptVersion, "v2.4");
+    }
   });
 
   it("skips AI analysis when analyze is false", async () => {
@@ -86,8 +276,19 @@ describe("search orchestration", () => {
     for (const item of outcome.items) {
       assert.equal(item.analysis, null);
       assert.equal(item.analysisError, null);
+      assert.equal(item.analysisStatus, "skipped");
     }
     assert.equal(outcome.history.parameters.analyze, false);
+
+    const storedResults = await getStore().then((store) =>
+      store.getSearchHistoryResults("search-user-2", outcome.history.id),
+    );
+    assert.deepEqual(
+      storedResults.map((item) => item.post.id),
+      outcome.items.map((item) => item.post.id),
+    );
+    assert.ok(storedResults.every((item) => item.analysis === null));
+    assert.ok(storedResults.every((item) => item.analysisStatus === "skipped"));
   });
 
   it("reuses the same post record across repeated searches (TC-008)", async () => {
@@ -171,31 +372,222 @@ describe("search orchestration", () => {
   });
 
   it("keeps posts with null analysis and marks partial when AI fails (TC-009)", async () => {
-    const originalFetch = globalThis.fetch;
-    const originalKey = process.env.GROQ_API_KEY;
-    process.env.GROQ_API_KEY = "test-key";
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: "{bad json" } }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })) as typeof fetch;
-    try {
+    await withAiEnv({ key: "test-key" }, async () => {
+      globalThis.fetch = (async () =>
+        chatResponse("{bad json")) as typeof fetch;
       const input = searchSchema.parse({
         keywords: ["web app"],
         source: "demo",
         limit: 1,
       });
       const outcome = await runSearch("search-user-6", input);
-      assert.equal(outcome.items.length, 1);
+      assert.equal(outcome.status, "queued");
       assert.equal(outcome.items[0].analysis, null);
-      assert.ok(outcome.items[0].analysisError);
-      assert.equal(outcome.status, "partial");
-      assert.equal(outcome.history.status, "partial");
-      assert.equal(outcome.history.resultCount, 1);
-    } finally {
-      globalThis.fetch = originalFetch;
-      if (originalKey === undefined) delete process.env.GROQ_API_KEY;
-      else process.env.GROQ_API_KEY = originalKey;
-    }
+      assert.equal(outcome.items[0].analysisStatus, "pending");
+
+      const summary = await runSearchAnalysis(
+        "search-user-6",
+        outcome.history.id,
+      );
+      assert.ok(summary);
+      assert.equal(summary.items.length, 1);
+      assert.equal(summary.items[0].analysis, null);
+      assert.ok(summary.items[0].analysisError);
+      assert.equal(summary.items[0].analysisStatus, "failed");
+      assert.equal(summary.items[0].analysisErrorCode, "AI_INVALID_RESPONSE");
+      assert.equal(summary.items[0].analysisAttempts, 1);
+      assert.equal(summary.history.status, "partial");
+      assert.equal(summary.history.errorCode, "AI_ANALYSIS_PARTIAL");
+      assert.match(
+        summary.history.errorMessage ?? "",
+        /AI analysis failed for 1 of 1 post/,
+      );
+      assert.equal(summary.history.resultCount, 1);
+      assert.equal(summary.metrics.failed, 1);
+    });
+  });
+
+  it("falls back to the labeled local heuristic after exhausted 429 retries", async () => {
+    await withAiEnv(
+      { key: "test-key", fallback: "true" },
+      async () => {
+        let calls = 0;
+        globalThis.fetch = (async () => {
+          calls += 1;
+          return new Response(
+            JSON.stringify({ error: { message: "rate limited" } }),
+            { status: 429 },
+          );
+        }) as typeof fetch;
+        const input = searchSchema.parse({
+          keywords: ["web app"],
+          source: "demo",
+          limit: 1,
+        });
+        const outcome = await runSearch("search-user-fallback", input);
+        const summary = await runSearchAnalysis(
+          "search-user-fallback",
+          outcome.history.id,
+        );
+        assert.ok(summary);
+        assert.equal(calls, 4);
+        assert.equal(summary.history.status, "completed");
+        assert.equal(summary.history.errorCode, null);
+        assert.equal(summary.items[0].analysisStatus, "completed");
+        assert.equal(
+          summary.items[0].analysis?.modelProvider,
+          "demo-heuristic",
+        );
+        assert.equal(summary.items[0].analysis?.modelName, "heuristic");
+        assert.equal(summary.metrics.heuristic, 1);
+        assert.equal(summary.metrics.rateLimited, 0);
+      },
+    );
+  });
+
+  it("records rate-limit failures and retries only failed analyses", async () => {
+    await withAiEnv(
+      { key: "test-key", fallback: "false" },
+      async () => {
+        let mode: "rate" | "ok" = "rate";
+        let calls = 0;
+        globalThis.fetch = (async () => {
+          calls += 1;
+          if (mode === "rate") {
+            return new Response(
+              JSON.stringify({ error: { message: "rate limited" } }),
+              { status: 429 },
+            );
+          }
+          return chatResponse(JSON.stringify(groqAnalysis()));
+        }) as typeof fetch;
+
+        const input = searchSchema.parse({
+          keywords: ["web app"],
+          source: "demo",
+          limit: 1,
+        });
+        const outcome = await runSearch("search-user-retry", input);
+        const first = await runSearchAnalysis(
+          "search-user-retry",
+          outcome.history.id,
+        );
+        assert.ok(first);
+        assert.equal(calls, 4);
+        assert.equal(first.history.status, "partial");
+        assert.equal(first.history.errorCode, "AI_RATE_LIMIT");
+        assert.match(first.history.errorMessage ?? "", /rate limiting/i);
+        assert.equal(first.items[0].analysis, null);
+        assert.equal(first.items[0].analysisStatus, "failed");
+        assert.equal(first.items[0].analysisErrorCode, "AI_RATE_LIMIT");
+        assert.equal(first.items[0].analysisAttempts, 1);
+        assert.equal(first.metrics.rateLimited, 1);
+
+        const retryRequest = await requestSearchAnalysisRetry(
+          "search-user-retry",
+          outcome.history.id,
+        );
+        assert.equal(retryRequest.eligible, 1);
+        assert.equal(retryRequest.queued, true);
+        assert.equal(retryRequest.alreadyRunning, false);
+        assert.equal(retryRequest.history.status, "queued");
+
+        mode = "ok";
+        const retried = await runSearchAnalysis(
+          "search-user-retry",
+          outcome.history.id,
+          { retry: true },
+        );
+        assert.ok(retried);
+        assert.equal(calls, 5);
+        assert.equal(retried.history.status, "completed");
+        assert.equal(retried.history.errorCode, null);
+        assert.equal(retried.items[0].analysisStatus, "completed");
+        assert.equal(retried.items[0].analysis?.classification, "Website Development Needed");
+        assert.equal(retried.items[0].analysisAttempts, 2);
+
+        // A second retry has nothing left to process and must not call AI again.
+        const noop = await runSearchAnalysis(
+          "search-user-retry",
+          outcome.history.id,
+          { retry: true },
+        );
+        assert.ok(noop);
+        assert.equal(calls, 5);
+        assert.equal(noop.items[0].analysis?.id, retried.items[0].analysis?.id);
+        assert.equal(noop.items[0].analysisAttempts, 2);
+      },
+    );
+  });
+
+  it("reuses successful analyses across re-runs and searches without overwriting them", async () => {
+    await withAiEnv({ key: "test-key" }, async () => {
+      let calls = 0;
+      let intent = "First analysis";
+      globalThis.fetch = (async () => {
+        calls += 1;
+        return chatResponse(JSON.stringify(groqAnalysis({ intent })));
+      }) as typeof fetch;
+      const input = searchSchema.parse({
+        keywords: ["web app"],
+        source: "demo",
+        limit: 1,
+      });
+      const outcome = await runSearch("search-user-idem", input);
+      const first = await runSearchAnalysis(
+        "search-user-idem",
+        outcome.history.id,
+      );
+      assert.ok(first);
+      assert.equal(calls, 1);
+      assert.equal(first.items[0].analysis?.intent, "First analysis");
+      const analysisId = first.items[0].analysis?.id;
+
+      intent = "Should not overwrite";
+      const again = await runSearchAnalysis(
+        "search-user-idem",
+        outcome.history.id,
+        { retry: true },
+      );
+      assert.ok(again);
+      assert.equal(calls, 1);
+      assert.equal(again.items[0].analysis?.id, analysisId);
+      assert.equal(again.items[0].analysis?.intent, "First analysis");
+      assert.equal(again.items[0].analysisAttempts, 1);
+
+      const repeated = await runSearch("search-user-idem", input);
+      assert.equal(calls, 1);
+      assert.equal(repeated.status, "completed");
+      assert.equal(repeated.items[0].analysis?.id, analysisId);
+      assert.equal(repeated.items[0].analysisStatus, "completed");
+    });
+  });
+
+  it("caps AI analysis per search and marks extra posts as skipped", async () => {
+    await withAiEnv({ cap: "1" }, async () => {
+      const input = searchSchema.parse({
+        keywords: ["web app"],
+        source: "demo",
+        limit: 2,
+      });
+      const outcome = await runSearch("search-user-cap", input);
+      assert.equal(outcome.items.length, 2);
+      assert.equal(outcome.items[0].analysisStatus, "pending");
+      assert.equal(outcome.items[1].analysisStatus, "skipped");
+      assert.equal(outcome.items[1].analysisErrorCode, "ANALYSIS_LIMIT");
+      assert.match(outcome.items[1].analysisError ?? "", /covers up to 1 posts/);
+
+      const summary = await runSearchAnalysis(
+        "search-user-cap",
+        outcome.history.id,
+      );
+      assert.ok(summary);
+      assert.equal(summary.history.status, "completed");
+      assert.equal(summary.items[0].analysisStatus, "completed");
+      assert.equal(summary.items[1].analysisStatus, "skipped");
+      assert.equal(summary.metrics.completed, 1);
+      assert.equal(summary.metrics.skipped, 1);
+      assert.equal(summary.metrics.attempts, 1);
+    });
   });
 });

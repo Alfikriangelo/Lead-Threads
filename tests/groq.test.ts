@@ -11,6 +11,8 @@ function validRawAnalysis(overrides: Record<string, unknown> = {}) {
   return {
     is_relevant: true,
     category: "Website Development Needed",
+    post_intent: "needs_service",
+    topics: ["website"],
     intent: "Needs a new business website",
     business_context: "A local bakery",
     requirements: ["Menu page"],
@@ -53,7 +55,7 @@ describe("Groq analysis hardening", () => {
       },
       "test-api-key",
       "openai/gpt-oss-120b",
-      { fetchImpl, timeoutMs: 2000 },
+      { fetchImpl, timeoutMs: 2000, rateLimiter: null },
     );
 
     assert.equal(result.category, "Website Development Needed");
@@ -94,7 +96,7 @@ describe("Groq analysis hardening", () => {
         { content: "Need a website" },
         "key",
         "model",
-        { fetchImpl, timeoutMs: 2000 },
+        { fetchImpl, timeoutMs: 2000, rateLimiter: null },
       ),
       (error: unknown) =>
         error instanceof AiError &&
@@ -115,7 +117,7 @@ describe("Groq analysis hardening", () => {
       { content: "Need a website" },
       "key",
       "model",
-      { fetchImpl, timeoutMs: 2000, maxAttempts: 2 },
+      { fetchImpl, timeoutMs: 2000, maxAttempts: 2, rateLimiter: null },
     );
     assert.equal(result.is_relevant, true);
     assert.equal(calls, 2);
@@ -132,7 +134,7 @@ describe("Groq analysis hardening", () => {
         { content: "Need a website" },
         "key",
         "model",
-        { fetchImpl, timeoutMs: 2000, maxAttempts: 99 },
+        { fetchImpl, timeoutMs: 2000, maxAttempts: 99, rateLimiter: null },
       ),
       (error: unknown) =>
         error instanceof AiError && error.code === "invalid_response",
@@ -153,7 +155,7 @@ describe("Groq analysis hardening", () => {
         { content: "Need a website" },
         "key",
         "model",
-        { fetchImpl, timeoutMs: 2000, maxAttempts: 1 },
+        { fetchImpl, timeoutMs: 2000, maxAttempts: 1, rateLimiter: null },
       ),
       (error: unknown) =>
         error instanceof AiError && error.code === "invalid_response",
@@ -177,7 +179,7 @@ describe("Groq analysis hardening", () => {
         { content: "Need a website" },
         "key",
         "model",
-        { fetchImpl, timeoutMs: 15 },
+        { fetchImpl, timeoutMs: 15, rateLimiter: null },
       ),
       (error: unknown) =>
         error instanceof AiError && error.code === "timeout",
@@ -185,11 +187,52 @@ describe("Groq analysis hardening", () => {
     assert.equal(calls, 1);
   });
 
-  it("maps rate limits and auth failures to safe non-retryable errors", async () => {
+  it("retries 429 with exponential backoff and honors Retry-After", async () => {
+    let calls = 0;
+    const sleeps: number[] = [];
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: { message: "raw" } }), {
+          status: 429,
+          headers: { "Retry-After": "2" },
+        });
+      }
+      if (calls === 2) {
+        return new Response(JSON.stringify({ error: { message: "raw" } }), {
+          status: 429,
+        });
+      }
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      "key",
+      "model",
+      {
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: null,
+        retryBaseDelayMs: 100,
+        random: () => 0,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      },
+    );
+
+    assert.equal(result.is_relevant, true);
+    assert.equal(calls, 3);
+    assert.deepEqual(sleeps, [2000, 200]);
+  });
+
+  it("stops retrying 429 after the attempt cap and keeps the error safe", async () => {
     let rateCalls = 0;
+    const sleeps: number[] = [];
     const rateFetch: typeof fetch = async () => {
       rateCalls += 1;
-      return new Response(JSON.stringify({ error: { message: "raw" } }), {
+      return new Response(JSON.stringify({ error: { message: "raw secret" } }), {
         status: 429,
       });
     };
@@ -198,13 +241,185 @@ describe("Groq analysis hardening", () => {
         { content: "Need a website" },
         "key",
         "model",
-        { fetchImpl: rateFetch, timeoutMs: 2000 },
+        {
+          fetchImpl: rateFetch,
+          timeoutMs: 2000,
+          rateLimiter: null,
+          retryBaseDelayMs: 100,
+          random: () => 0,
+          sleep: async (ms) => {
+            sleeps.push(ms);
+          },
+        },
       ),
       (error: unknown) =>
-        error instanceof AiError && error.code === "rate_limit",
+        error instanceof AiError &&
+        error.code === "rate_limit" &&
+        !error.message.includes("raw secret"),
     );
-    assert.equal(rateCalls, 1);
+    assert.equal(rateCalls, 4);
+    assert.deepEqual(sleeps, [100, 200, 400]);
+  });
 
+  it("retries transient 5xx provider errors with bounded backoff", async () => {
+    let calls = 0;
+    const sleeps: number[] = [];
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      if (calls < 3) {
+        return new Response(
+          JSON.stringify({ error: { message: "raw upstream secret" } }),
+          { status: 503 },
+        );
+      }
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      "key",
+      "model",
+      {
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: null,
+        retryBaseDelayMs: 100,
+        random: () => 0,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      },
+    );
+    assert.equal(result.is_relevant, true);
+    assert.equal(calls, 3);
+    assert.deepEqual(sleeps, [100, 200]);
+  });
+
+  it("surfaces a safe temporary 5xx message after provider retries are exhausted", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ error: { message: "raw upstream secret" } }),
+        { status: 502 },
+      );
+    };
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        {
+          fetchImpl,
+          timeoutMs: 2000,
+          rateLimiter: null,
+          retryBaseDelayMs: 1,
+          random: () => 0,
+          sleep: async () => undefined,
+        },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "provider_error" &&
+        error.status === 502 &&
+        /temporarily unavailable \(HTTP 502\)/i.test(error.message) &&
+        !error.message.includes("raw upstream secret"),
+    );
+    assert.equal(calls, 3);
+  });
+
+  it("treats Groq json_validate_failed 400 as a retryable invalid response", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "json_validate_failed",
+              type: "invalid_request_error",
+              message: "raw validation payload",
+            },
+          }),
+          { status: 400 },
+        );
+      }
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      "key",
+      "model",
+      { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+    );
+    assert.equal(result.is_relevant, true);
+    assert.equal(calls, 2);
+  });
+
+  it("does not retry non-transient 400 validation failures and reports the HTTP status", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: "context_length_exceeded",
+            type: "invalid_request_error",
+            message: "raw validation payload",
+          },
+        }),
+        { status: 400 },
+      );
+    };
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "provider_error" &&
+        error.status === 400 &&
+        /\(HTTP 400\)/.test(error.message) &&
+        !error.message.includes("raw validation payload"),
+    );
+    assert.equal(calls, 1);
+  });
+
+  it("retries network failures before giving up with a safe message", async () => {
+    let calls = 0;
+    let sleeps = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      throw new TypeError("fetch failed: internal detail");
+    };
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        {
+          fetchImpl,
+          timeoutMs: 2000,
+          rateLimiter: null,
+          retryBaseDelayMs: 1,
+          random: () => 0,
+          sleep: async () => {
+            sleeps += 1;
+          },
+        },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "provider_error" &&
+        !error.message.includes("internal detail"),
+    );
+    assert.equal(calls, 3);
+    assert.equal(sleeps, 2);
+  });
+
+  it("does not retry auth failures and keeps the key out of the error", async () => {
     let authCalls = 0;
     const authFetch: typeof fetch = async () => {
       authCalls += 1;
@@ -215,7 +430,7 @@ describe("Groq analysis hardening", () => {
         { content: "Need a website" },
         "bad-key",
         "model",
-        { fetchImpl: authFetch, timeoutMs: 2000 },
+        { fetchImpl: authFetch, timeoutMs: 2000, rateLimiter: null },
       ),
       (error: unknown) =>
         error instanceof AiError &&
@@ -247,7 +462,7 @@ describe("Groq reply drafting", () => {
       },
       "key",
       "model",
-      { fetchImpl, timeoutMs: 2000 },
+      { fetchImpl, timeoutMs: 2000, rateLimiter: null },
     );
     assert.equal(reply, "Happy to help!");
     assert.equal(calls, 2);

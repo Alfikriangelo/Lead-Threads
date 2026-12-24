@@ -37,7 +37,7 @@ export default function HistoryDeleteButton({
   }
 
   return (
-    <div className="ml-auto text-right">
+    <div className="text-right">
       <button
         type="button"
         className={`${buttonSmall} h-8 px-3 text-xs`}

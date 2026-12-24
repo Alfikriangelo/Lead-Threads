@@ -1,17 +1,19 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type {
-  AnalysisFeedback,
-  ConnectedAccount,
-  ConnectionStatus,
-  LeadAnalysisRecord,
-  LeadDetail,
-  LeadListItem,
-  LeadRecord,
-  PostRecord,
-  ReplySuggestionRecord,
-  SearchHistoryRecord,
-  User,
+import {
+  sortByPublishedAtDesc,
+  type AnalysisFeedback,
+  type ConnectedAccount,
+  type ConnectionStatus,
+  type LeadAnalysisRecord,
+  type LeadDetail,
+  type LeadListItem,
+  type LeadRecord,
+  type PostRecord,
+  type ReplySuggestionRecord,
+  type SearchHistoryRecord,
+  type SearchResultItem,
+  type User,
 } from "@/lib/domain";
 import { toPublicUser, withDemoDb } from "./demo-db";
 import type {
@@ -19,6 +21,9 @@ import type {
   CreateSearchHistoryInput,
   DataStore,
   SaveConnectionInput,
+  SearchHistoryResultInput,
+  UpdateSearchHistoryInput,
+  UpdateSearchResultStatusInput,
   UpsertAnalysisInput,
   UpsertPostInput,
 } from "./types";
@@ -137,7 +142,8 @@ export class DemoStore implements DataStore {
         resultCount: input.resultCount,
         errorMessage: input.errorMessage,
         errorCode: input.errorCode ?? null,
-        completedAt: input.completedAt ?? timestamp,
+        completedAt:
+          input.completedAt === undefined ? timestamp : input.completedAt,
         createdAt: timestamp,
       };
       db.searchHistory.push(record);
@@ -176,6 +182,146 @@ export class DemoStore implements DataStore {
     });
   }
 
+  async updateSearchHistory(
+    userId: string,
+    historyId: string,
+    patch: UpdateSearchHistoryInput,
+  ): Promise<SearchHistoryRecord | null> {
+    return withDemoDb((db) => {
+      const record = db.searchHistory.find(
+        (item) => item.id === historyId && item.userId === userId,
+      );
+      if (!record) return null;
+      if (patch.status !== undefined) record.status = patch.status;
+      if (patch.resultCount !== undefined) {
+        record.resultCount = patch.resultCount;
+      }
+      if (patch.errorMessage !== undefined) {
+        record.errorMessage = patch.errorMessage;
+      }
+      if (patch.errorCode !== undefined) record.errorCode = patch.errorCode;
+      if (patch.completedAt !== undefined) record.completedAt = patch.completedAt;
+      return { ...record };
+    });
+  }
+
+  async setSearchHistoryResults(
+    userId: string,
+    historyId: string,
+    results: Array<string | SearchHistoryResultInput>,
+  ): Promise<void> {
+    await withDemoDb((db) => {
+      const history = db.searchHistory.find(
+        (item) => item.id === historyId && item.userId === userId,
+      );
+      if (!history) return;
+      db.searchHistoryResults = db.searchHistoryResults.filter(
+        (item) => !(item.searchId === historyId && item.userId === userId),
+      );
+      const analysisPostIds = new Set(
+        db.analyses
+          .filter((item) => item.userId === userId)
+          .map((item) => item.postId),
+      );
+      const seen = new Set<string>();
+      let position = 0;
+      for (const entry of results) {
+        const normalized =
+          typeof entry === "string" ? { postId: entry } : entry;
+        const postId = normalized.postId;
+        if (seen.has(postId)) continue;
+        const post = db.posts.find(
+          (item) => item.id === postId && item.userId === userId,
+        );
+        if (!post) continue;
+        seen.add(postId);
+        const hasAnalysis = analysisPostIds.has(postId);
+        db.searchHistoryResults.push({
+          userId,
+          searchId: historyId,
+          postId,
+          position,
+          analysisStatus:
+            normalized.analysisStatus ??
+            (hasAnalysis ? "completed" : "pending"),
+          analysisErrorCode: normalized.analysisErrorCode ?? null,
+          analysisErrorMessage: normalized.analysisErrorMessage ?? null,
+          analysisAttempts: normalized.analysisAttempts ?? 0,
+        });
+        position += 1;
+      }
+    });
+  }
+
+  async getSearchHistoryResults(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchResultItem[]> {
+    return withDemoDb((db) => {
+      const history = db.searchHistory.find(
+        (item) => item.id === historyId && item.userId === userId,
+      );
+      if (!history) return [];
+      const links = db.searchHistoryResults
+        .filter(
+          (item) => item.searchId === historyId && item.userId === userId,
+        )
+        .sort((a, b) => a.position - b.position);
+      const items: SearchResultItem[] = [];
+      for (const link of links) {
+        const post = db.posts.find(
+          (item) => item.id === link.postId && item.userId === userId,
+        );
+        if (!post) continue;
+        const analysis =
+          db.analyses.find(
+            (item) => item.postId === post.id && item.userId === userId,
+          ) ?? null;
+        const lead = db.leads.find(
+          (item) => item.postId === post.id && item.userId === userId,
+        );
+        const status = link.analysisStatus ?? (analysis ? "completed" : "pending");
+        items.push({
+          post: { ...post },
+          analysis: analysis ? { ...analysis } : null,
+          analysisError: link.analysisErrorMessage ?? null,
+          analysisErrorCode: link.analysisErrorCode ?? null,
+          analysisStatus: status,
+          analysisAttempts: link.analysisAttempts ?? 0,
+          leadId: lead?.id ?? null,
+        });
+      }
+      return sortByPublishedAtDesc(items, (item) => item.post.publishedAt);
+    });
+  }
+
+  async updateSearchResultStatus(
+    userId: string,
+    historyId: string,
+    postId: string,
+    patch: UpdateSearchResultStatusInput,
+  ): Promise<void> {
+    await withDemoDb((db) => {
+      const link = db.searchHistoryResults.find(
+        (item) =>
+          item.searchId === historyId &&
+          item.postId === postId &&
+          item.userId === userId,
+      );
+      if (!link) return;
+      link.analysisStatus = patch.analysisStatus;
+      if (patch.analysisErrorCode !== undefined) {
+        link.analysisErrorCode = patch.analysisErrorCode;
+      }
+      if (patch.analysisErrorMessage !== undefined) {
+        link.analysisErrorMessage = patch.analysisErrorMessage;
+      }
+      if (patch.analysisAttempts !== undefined) {
+        link.analysisAttempts = patch.analysisAttempts;
+      }
+    });
+  }
+
   async deleteSearchHistory(
     userId: string,
     historyId: string,
@@ -187,6 +333,9 @@ export class DemoStore implements DataStore {
       if (!exists) return false;
       db.searchHistory = db.searchHistory.filter(
         (item) => !(item.id === historyId && item.userId === userId),
+      );
+      db.searchHistoryResults = db.searchHistoryResults.filter(
+        (item) => !(item.searchId === historyId && item.userId === userId),
       );
       return true;
     });
@@ -251,6 +400,8 @@ export class DemoStore implements DataStore {
         existing.modelProvider = input.modelProvider;
         existing.modelName = input.modelName;
         existing.promptVersion = input.promptVersion;
+        existing.postIntent = input.postIntent ?? null;
+        existing.topics = [...(input.topics ?? [])];
         existing.feedback = null;
         return { ...existing };
       }
@@ -258,6 +409,8 @@ export class DemoStore implements DataStore {
         id: randomUUID(),
         ...input,
         requirements: [...input.requirements],
+        postIntent: input.postIntent ?? null,
+        topics: [...(input.topics ?? [])],
         feedback: null,
         createdAt: now(),
       };
@@ -273,6 +426,18 @@ export class DemoStore implements DataStore {
     return withDemoDb((db) => {
       const analysis = db.analyses.find(
         (item) => item.id === analysisId && item.userId === userId,
+      );
+      return analysis ? { ...analysis } : null;
+    });
+  }
+
+  async getAnalysisByPost(
+    userId: string,
+    postId: string,
+  ): Promise<LeadAnalysisRecord | null> {
+    return withDemoDb((db) => {
+      const analysis = db.analyses.find(
+        (item) => item.postId === postId && item.userId === userId,
       );
       return analysis ? { ...analysis } : null;
     });
@@ -464,6 +629,9 @@ export class DemoStore implements DataStore {
         (item) => item.userId !== userId,
       );
       db.searchHistory = db.searchHistory.filter(
+        (item) => item.userId !== userId,
+      );
+      db.searchHistoryResults = db.searchHistoryResults.filter(
         (item) => item.userId !== userId,
       );
       db.replies = db.replies.filter((item) => item.userId !== userId);

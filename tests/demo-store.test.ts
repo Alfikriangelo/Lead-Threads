@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { sortByPublishedAtDesc } from "@/lib/domain";
 import { DemoStore } from "@/lib/store/demo-store";
 import type {
   UpsertAnalysisInput,
@@ -66,7 +67,7 @@ function analysisInput(
     suggestedReply: "Happy to help!",
     modelProvider: "demo-heuristic",
     modelName: "heuristic",
-    promptVersion: "v2.2",
+    promptVersion: "v2.4",
     ...overrides,
   };
 }
@@ -148,6 +149,167 @@ describe("DemoStore ownership isolation", () => {
     assert.equal(detail.analysis.id, left.analysis.id);
   });
 
+  it("stores ordered search results per history and keeps them private to the owner", async () => {
+    const store = new DemoStore();
+    const postA = await store.upsertPost(postInput("res-a", "res-1"));
+    const analysisA = await store.upsertAnalysis(
+      analysisInput("res-a", postA.id),
+    );
+    const postB = await store.upsertPost(postInput("res-a", "res-2"));
+    const history = await store.createSearchHistory({
+      userId: "res-a",
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 20, analyze: true },
+      status: "completed",
+      resultCount: 2,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: "2026-12-24T10:00:00.000Z",
+    });
+
+    await store.setSearchHistoryResults("res-a", history.id, [
+      postB.id,
+      postA.id,
+      postB.id,
+    ]);
+    const results = await store.getSearchHistoryResults("res-a", history.id);
+    assert.deepEqual(
+      results.map((item) => item.post.id),
+      [postB.id, postA.id],
+    );
+    assert.equal(results[0].analysis, null);
+    assert.equal(results[0].leadId, null);
+    assert.equal(results[1].analysis?.id, analysisA.id);
+    assert.equal(results[1].leadId, null);
+
+    // Other users cannot read or replace the result list.
+    assert.deepEqual(await store.getSearchHistoryResults("res-b", history.id), []);
+    await store.setSearchHistoryResults("res-b", history.id, [postA.id]);
+    assert.deepEqual(
+      (await store.getSearchHistoryResults("res-a", history.id)).map(
+        (item) => item.post.id,
+      ),
+      [postB.id, postA.id],
+    );
+
+    const lead = await store.createLead("res-a", postA.id, analysisA.id);
+    const withLead = await store.getSearchHistoryResults("res-a", history.id);
+    assert.equal(withLead[1].leadId, lead.id);
+
+    assert.equal(await store.deleteSearchHistory("res-a", history.id), true);
+    assert.deepEqual(await store.getSearchHistoryResults("res-a", history.id), []);
+    assert.ok(await store.getPost("res-a", postA.id));
+    assert.ok(await store.getAnalysis("res-a", analysisA.id));
+  });
+
+  it("returns search results newest published first and undated last", async () => {
+    const store = new DemoStore();
+    const older = await store.upsertPost(
+      postInput("res-sort", "sort-old", {
+        publishedAt: "2026-12-20T10:00:00.000Z",
+      }),
+    );
+    const undated = await store.upsertPost(
+      postInput("res-sort", "sort-none", { publishedAt: null }),
+    );
+    const newer = await store.upsertPost(
+      postInput("res-sort", "sort-new", {
+        publishedAt: "2026-12-22T10:00:00.000Z",
+      }),
+    );
+    const history = await store.createSearchHistory({
+      userId: "res-sort",
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 20, analyze: false },
+      status: "completed",
+      resultCount: 3,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: "2026-12-24T10:00:00.000Z",
+    });
+
+    await store.setSearchHistoryResults("res-sort", history.id, [
+      undated.id,
+      older.id,
+      newer.id,
+    ]);
+    const results = await store.getSearchHistoryResults("res-sort", history.id);
+    assert.deepEqual(
+      results.map((item) => item.post.id),
+      [newer.id, older.id, undated.id],
+    );
+  });
+
+  it("tracks per-result analysis status and keeps updates private to the owner", async () => {
+    const store = new DemoStore();
+    const post = await store.upsertPost(postInput("status-a", "status-1"));
+    const history = await store.createSearchHistory({
+      userId: "status-a",
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 10, analyze: true },
+      status: "queued",
+      resultCount: 1,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: null,
+    });
+    assert.equal(history.completedAt, null);
+
+    await store.setSearchHistoryResults("status-a", history.id, [
+      {
+        postId: post.id,
+        analysisStatus: "pending",
+        analysisAttempts: 0,
+      },
+    ]);
+    await store.updateSearchResultStatus(
+      "status-b",
+      history.id,
+      post.id,
+      { analysisStatus: "completed", analysisAttempts: 99 },
+    );
+    await store.updateSearchResultStatus(
+      "status-a",
+      history.id,
+      post.id,
+      {
+        analysisStatus: "failed",
+        analysisErrorCode: "AI_RATE_LIMIT",
+        analysisErrorMessage: "Wait before retrying.",
+        analysisAttempts: 1,
+      },
+    );
+
+    const results = await store.getSearchHistoryResults(
+      "status-a",
+      history.id,
+    );
+    assert.equal(results[0].analysisStatus, "failed");
+    assert.equal(results[0].analysisErrorCode, "AI_RATE_LIMIT");
+    assert.equal(results[0].analysisError, "Wait before retrying.");
+    assert.equal(results[0].analysisAttempts, 1);
+
+    assert.equal(
+      await store.updateSearchHistory("status-b", history.id, {
+        status: "completed",
+      }),
+      null,
+    );
+    const updated = await store.updateSearchHistory("status-a", history.id, {
+      status: "partial",
+      resultCount: 1,
+      errorMessage: "AI analysis failed for 1 post.",
+      errorCode: "AI_RATE_LIMIT",
+      completedAt: "2026-12-24T11:00:00.000Z",
+    });
+    assert.equal(updated?.status, "partial");
+    assert.equal(updated?.errorCode, "AI_RATE_LIMIT");
+    assert.equal(updated?.completedAt, "2026-12-24T11:00:00.000Z");
+  });
+
   it("scopes duplicate source and post IDs to each owner (TC-008)", async () => {
     const store = new DemoStore();
     const first = await store.upsertPost(postInput("dup-a", "same-id"));
@@ -169,6 +331,26 @@ describe("DemoStore ownership isolation", () => {
     const otherUser = await store.upsertPost(postInput("dup-b", "same-id"));
     assert.notEqual(otherUser.id, first.id);
     assert.equal(otherUser.content, "Post same-id");
+  });
+});
+
+describe("published date ordering", () => {
+  it("sorts newest first, places missing and invalid dates last, and is stable", () => {
+    const items = [
+      { id: "missing", publishedAt: null },
+      { id: "old", publishedAt: "2026-12-20T10:00:00.000Z" },
+      { id: "tie-a", publishedAt: "2026-12-22T10:00:00.000Z" },
+      { id: "invalid", publishedAt: "not-a-date" },
+      { id: "tie-b", publishedAt: "2026-12-22T10:00:00.000Z" },
+      { id: "newest", publishedAt: "2026-12-23T08:00:00.000Z" },
+      { id: "newest+offset", publishedAt: "2026-12-23T10:00:00.000+02:00" },
+    ];
+    assert.deepEqual(
+      sortByPublishedAtDesc(items, (item) => item.publishedAt).map(
+        (item) => item.id,
+      ),
+      ["newest", "newest+offset", "tie-a", "tie-b", "old", "missing", "invalid"],
+    );
   });
 });
 
