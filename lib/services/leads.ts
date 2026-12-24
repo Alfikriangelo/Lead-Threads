@@ -2,7 +2,11 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { analyzePost, generateReply } from "@/lib/ai";
 import { ApiError } from "@/lib/api";
-import { publishThreadsReply } from "@/lib/connectors/threads";
+import {
+  canResolveCkelepelThreadsReplyTarget,
+  publishThreadsReply,
+  resolveThreadsReplyTargetId,
+} from "@/lib/connectors/threads";
 import { ConnectorError } from "@/lib/connectors/types";
 import { decryptSecret } from "@/lib/crypto";
 import {
@@ -254,7 +258,7 @@ function isConnectionExpired(connection: ConnectedAccount): boolean {
 /** Safe, user-facing readiness for sending a reply through the Meta API. */
 export async function getReplySendReadinessForUser(
   userId: string,
-  post: Pick<PostRecord, "source" | "externalPostId">,
+  post: Pick<PostRecord, "source" | "externalPostId" | "permalink">,
 ): Promise<ReplySendReadiness> {
   if (!isThreadsReplyTarget(post)) {
     return {
@@ -262,6 +266,17 @@ export async function getReplySendReadinessForUser(
       postSendable: false,
       reason:
         "This post is from demo data or a manual import, so it cannot be sent through the Meta Threads API. Copy the reply and post it yourself.",
+    };
+  }
+  if (
+    post.source === "ckelepel_threads" &&
+    !canResolveCkelepelThreadsReplyTarget(post.permalink)
+  ) {
+    return {
+      ready: false,
+      postSendable: false,
+      reason:
+        "This Threads post is missing a valid public permalink, so its Threads media ID cannot be resolved. Copy the reply and post it yourself.",
     };
   }
   if (!isThreadsConfigured()) {
@@ -337,6 +352,16 @@ export async function sendReplyForUser(
       422,
     );
   }
+  if (
+    lead.post.source === "ckelepel_threads" &&
+    !canResolveCkelepelThreadsReplyTarget(lead.post.permalink)
+  ) {
+    throw new ApiError(
+      "REPLY_NOT_SENDABLE",
+      "This Threads post is missing a valid public permalink, so its Threads media ID cannot be resolved. Copy the reply and post it yourself.",
+      422,
+    );
+  }
   if (!isThreadsConfigured()) {
     throw new ConnectorError(
       "not_configured",
@@ -373,11 +398,16 @@ export async function sendReplyForUser(
     );
   }
 
+  const replyToId = await resolveThreadsReplyTargetId({
+    source: lead.post.source,
+    externalPostId: lead.post.externalPostId,
+    permalink: lead.post.permalink,
+  });
   const { remoteReplyId } = await publishThreadsReply({
     threadsUserId: connection.providerUserId,
     accessToken,
     text,
-    replyToId: lead.post.externalPostId,
+    replyToId,
   });
   const sent = await store.markReplySent(userId, reply.id, {
     content: text,

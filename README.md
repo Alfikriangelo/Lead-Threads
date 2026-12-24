@@ -437,7 +437,11 @@ Sending a reply draft (`POST /api/replies/:id/send`) also uses the optional
 Meta Threads API. It requires `THREADS_META_API_ENABLED=true`, complete app
 credentials, `TOKEN_ENCRYPTION_KEY`, a connected and unexpired Threads account
 that granted `threads_content_publish`, and a post with a numeric Threads post
-ID (demo and manual posts are rejected). The server decrypts the stored token,
+ID (demo and manual posts are rejected). Meta Threads API posts already carry
+the Graph API media ID; `ckelepel_threads` posts carry the Threads web `pk`, so
+the server resolves the Graph API media ID (`fbid`) from the post's public
+permalink before publishing (a missing or invalid permalink is rejected with
+`REPLY_NOT_SENDABLE`). The server decrypts the stored token,
 creates a text container with `POST /v1.0/:userId/threads` (`media_type=TEXT`,
 `text`, `reply_to_id`), publishes it with
 `POST /v1.0/:userId/threads_publish` (`creation_id`), then stores `sent_at` and

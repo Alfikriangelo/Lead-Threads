@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { ApiError } from "@/lib/api";
-import { publishThreadsReply } from "@/lib/connectors/threads";
+import {
+  extractThreadsMediaIdFromHtml,
+  publishThreadsReply,
+  resolveThreadsReplyTargetId,
+} from "@/lib/connectors/threads";
 import { ConnectorError } from "@/lib/connectors/types";
 import { encryptSecret } from "@/lib/crypto";
 import type { DataSource } from "@/lib/domain";
@@ -62,6 +66,7 @@ async function seedReply(
   options: {
     source?: DataSource;
     externalPostId?: string;
+    permalink?: string | null;
     withConnection?: boolean;
     tokenExpiresAt?: string | null;
   } = {},
@@ -73,7 +78,10 @@ async function seedReply(
     externalPostId: options.externalPostId ?? "9876543210",
     authorIdentifier: "owner",
     content: "Butuh jasa pembuatan website untuk toko kue.",
-    permalink: null,
+    permalink:
+      options.permalink === undefined
+        ? "https://www.threads.com/@owner/post/DhUIr2iFmP0"
+        : options.permalink,
     publishedAt: "2026-12-24T00:00:00.000Z",
     retrievedAt: "2026-12-24T00:00:00.000Z",
   });
@@ -122,7 +130,9 @@ async function seedReply(
 describe("Meta Threads reply publishing", () => {
   it("publishes the final edited text and records sent state", async () => {
     setMetaEnv();
-    const { store, post, reply } = await seedReply("send-user-1");
+    const { store, post, reply } = await seedReply("send-user-1", {
+      source: "threads",
+    });
     const readiness = await getReplySendReadinessForUser("send-user-1", post);
     assert.deepEqual(readiness, {
       ready: true,
@@ -182,6 +192,79 @@ describe("Meta Threads reply publishing", () => {
         error.status === 409,
     );
     assert.equal(calls.length, 2);
+  });
+
+  it("resolves ckclepel web post IDs to Threads media IDs before publishing", async () => {
+    setMetaEnv();
+    const permalink = "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0";
+    const { reply } = await seedReply("send-user-ckelepel", {
+      externalPostId: "4058907362031199220",
+      permalink,
+    });
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+      if (url === permalink) {
+        return new Response(
+          '<html><script>{"code":"DhUIr2iFmP0","fbid":"17963897994015816"}</script></html>',
+          { status: 200, headers: { "Content-Type": "text/html" } },
+        );
+      }
+      if (calls.length === 2) return jsonResponse({ id: "creation-ck" });
+      return jsonResponse({ id: "reply-ck" });
+    }) as typeof fetch;
+
+    const sent = await sendReplyForUser("send-user-ckelepel", reply.id, "Halo");
+
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0].url, permalink);
+    assert.equal(calls[0].init.method, "GET");
+    assert.equal(
+      (calls[0].init.headers as Record<string, string>).Authorization,
+      undefined,
+    );
+    assert.equal(
+      calls[1].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads",
+    );
+    const containerBody = new URLSearchParams(String(calls[1].init.body));
+    assert.equal(containerBody.get("reply_to_id"), "17963897994015816");
+    assert.equal(
+      calls[2].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads_publish",
+    );
+    assert.equal(sent.remoteReplyId, "reply-ck");
+  });
+
+  it("rejects ckclepel posts without a resolvable permalink before calling Meta", async () => {
+    setMetaEnv();
+    const { post, reply } = await seedReply("send-user-no-permalink", {
+      externalPostId: "4058907362031199220",
+      permalink: null,
+    });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return jsonResponse({ id: "unexpected" });
+    }) as typeof fetch;
+
+    const readiness = await getReplySendReadinessForUser(
+      "send-user-no-permalink",
+      post,
+    );
+    assert.equal(readiness.ready, false);
+    assert.match(readiness.reason ?? "", /permalink/i);
+
+    await assert.rejects(
+      sendReplyForUser("send-user-no-permalink", reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.code === "REPLY_NOT_SENDABLE" &&
+        error.status === 422 &&
+        /permalink/i.test(error.message),
+    );
+    assert.equal(calls, 0);
   });
 
   it("rejects demo and manual posts before calling Meta", async () => {
@@ -291,7 +374,9 @@ describe("Meta Threads reply publishing", () => {
 
   it("maps publish permission errors to not_authorized without marking sent", async () => {
     setMetaEnv();
-    const { store, reply } = await seedReply("send-user-403");
+    const { store, reply } = await seedReply("send-user-403", {
+      source: "threads",
+    });
     globalThis.fetch = (async () =>
       jsonResponse(
         { error: { message: "Permission denied", code: 10 } },
@@ -343,6 +428,77 @@ describe("Meta Threads reply publishing", () => {
         }),
         (error: unknown) =>
           error instanceof ConnectorError && error.code === "not_authorized",
+      );
+    }
+  });
+});
+
+describe("Threads media ID resolution", () => {
+  it("extracts the nearest fbid for the matching post code", () => {
+    const html = [
+      '<script>{"data":[',
+      '{"code":"DecoyCode","fbid":"11111111111111111"},',
+      '{"code":"TargetCode","pk":"4058907362031199220","fbid":"17963897994015816"},',
+      '{"code":"OtherCode","fbid":"22222222222222222"}',
+      "]}</script>",
+    ].join("");
+    assert.equal(
+      extractThreadsMediaIdFromHtml(html, "TargetCode"),
+      "17963897994015816",
+    );
+    assert.equal(extractThreadsMediaIdFromHtml(html, "MissingCode"), null);
+  });
+
+  it("passes API media IDs through and resolves ckclepel permalinks", async () => {
+    assert.equal(
+      await resolveThreadsReplyTargetId({
+        source: "threads",
+        externalPostId: "9876543210",
+        permalink: null,
+      }),
+      "9876543210",
+    );
+
+    const calls: string[] = [];
+    const mediaId = await resolveThreadsReplyTargetId(
+      {
+        source: "ckelepel_threads",
+        externalPostId: "4058907362031199220",
+        permalink: "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+      },
+      {
+        fetchImpl: (async (input) => {
+          calls.push(String(input));
+          return new Response(
+            '<script>{"code":"DhUIr2iFmP0","fbid":"17963897994015816"}</script>',
+            { status: 200 },
+          );
+        }) as typeof fetch,
+        timeoutMs: 2000,
+      },
+    );
+    assert.equal(mediaId, "17963897994015816");
+    assert.deepEqual(calls, [
+      "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+    ]);
+  });
+
+  it("rejects unsupported or invalid permalinks safely", async () => {
+    for (const permalink of [
+      null,
+      "https://example.com/@owner/post/DhUIr2iFmP0",
+      "https://www.threads.com/@owner",
+    ]) {
+      await assert.rejects(
+        resolveThreadsReplyTargetId({
+          source: "ckelepel_threads",
+          externalPostId: "4058907362031199220",
+          permalink,
+        }),
+        (error: unknown) =>
+          error instanceof ConnectorError &&
+          error.code === "provider_error" &&
+          /permalink/i.test(error.message),
       );
     }
   });

@@ -101,6 +101,148 @@ function safeHttpUrl(value: unknown): string | null {
   }
 }
 
+function threadsPostTargetFromPermalink(
+  permalink: string | null,
+): { url: string; shortcode: string } | null {
+  const safe = safeHttpUrl(permalink);
+  if (!safe) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(safe);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host !== "threads.com" &&
+    host !== "www.threads.com" &&
+    host !== "threads.net" &&
+    host !== "www.threads.net"
+  ) {
+    return null;
+  }
+  const match = /\/(?:@[^/]+\/post|t)\/([A-Za-z0-9_-]+)/.exec(parsed.pathname);
+  if (!match) return null;
+  return { url: parsed.toString(), shortcode: match[1] };
+}
+
+/**
+ * Whether a ckclepel web post has enough stored information to resolve its
+ * public Threads page into the Graph API media ID required by reply_to_id.
+ */
+export function canResolveCkelepelThreadsReplyTarget(
+  permalink: string | null,
+): boolean {
+  return Boolean(threadsPostTargetFromPermalink(permalink));
+}
+
+/**
+ * The ckclepel package exposes the Threads web `pk`, while the Meta reply API
+ * requires the Graph API media ID (`fbid`). Extract the media ID nearest to the
+ * matching post code from the public post HTML.
+ */
+export function extractThreadsMediaIdFromHtml(
+  html: string,
+  shortcode: string,
+): string | null {
+  const marker = `"code":${JSON.stringify(shortcode)}`;
+  const lookahead = 5_000;
+  let index = html.indexOf(marker);
+  while (index >= 0) {
+    const start = index + marker.length;
+    const nextMarker = html.indexOf('"code":', start);
+    const end = Math.min(
+      html.length,
+      start + lookahead,
+      nextMarker >= 0 ? nextMarker : html.length,
+    );
+    const match = /"fbid":"?(\d{10,25})"?/.exec(html.slice(start, end));
+    if (match) return match[1];
+    index = html.indexOf(marker, start);
+  }
+  return null;
+}
+
+/**
+ * Resolves the ID to use as `reply_to_id` for a stored post. Meta Threads API
+ * posts already carry a Graph API media ID; ckclepel posts carry the web `pk`
+ * and must be mapped through their public permalink.
+ */
+export async function resolveThreadsReplyTargetId(
+  input: {
+    source: string;
+    externalPostId: string;
+    permalink: string | null;
+  },
+  deps: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<string> {
+  if (input.source !== "ckelepel_threads") return input.externalPostId;
+
+  const target = threadsPostTargetFromPermalink(input.permalink);
+  if (!target) {
+    throw new ConnectorError(
+      "provider_error",
+      "This Threads post is missing a valid public permalink, so its Threads media ID could not be resolved. Copy the reply and post it yourself.",
+    );
+  }
+
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const timeoutMs = deps.timeoutMs ?? 15_000;
+  let response: Response;
+  try {
+    response = await fetchImpl(target.url, {
+      method: "GET",
+      headers: {
+        Accept: "text/html,application/xhtml+xml",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw new ConnectorError(
+        "timeout",
+        "Threads took too long to verify this post. Please try again.",
+      );
+    }
+    throw new ConnectorError(
+      "provider_error",
+      "Could not reach Threads to verify this post. Please try again.",
+    );
+  }
+  if (!response.ok) {
+    if (response.status === 429) {
+      throw new ConnectorError(
+        "rate_limited",
+        "Threads rate limit reached. Wait a few minutes before sending again.",
+      );
+    }
+    throw new ConnectorError(
+      "provider_error",
+      `Threads could not verify this post (HTTP ${response.status}). Please try again.`,
+    );
+  }
+
+  let html: string;
+  try {
+    html = await response.text();
+  } catch {
+    throw new ConnectorError(
+      "provider_error",
+      "Threads could not verify this post. Please try again.",
+    );
+  }
+  const mediaId = extractThreadsMediaIdFromHtml(html, target.shortcode);
+  if (!mediaId) {
+    throw new ConnectorError(
+      "provider_error",
+      "Threads did not return a media ID for this post. Copy the reply and post it yourself.",
+    );
+  }
+  return mediaId;
+}
+
 async function searchOneKeyword(
   keyword: string,
   input: ConnectorSearchInput,
