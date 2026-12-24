@@ -180,10 +180,14 @@ export default function SearchResultsSection({
 
     const schedule = (delay: number) => {
       if (timer) clearTimeout(timer);
-      if (document.visibilityState === "hidden") return;
+      // Keep analyzing while the tab is in the background; browsers throttle
+      // hidden-timer intervals, so use a slightly slower floor instead of
+      // pausing the queue whenever the user switches tabs.
+      const effectiveDelay =
+        document.visibilityState === "hidden" ? Math.max(delay, 1_000) : delay;
       timer = setTimeout(() => {
         void tick();
-      }, delay);
+      }, effectiveDelay);
     };
 
     // Each call processes one bounded batch on the server (claimed with a DB
@@ -191,7 +195,6 @@ export default function SearchResultsSection({
     // no server-side after() work that can be killed mid-analysis.
     async function tick() {
       if (cancelled || inFlight) return;
-      if (document.visibilityState === "hidden") return;
       inFlight = true;
       const result = await apiRequest<ProcessResponse>(
         `/api/search-history/${encodeURIComponent(history.id)}/process`,
@@ -202,9 +205,7 @@ export default function SearchResultsSection({
       if (!result.ok) {
         failures += 1;
         setRetryError(result.error.message);
-        if (failures < 3) {
-          schedule(Math.min(15_000, 2_000 * 2 ** (failures - 1)));
-        }
+        schedule(Math.min(60_000, 2_000 * 2 ** Math.min(failures - 1, 5)));
         return;
       }
       failures = 0;

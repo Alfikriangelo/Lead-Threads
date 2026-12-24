@@ -35,15 +35,17 @@ export default function HistoryAnalysisResumer({
     const schedule = (delay: number) => {
       if (cancelled) return;
       if (timer) clearTimeout(timer);
-      if (document.visibilityState === "hidden") return;
+      // Keep resuming while the tab is in the background too; browsers throttle
+      // timers there, so use a slightly slower floor instead of stopping.
+      const effectiveDelay =
+        document.visibilityState === "hidden" ? Math.max(delay, 1_000) : delay;
       timer = setTimeout(() => {
         void tick();
-      }, delay);
+      }, effectiveDelay);
     };
 
     async function tick() {
       if (cancelled || inFlight) return;
-      if (document.visibilityState === "hidden") return;
       inFlight = true;
       const query = excludeHistoryId
         ? `?exclude=${encodeURIComponent(excludeHistoryId)}`
@@ -56,9 +58,9 @@ export default function HistoryAnalysisResumer({
       if (cancelled) return;
       if (!result.ok) {
         failures += 1;
-        if (failures < 3) {
-          schedule(Math.min(15_000, 2_000 * 2 ** (failures - 1)));
-        }
+        // Keep retrying with capped backoff instead of giving up permanently on
+        // a transient network/route error while there may still be active work.
+        schedule(Math.min(60_000, 2_000 * 2 ** Math.min(failures - 1, 5)));
         return;
       }
       failures = 0;
