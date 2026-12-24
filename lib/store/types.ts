@@ -157,6 +157,11 @@ export interface DataStore {
     userId: string,
     historyId: string,
   ): Promise<SearchHistoryRecord | null>;
+  /** Newest history whose analysis queue is still queued or running. */
+  findLatestActiveSearchHistory(
+    userId: string,
+    excludeHistoryId?: string,
+  ): Promise<SearchHistoryRecord | null>;
   updateSearchHistory(
     userId: string,
     historyId: string,

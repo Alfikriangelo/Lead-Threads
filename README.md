@@ -121,6 +121,7 @@ API routes (all JSON routes use the response envelope above):
 - `GET /api/search-history`, `GET /api/search-history/[id]`, `DELETE /api/search-history/[id]`
 - `POST /api/search-history/[id]/analyze` (requeue failed or stale post analyses for retry)
 - `POST /api/search-history/[id]/process` (bounded, lease-based analysis batch)
+- `POST /api/search-history/process` (resumes the next queued or abandoned search history)
 - `GET /api/leads`, `POST /api/leads`, `GET/PATCH/DELETE /api/leads/[id]`
 - `POST /api/leads/[id]/analyze`
 - `POST /api/leads/[id]/reply-suggestion` and compatible alias
@@ -415,7 +416,13 @@ calibration against a manually reviewed evaluation set.
   `pending`, and the next batch resumes the queue. Results track per-post states
   (`pending`, `running`, `completed`, `failed`, `skipped`) with attempts and
   safe error codes, and the UI backs off adaptively while showing
-  `Analyzing...` until pending posts finish.
+  `Analyzing...` until pending posts finish. History list pages (search history
+  and dashboard) also mount a background resumer that calls
+  `POST /api/search-history/process` for abandoned `queued`/`running` searches
+  not currently open in the results view, so closing or replacing a results
+  page no longer leaves past searches stuck on `Analyzing...`. Legacy queued
+  rows with no pending results (or with analysis disabled) are finalized to
+  their real `completed`/`empty` status on the next pass.
 - Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 10). Posts
   past the cap are returned as `skipped` with `ANALYSIS_LIMIT`.
 - Successful analyses are reused per post and never overwritten by re-runs.

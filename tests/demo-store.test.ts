@@ -149,6 +149,50 @@ describe("DemoStore ownership isolation", () => {
     assert.equal(detail.analysis.id, left.analysis.id);
   });
 
+  it("finds the newest queued or running search history and can exclude it", async () => {
+    const store = new DemoStore();
+    const base = {
+      userId: "active-hist",
+      dataSource: "demo" as const,
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 10, analyze: true },
+      resultCount: 0,
+      errorMessage: null,
+      errorCode: null,
+    };
+    await store.createSearchHistory({
+      ...base,
+      status: "completed",
+      completedAt: "2026-12-24T10:00:00.000Z",
+    });
+    const olderActive = await store.createSearchHistory({
+      ...base,
+      status: "running",
+      completedAt: null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const newerActive = await store.createSearchHistory({
+      ...base,
+      status: "queued",
+      completedAt: null,
+    });
+    await store.createSearchHistory({
+      ...base,
+      userId: "someone-else",
+      status: "queued",
+      completedAt: null,
+    });
+
+    const latest = await store.findLatestActiveSearchHistory("active-hist");
+    assert.equal(latest?.id, newerActive.id);
+    const excluded = await store.findLatestActiveSearchHistory(
+      "active-hist",
+      newerActive.id,
+    );
+    assert.equal(excluded?.id, olderActive.id);
+    assert.equal(await store.findLatestActiveSearchHistory("no-history"), null);
+  });
+
   it("stores ordered search results per history and keeps them private to the owner", async () => {
     const store = new DemoStore();
     const postA = await store.upsertPost(postInput("res-a", "res-1"));

@@ -365,6 +365,26 @@ export class SupabaseStore implements DataStore {
     return data ? mapSearchHistory(asRow(data)) : null;
   }
 
+  async findLatestActiveSearchHistory(
+    userId: string,
+    excludeHistoryId?: string,
+  ): Promise<SearchHistoryRecord | null> {
+    const base = this.supabase
+      .from("search_history")
+      .select("*")
+      .eq("user_id", userId)
+      .in("status", ["queued", "running"]);
+    const filtered = excludeHistoryId
+      ? base.neq("id", excludeHistoryId)
+      : base;
+    const { data, error } = await filtered
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) fail("Could not load active search history", error);
+    return data ? mapSearchHistory(asRow(data)) : null;
+  }
+
   async updateSearchHistory(
     userId: string,
     historyId: string,

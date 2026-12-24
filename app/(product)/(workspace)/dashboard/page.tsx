@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SearchHistoryList from "@/components/app/SearchHistoryList";
+import HistoryAnalysisResumer from "@/components/app/HistoryAnalysisResumer";
 import {
   ConnectorStateBadge,
   PriorityBadge,
@@ -141,6 +142,7 @@ export default async function DashboardPage() {
 
   return (
     <div>
+      <HistoryAnalysisResumer />
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className={eyebrowClass}>Overview</p>

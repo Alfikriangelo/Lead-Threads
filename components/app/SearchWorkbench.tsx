@@ -29,6 +29,7 @@ import {
   TestDataBadge,
 } from "./Badges";
 import SearchResultsSection from "./SearchResultsSection";
+import HistoryAnalysisResumer from "./HistoryAnalysisResumer";
 import {
   IconAlert,
   IconSearch,
@@ -331,6 +332,7 @@ export default function SearchWorkbench({
 
   return (
     <div className="space-y-6">
+      <HistoryAnalysisResumer excludeHistoryId={outcome?.history.id} />
       <section className={`${cardClass} ${cardPad}`} aria-labelledby="search-form-title">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>

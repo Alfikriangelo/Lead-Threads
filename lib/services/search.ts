@@ -294,10 +294,34 @@ export async function processSearchAnalysisBatch(
 
   if (history.parameters.analyze === false) {
     const items = await store.getSearchHistoryResults(userId, historyId);
+    const filtered = applyAnalysisFilters(items, history.parameters);
+    if (filtered.length !== items.length) {
+      await store.setSearchHistoryResults(
+        userId,
+        historyId,
+        filtered.map(toResultInput),
+      );
+    }
+    const status: SearchStatus = filtered.length === 0 ? "empty" : "completed";
+    let updated = history;
+    if (
+      history.status === "queued" ||
+      history.status === "running" ||
+      history.completedAt === null
+    ) {
+      updated =
+        (await store.updateSearchHistory(userId, historyId, {
+          status,
+          resultCount: filtered.length,
+          errorMessage: null,
+          errorCode: null,
+          completedAt: new Date().toISOString(),
+        })) ?? history;
+    }
     return {
-      history,
-      items,
-      metrics: summarizeSearchAnalysis(items),
+      history: updated,
+      items: filtered,
+      metrics: summarizeSearchAnalysis(filtered),
       processed: 0,
       remaining: 0,
       done: true,
@@ -449,6 +473,72 @@ export async function processSearchAnalysisBatch(
     processed,
     remaining: 0,
     done: true,
+  };
+}
+
+export type ProcessNextSearchAnalysisOptions = ProcessSearchAnalysisOptions & {
+  /** Skip the history currently open in SearchResultsSection. */
+  excludeHistoryId?: string;
+};
+
+export type NextSearchAnalysisBatchResult = {
+  history: SearchHistoryRecord | null;
+  processed: number;
+  remaining: number;
+  done: boolean;
+  /** True when another queued/running history remains after this batch. */
+  hasActive: boolean;
+};
+
+/**
+ * Resumes the newest queued/running search history that is not currently being
+ * watched in the results view. Used by the workspace background resumer so
+ * searches abandoned mid-analysis no longer stay stuck on "Analyzing...".
+ */
+export async function processNextSearchAnalysisBatch(
+  userId: string,
+  options: ProcessNextSearchAnalysisOptions = {},
+): Promise<NextSearchAnalysisBatchResult> {
+  const { excludeHistoryId, ...batchOptions } = options;
+  const store = await getStore();
+  const active = await store.findLatestActiveSearchHistory(
+    userId,
+    excludeHistoryId,
+  );
+  if (!active) {
+    return {
+      history: null,
+      processed: 0,
+      remaining: 0,
+      done: true,
+      hasActive: false,
+    };
+  }
+
+  const batch = await processSearchAnalysisBatch(
+    userId,
+    active.id,
+    batchOptions,
+  );
+  if (!batch) {
+    return {
+      history: null,
+      processed: 0,
+      remaining: 0,
+      done: true,
+      hasActive: false,
+    };
+  }
+  const next = await store.findLatestActiveSearchHistory(
+    userId,
+    excludeHistoryId,
+  );
+  return {
+    history: batch.history,
+    processed: batch.processed,
+    remaining: batch.remaining,
+    done: batch.done,
+    hasActive: Boolean(next),
   };
 }
 

@@ -185,6 +185,23 @@ export class DemoStore implements DataStore {
     });
   }
 
+  async findLatestActiveSearchHistory(
+    userId: string,
+    excludeHistoryId?: string,
+  ): Promise<SearchHistoryRecord | null> {
+    return withDemoDb((db) => {
+      const active = newestFirst(
+        db.searchHistory.filter(
+          (item) =>
+            item.userId === userId &&
+            item.id !== excludeHistoryId &&
+            (item.status === "queued" || item.status === "running"),
+        ),
+      );
+      return active[0] ? { ...active[0] } : null;
+    });
+  }
+
   async updateSearchHistory(
     userId: string,
     historyId: string,

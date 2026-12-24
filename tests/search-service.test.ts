@@ -7,6 +7,7 @@ import { ConnectorError } from "@/lib/connectors/types";
 import { detectPostLanguage } from "@/lib/post-language";
 import { hasIndonesianQuery } from "@/lib/search-plan";
 import {
+  processNextSearchAnalysisBatch,
   processSearchAnalysisBatch,
   requestSearchAnalysisRetry,
   runSearch,
@@ -857,6 +858,109 @@ describe("search orchestration", () => {
     assert.equal(finished.items[0].analysisStatus, "completed");
     assert.equal(finished.items[0].analysisAttempts, 1);
     assert.equal(finished.items[0].analysisLeaseExpiresAt, null);
+  });
+
+  it("resumes abandoned queued searches in the background queue", async () => {
+    const userId = "search-user-resume-queue";
+    const older = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["landing page"],
+        source: "demo",
+        limit: 1,
+      }),
+    );
+    const newer = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["coffee"],
+        source: "demo",
+        limit: 1,
+      }),
+    );
+    assert.equal(older.status, "queued");
+    assert.equal(newer.status, "queued");
+
+    const excluded = await processNextSearchAnalysisBatch(userId, {
+      excludeHistoryId: newer.history.id,
+      budgetMs: 60_000,
+      minItemBudgetMs: 0,
+    });
+    assert.ok(excluded.history);
+    assert.equal(excluded.history.id, older.history.id);
+    assert.equal(excluded.history.status, "completed");
+    assert.equal(excluded.done, true);
+    // The only remaining active history is the excluded one, so the watcher
+    // stops instead of racing the results view that owns it.
+    assert.equal(excluded.hasActive, false);
+
+    const latest = await processNextSearchAnalysisBatch(userId, {
+      budgetMs: 60_000,
+      minItemBudgetMs: 0,
+    });
+    assert.ok(latest.history);
+    assert.equal(latest.history.id, newer.history.id);
+    assert.equal(latest.history.status, "completed");
+    assert.equal(latest.done, true);
+    assert.equal(latest.hasActive, false);
+
+    const idle = await processNextSearchAnalysisBatch(userId);
+    assert.equal(idle.history, null);
+    assert.equal(idle.processed, 0);
+    assert.equal(idle.hasActive, false);
+  });
+
+  it("finalizes a legacy queued search with no stored result rows", async () => {
+    const userId = "search-user-legacy-queue";
+    const store = await getStore();
+    const legacy = await store.createSearchHistory({
+      userId,
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 20, analyze: true },
+      status: "queued",
+      resultCount: 10,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: null,
+    });
+
+    const result = await processNextSearchAnalysisBatch(userId, {
+      budgetMs: 60_000,
+      minItemBudgetMs: 0,
+    });
+    assert.ok(result.history);
+    assert.equal(result.history.id, legacy.id);
+    assert.equal(result.history.status, "empty");
+    assert.equal(result.history.resultCount, 0);
+    assert.equal(result.history.completedAt !== null, true);
+    assert.equal(result.done, true);
+    assert.equal(result.hasActive, false);
+  });
+
+  it("finalizes a queued history when AI analysis was disabled", async () => {
+    const userId = "search-user-disabled-queue";
+    const store = await getStore();
+    const history = await store.createSearchHistory({
+      userId,
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 20, analyze: false },
+      status: "queued",
+      resultCount: 0,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: null,
+    });
+
+    const result = await processSearchAnalysisBatch(userId, history.id, {
+      budgetMs: 60_000,
+      minItemBudgetMs: 0,
+    });
+    assert.ok(result);
+    assert.equal(result.history.status, "empty");
+    assert.equal(result.done, true);
+    assert.equal(result.history.completedAt !== null, true);
   });
 
   it("caps AI analysis per search and marks extra posts as skipped", async () => {

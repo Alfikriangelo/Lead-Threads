@@ -7,6 +7,7 @@ import {
   TestDataBadge,
 } from "@/components/app/Badges";
 import SearchResultsSection from "@/components/app/SearchResultsSection";
+import HistoryAnalysisResumer from "@/components/app/HistoryAnalysisResumer";
 import { summarizeParameters } from "@/components/app/SearchHistoryList";
 import { IconArrowLeft } from "@/components/app/icons";
 import {
@@ -45,6 +46,7 @@ export default async function HistoryDetailPage({
 
   return (
     <div>
+      <HistoryAnalysisResumer excludeHistoryId={history.id} />
       <div>
         <Link
           href="/history"
