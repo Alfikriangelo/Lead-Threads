@@ -117,40 +117,69 @@ export async function generateReply(input: {
   content: string;
   authorIdentifier?: string | null;
   analysis: Pick<AiAnalysis, "classification" | "intent" | "suggestedReply">;
-}, options: { forceHeuristic?: boolean; groqDeps?: GroqDeps } = {}): Promise<{
+}, options: {
+  forceHeuristic?: boolean;
+  fallbackHeuristicOnRateLimit?: boolean;
+  groqDeps?: GroqDeps;
+} = {}): Promise<{
   content: string;
   modelProvider: string;
 }> {
+  const heuristicReply = () =>
+    ensurePortfolioLink(
+      generateHeuristicReply({
+        category: input.analysis.classification,
+        input: {
+          content: input.content,
+          authorIdentifier: input.authorIdentifier,
+        },
+      }),
+      THREADS_REPLY_MAX_CHARS,
+    );
+
   const provider = getAiProviderInfo();
   if (provider.kind === "heuristic" || options.forceHeuristic) {
     return {
-      content: ensurePortfolioLink(
-        generateHeuristicReply({
-          category: input.analysis.classification,
-          input: {
-            content: input.content,
-            authorIdentifier: input.authorIdentifier,
-          },
-        }),
-        THREADS_REPLY_MAX_CHARS,
-      ),
+      content: heuristicReply(),
       modelProvider: "demo-heuristic",
     };
   }
 
-  const reply = await generateReplyWithGroq(
-    {
-      content: input.content,
-      authorIdentifier: input.authorIdentifier,
-      category: input.analysis.classification,
-      intent: input.analysis.intent,
-    },
-    getGroqConfig().apiKey!,
-    provider.model,
-    options.groqDeps,
-  );
-  return {
-    content: ensurePortfolioLink(reply, THREADS_REPLY_MAX_CHARS),
-    modelProvider: provider.name,
-  };
+  try {
+    const reply = await generateReplyWithGroq(
+      {
+        content: input.content,
+        authorIdentifier: input.authorIdentifier,
+        category: input.analysis.classification,
+        intent: input.analysis.intent,
+      },
+      getGroqConfig().apiKey!,
+      provider.model,
+      {
+        // Interactive reply drafting fails over quickly instead of sleeping
+        // through long Retry-After windows from the provider.
+        rateLimitMaxAttempts: 1,
+        ...options.groqDeps,
+      },
+    );
+    return {
+      content: ensurePortfolioLink(reply, THREADS_REPLY_MAX_CHARS),
+      modelProvider: provider.name,
+    };
+  } catch (error) {
+    const fallbackEnabled =
+      options.fallbackHeuristicOnRateLimit ?? isAiHeuristicFallbackEnabled();
+    if (
+      fallbackEnabled &&
+      error instanceof AiError &&
+      error.code === "rate_limit"
+    ) {
+      recordMetric("ai_heuristic_fallbacks_total");
+      return {
+        content: heuristicReply(),
+        modelProvider: "demo-heuristic",
+      };
+    }
+    throw error;
+  }
 }

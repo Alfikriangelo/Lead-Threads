@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AiError } from "@/lib/ai/errors";
+import { generateReply } from "@/lib/ai";
 import {
   analyzeWithGroq,
   generateReplyWithGroq,
@@ -533,5 +534,99 @@ describe("Groq reply drafting", () => {
         !/analysis/i.test(error.message),
     );
     assert.equal(calls, 2);
+  });
+});
+
+describe("Groq reply drafting rate-limit handling", () => {
+  const rateLimitedReplyInput = {
+    content: "Butuh jasa pembuatan website untuk toko online saya.",
+    authorIdentifier: "owner",
+    analysis: {
+      classification: "Website Development Needed" as const,
+      intent: "Needs a website",
+      suggestedReply: "Happy to help.",
+    },
+  };
+
+  async function withReplyEnv(
+    fallback: string | undefined,
+    fn: () => Promise<void>,
+  ) {
+    const previousKey = process.env.GROQ_API_KEY;
+    const previousFallback = process.env.AI_FALLBACK_HEURISTIC_ON_429;
+    process.env.GROQ_API_KEY = "test-key";
+    if (fallback === undefined) delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
+    else process.env.AI_FALLBACK_HEURISTIC_ON_429 = fallback;
+    try {
+      await fn();
+    } finally {
+      if (previousKey === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = previousKey;
+      if (previousFallback === undefined) {
+        delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
+      } else {
+        process.env.AI_FALLBACK_HEURISTIC_ON_429 = previousFallback;
+      }
+    }
+  }
+
+  it("falls back to the labeled heuristic immediately on 429", async () => {
+    await withReplyEnv(undefined, async () => {
+      let calls = 0;
+      const sleeps: number[] = [];
+      const result = await generateReply(rateLimitedReplyInput, {
+        groqDeps: {
+          fetchImpl: (async () => {
+            calls += 1;
+            return new Response(
+              JSON.stringify({ error: { message: "rate limited" } }),
+              { status: 429, headers: { "Retry-After": "120" } },
+            );
+          }) as typeof fetch,
+          timeoutMs: 2000,
+          rateLimiter: null,
+          sleep: async (ms) => {
+            sleeps.push(ms);
+          },
+        },
+      });
+      assert.equal(result.modelProvider, "demo-heuristic");
+      assert.equal(calls, 1);
+      assert.deepEqual(sleeps, []);
+      assert.match(
+        result.content,
+        /https:\/\/alfikriportfolio\.vercel\.app\//,
+      );
+      assert.ok(result.content.length <= 500);
+    });
+  });
+
+  it("surfaces a fast safe 429 error when heuristic fallback is disabled", async () => {
+    await withReplyEnv("false", async () => {
+      let calls = 0;
+      const sleeps: number[] = [];
+      await assert.rejects(
+        generateReply(rateLimitedReplyInput, {
+          groqDeps: {
+            fetchImpl: (async () => {
+              calls += 1;
+              return new Response(
+                JSON.stringify({ error: { message: "rate limited" } }),
+                { status: 429, headers: { "Retry-After": "120" } },
+              );
+            }) as typeof fetch,
+            timeoutMs: 2000,
+            rateLimiter: null,
+            sleep: async (ms) => {
+              sleeps.push(ms);
+            },
+          },
+        }),
+        (error: unknown) =>
+          error instanceof AiError && error.code === "rate_limit",
+      );
+      assert.equal(calls, 1);
+      assert.deepEqual(sleeps, []);
+    });
   });
 });

@@ -202,7 +202,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `AI_TOKEN_BUDGET_PER_MIN` | `6000` | Client-side estimated token budget per minute, clamped from 500 to 200000 |
 | `AI_MIN_REQUEST_INTERVAL_MS` | `1500` | Minimum delay between AI requests in milliseconds, clamped from 0 to 60000 |
 | `AI_RETRY_BASE_DELAY_MS` | `500` | Base delay for 429 exponential backoff in milliseconds, clamped from 0 to 10000 |
-| `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When provider 429 retries are exhausted, fall back to the labeled local heuristic; set `false` to keep a failed `partial` state for retry |
+| `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When Groq returns 429, fall back to the labeled local heuristic; reply drafts fail over immediately, analyses after bounded retries. Set `false` to return errors so failed analyses stay retryable |
 | `SEARCH_MAX_KEYWORDS` | `5` | Maximum keywords per search, clamped from 1 to 20 |
 | `SEARCH_MAX_RESULTS` | `50` | Maximum result limit per search, clamped from 1 to 100 |
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
@@ -309,6 +309,9 @@ AI hardening details:
   `AI_FALLBACK_HEURISTIC_ON_429` is enabled (default), the post is analyzed by
   the deterministic local heuristic and explicitly labeled `demo-heuristic`.
   Disable the fallback to keep a failed `partial` state with a retry action.
+  Interactive reply drafting also falls back to the labeled local heuristic on
+  429, but fails over immediately without sleeping through long `Retry-After`
+  windows so the draft button does not hang.
 - Prompts ask for compact, evidence-only JSON and never include secrets or raw
   provider payloads; observability counters record only safe event counts.
 
