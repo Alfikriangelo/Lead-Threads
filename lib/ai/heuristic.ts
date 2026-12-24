@@ -416,36 +416,36 @@ export function prefilterNonRelevant(input: AnalyzeInput): AiAnalysis | null {
 
 const REPLY_TEMPLATES: Record<LeadCategory, string> = {
   "Website Development Needed":
-    "happy to help with the new site. What pages or features do you need first? Tell me a bit about your goals and I can share a realistic timeline and budget.",
+    "I'd love to build your website. Let me start with a free demo so you can see the quality before we talk about a deal. What pages do you need first?",
   "Website Redesign Needed":
-    "happy to help with the redesign. What's the main thing you want to fix on the current site? Share the link and I'll take a look.",
+    "I can help redesign your site. Let me show you a free demo first so you can see the difference before we talk about a deal. Share the current link?",
   "E-commerce Website Needed":
-    "happy to help with the online store. What products are you selling first, and how do you want customers to pay? I can map out a simple launch plan.",
+    "I can build your online store. Let me start with a free demo so you can see the quality before we talk about a deal. What are you selling?",
   "Web Application Needed":
-    "happy to help build the web app. Which workflow needs to work first for your team? We can start with the core features and build in phases.",
+    "I can build your web app. Let me start with a free demo so you can see the quality before we talk about a deal. Which workflow matters most?",
   "Looking for Web Developer":
-    "happy to help with your project. Could you share a bit more about the scope and timeline you have in mind? I can tell you if it's a good fit.",
+    "I'd love to help with your project. Let me start with a free demo so you can see the quality before we talk about a deal. What's the scope?",
   "General Business Discussion":
-    "happy to chat if you ever need a hand with a website or web app. What are you working on right now?",
+    "I build websites and web apps. Let me start with a free demo so you can see the quality before we talk about a deal. What are you working on?",
   "Not Relevant":
-    "happy to help if you ever need a website or web app built. Feel free to reach out anytime.",
+    "I build websites and web apps. Let me start with a free demo so you can see the quality before we talk about a deal. Reach out anytime.",
 };
 
 const REPLY_TEMPLATES_ID: Record<LeadCategory, string> = {
   "Website Development Needed":
-    "siap bantu buat website barunya. Halaman atau fitur apa yang paling dibutuhkan dulu? Ceritakan sedikit tujuannya, nanti aku bantu kasih gambaran timeline dan budget.",
+    "Saya suka bantu buat website barunya. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Halaman apa yang dibutuhkan?",
   "Website Redesign Needed":
-    "siap bantu redesign website-nya. Bagian mana yang paling pengen diperbaiki dari website sekarang? Boleh share link-nya, nanti aku lihat dan kasih saran.",
+    "Saya bisa bantu redesign website-nya. Mari saya tunjukkan demo gratis dulu supaya Anda lihat perbedaannya sebelum kita bicara kesepakatan. Boleh share link-nya?",
   "E-commerce Website Needed":
-    "siap bantu buat toko online-nya. Produk apa yang mau dijual lebih dulu dan metode pembayaran apa yang diutamakan? Nanti kita susun rencana peluncuran yang simpel.",
+    "Saya bisa bikin toko online-nya. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Jual apa?",
   "Web Application Needed":
-    "siap bantu bangun web app-nya. Fitur apa yang paling wajib jalan duluan? Kita bisa mulai dari alur inti lalu lanjut bertahap.",
+    "Saya bisa bangun web app-nya. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Fitur apa yang paling penting?",
   "Looking for Web Developer":
-    "siap bantu proyek ini. Boleh ceritakan sedikit scope dan target waktunya? Nanti aku kasih tahu kalau cocok buat dikerjakan bareng.",
+    "Saya senang bantu proyek ini. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Scope-nya seperti apa?",
   "General Business Discussion":
-    "siap ngobrol kalau nanti butuh bantuan website atau web app. Lagi ngerjain apa sekarang?",
+    "Saya bikin website dan web app. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Lagi ngerjain apa?",
   "Not Relevant":
-    "kalau nanti butuh bikin website atau web app, tinggal chat aja ya.",
+    "Saya bikin website dan web app. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Chat kapan saja ya.",
 };
 
 const INDONESIAN_TEXT_MARKER =

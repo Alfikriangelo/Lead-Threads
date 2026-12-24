@@ -77,7 +77,7 @@ describe("portfolio link normalization", () => {
 });
 
 describe("natural heuristic reply drafts", () => {
-  it("drafts casual Indonesian and English replies with the portfolio link", () => {
+  it("drafts persuasive Indonesian and English replies with free demo offer and portfolio link", () => {
     const indonesian = generateHeuristicReply({
       category: "Website Development Needed",
       input: {
@@ -85,7 +85,9 @@ describe("natural heuristic reply drafts", () => {
         authorIdentifier: "dapur.melati",
       },
     });
-    assert.match(indonesian, /^Halo @dapur\.melati, siap bantu/);
+    assert.match(indonesian, /^Halo @dapur\.melati, Saya suka bantu/);
+    assert.ok(indonesian.includes("demo gratis"));
+    assert.ok(indonesian.includes("kesepakatan"));
     assert.ok(indonesian.endsWith(PORTFOLIO_URL));
     assert.ok(indonesian.length <= THREADS_REPLY_MAX_CHARS);
 
@@ -96,7 +98,9 @@ describe("natural heuristic reply drafts", () => {
         authorIdentifier: "shopowner",
       },
     });
-    assert.match(english, /^Hi @shopowner, happy to help/);
+    assert.match(english, /^Hi @shopowner, I can help redesign/);
+    assert.ok(english.includes("free demo"));
+    assert.ok(english.includes("deal"));
     assert.ok(english.endsWith(PORTFOLIO_URL));
     assert.ok(english.length <= THREADS_REPLY_MAX_CHARS);
   });
