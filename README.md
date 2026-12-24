@@ -444,8 +444,9 @@ permalink before publishing (a missing or invalid permalink is rejected with
 `REPLY_NOT_SENDABLE`). The server decrypts the stored token,
 creates a text container with `POST /v1.0/:userId/threads` (`media_type=TEXT`,
 `text`, `reply_to_id`), publishes it with
-`POST /v1.0/:userId/threads_publish` (`creation_id`), then stores `sent_at` and
-`remote_reply_id` on the draft. Sends are rate limited, require explicit
+`POST /v1.0/:userId/threads_publish` (`creation_id`, retrying the transient
+"reply container not ready" error while Meta finishes preparing it), then
+stores `sent_at` and `remote_reply_id` on the draft. Sends are rate limited, require explicit
 confirmation in the UI, and a draft that was already sent is rejected with
 `REPLY_ALREADY_SENT`. A `403` or Meta error code `10`/`200` is mapped to
 `SOURCE_NOT_AUTHORIZED` with a reconnect message. Drafts are never sent

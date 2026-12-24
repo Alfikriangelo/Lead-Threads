@@ -16,9 +16,18 @@ const GRAPH_BASE = "https://graph.threads.com";
 const REQUEST_TIMEOUT_MS = 20_000;
 const KEYWORD_SEARCH_FIELDS =
   "id,text,media_type,permalink,timestamp,username";
+// Text reply containers can briefly return code 24 / subcode 4279009 while
+// Meta finishes preparing them. Retry only this known transient publish error.
+const CONTAINER_NOT_READY_SUBCODE = 4279009;
+const PUBLISH_RETRY_DELAYS_MS = [1_000, 1_500, 2_000, 2_500] as const;
 
 type GraphErrorPayload = {
-  error?: { message?: string; code?: number; type?: string };
+  error?: {
+    message?: string;
+    code?: number;
+    error_subcode?: number;
+    type?: string;
+  };
   error_message?: string;
   code?: number;
 };
@@ -315,48 +324,84 @@ export type PublishThreadsReplyResult = {
   remoteReplyId: string;
 };
 
+export type PublishThreadsReplyOptions = {
+  /** Test-only override for the delays between container-prepare retries. */
+  retryDelaysMs?: readonly number[];
+};
+
 type GraphPostPayload = GraphErrorPayload & { id?: unknown };
+
+function isContainerNotReadyError(payload: GraphPostPayload | null): boolean {
+  return (
+    payload?.error?.code === 24 &&
+    payload?.error?.error_subcode === CONTAINER_NOT_READY_SUBCODE
+  );
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type PostGraphFormOptions = {
+  retryContainerNotReady?: boolean;
+  retryDelaysMs?: readonly number[];
+};
 
 async function postGraphForm(
   path: string,
   accessToken: string,
   params: Record<string, string>,
+  options: PostGraphFormOptions = {},
 ): Promise<GraphPostPayload> {
-  let response: Response;
-  try {
-    response = await fetch(`${GRAPH_BASE}${path}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: new URLSearchParams(params).toString(),
-      cache: "no-store",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (error) {
-    const name = error instanceof Error ? error.name : "";
-    if (name === "TimeoutError" || name === "AbortError") {
+  const retryDelays = options.retryContainerNotReady
+    ? (options.retryDelaysMs ?? PUBLISH_RETRY_DELAYS_MS)
+    : [];
+
+  for (let attempt = 0; ; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(`${GRAPH_BASE}${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams(params).toString(),
+        cache: "no-store",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new ConnectorError(
+          "timeout",
+          "Threads took too long to respond. Please try again.",
+        );
+      }
       throw new ConnectorError(
-        "timeout",
-        "Threads took too long to respond. Please try again.",
+        "provider_error",
+        "Could not reach Threads. Check your connection and try again.",
       );
     }
-    throw new ConnectorError(
-      "provider_error",
-      "Could not reach Threads. Check your connection and try again.",
-    );
-  }
 
-  const payload = (await readJson(response)) as GraphPostPayload | null;
-  if (!response.ok) {
+    const payload = (await readJson(response)) as GraphPostPayload | null;
+    const failed =
+      !response.ok || Boolean(payload?.error || payload?.error_message);
+    if (!failed) return payload ?? {};
+
+    if (options.retryContainerNotReady && isContainerNotReadyError(payload)) {
+      if (attempt < retryDelays.length) {
+        await wait(retryDelays[attempt]);
+        continue;
+      }
+      throw new ConnectorError(
+        "provider_error",
+        "Threads took too long to prepare this reply. Please try again in a few seconds.",
+      );
+    }
     throw classifyThreadsError(response.status, payload, "publish");
   }
-  if (payload && (payload.error || payload.error_message)) {
-    throw classifyThreadsError(response.status, payload, "publish");
-  }
-  return payload ?? {};
 }
 
 /**
@@ -366,6 +411,7 @@ async function postGraphForm(
  */
 export async function publishThreadsReply(
   input: PublishThreadsReplyInput,
+  options: PublishThreadsReplyOptions = {},
 ): Promise<PublishThreadsReplyResult> {
   const userId = encodeURIComponent(input.threadsUserId);
   const container = await postGraphForm(
@@ -390,6 +436,10 @@ export async function publishThreadsReply(
     `/v1.0/${userId}/threads_publish`,
     input.accessToken,
     { creation_id: creationId },
+    {
+      retryContainerNotReady: true,
+      retryDelaysMs: options.retryDelaysMs,
+    },
   );
   const remoteReplyId =
     typeof published.id === "string" ? published.id.trim() : "";

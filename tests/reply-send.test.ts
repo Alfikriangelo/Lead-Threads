@@ -237,6 +237,87 @@ describe("Meta Threads reply publishing", () => {
     assert.equal(sent.remoteReplyId, "reply-ck");
   });
 
+  it("retries threads_publish while Meta is still preparing the container", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+      if (calls.length === 1) return jsonResponse({ id: "creation-1" });
+      if (calls.length === 2) {
+        return jsonResponse(
+          {
+            error: {
+              message: "The requested resource does not exist",
+              code: 24,
+              error_subcode: 4279009,
+              type: "OAuthException",
+            },
+          },
+          400,
+        );
+      }
+      return jsonResponse({ id: "reply-1" });
+    }) as typeof fetch;
+
+    const result = await publishThreadsReply(
+      {
+        threadsUserId: "threads-user-1",
+        accessToken: "token",
+        text: "Halo",
+        replyToId: "9876543210",
+      },
+      { retryDelaysMs: [0, 0] },
+    );
+
+    assert.equal(result.remoteReplyId, "reply-1");
+    assert.equal(calls.length, 3);
+    assert.equal(
+      calls[0].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads",
+    );
+    assert.equal(
+      calls[1].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads_publish",
+    );
+    assert.equal(calls[2].url, calls[1].url);
+  });
+
+  it("fails clearly when the reply container never becomes publishable", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) return jsonResponse({ id: "creation-1" });
+      return jsonResponse(
+        {
+          error: {
+            message: "The requested resource does not exist",
+            code: 24,
+            error_subcode: 4279009,
+            type: "OAuthException",
+          },
+        },
+        400,
+      );
+    }) as typeof fetch;
+
+    await assert.rejects(
+      publishThreadsReply(
+        {
+          threadsUserId: "threads-user-1",
+          accessToken: "token",
+          text: "Halo",
+          replyToId: "9876543210",
+        },
+        { retryDelaysMs: [0, 0] },
+      ),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.code === "provider_error" &&
+        /prepare this reply/i.test(error.message),
+    );
+    assert.equal(calls, 4);
+  });
+
   it("rejects ckclepel posts without a resolvable permalink before calling Meta", async () => {
     setMetaEnv();
     const { post, reply } = await seedReply("send-user-no-permalink", {
