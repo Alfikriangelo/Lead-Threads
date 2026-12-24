@@ -328,6 +328,78 @@ describe("Groq analysis hardening", () => {
     assert.equal(calls, 3);
   });
 
+  it("preserves rate_limit when Retry-After cannot fit the batch deadline", async () => {
+    let calls = 0;
+    let sleeps = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ error: { message: "rate limited" } }),
+        { status: 429, headers: { "Retry-After": "120" } },
+      );
+    };
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        {
+          fetchImpl,
+          timeoutMs: 2000,
+          rateLimiter: null,
+          retryBaseDelayMs: 100,
+          random: () => 0,
+          deadlineAt: Date.now() + 1000,
+          sleep: async () => {
+            sleeps += 1;
+          },
+        },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "rate_limit" &&
+        error.retryAfterMs === 120_000,
+    );
+    assert.equal(calls, 1);
+    assert.equal(sleeps, 0);
+  });
+
+  it("preserves provider_error when retry backoff cannot fit the batch deadline", async () => {
+    let calls = 0;
+    let sleeps = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ error: { message: "upstream down" } }),
+        { status: 503 },
+      );
+    };
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        {
+          fetchImpl,
+          timeoutMs: 2000,
+          rateLimiter: null,
+          retryBaseDelayMs: 5000,
+          random: () => 0,
+          deadlineAt: Date.now() + 1000,
+          sleep: async () => {
+            sleeps += 1;
+          },
+        },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "provider_error" &&
+        error.status === 503,
+    );
+    assert.equal(calls, 1);
+    assert.equal(sleeps, 0);
+  });
+
   it("treats Groq json_validate_failed 400 as a retryable invalid response", async () => {
     let calls = 0;
     const fetchImpl: typeof fetch = async () => {

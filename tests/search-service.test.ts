@@ -513,6 +513,43 @@ describe("search orchestration", () => {
     );
   });
 
+  it("falls back to the heuristic on 429 when Retry-After exceeds the batch budget", async () => {
+    await withAiEnv(
+      { key: "test-key", fallback: "true" },
+      async () => {
+        let calls = 0;
+        globalThis.fetch = (async () => {
+          calls += 1;
+          return new Response(
+            JSON.stringify({ error: { message: "rate limited" } }),
+            { status: 429, headers: { "Retry-After": "120" } },
+          );
+        }) as typeof fetch;
+        const input = searchSchema.parse({
+          keywords: ["web app"],
+          source: "demo",
+          limit: 1,
+        });
+        const outcome = await runSearch("search-user-budget-429", input);
+        const batch = await processSearchAnalysisBatch(
+          "search-user-budget-429",
+          outcome.history.id,
+          { budgetMs: 45_000 },
+        );
+        assert.ok(batch);
+        assert.equal(batch.done, true);
+        assert.equal(batch.items.length, 1);
+        assert.equal(batch.history.status, "completed");
+        assert.equal(batch.items[0].analysisStatus, "completed");
+        assert.equal(
+          batch.items[0].analysis?.modelProvider,
+          "demo-heuristic",
+        );
+        assert.equal(calls, 1);
+      },
+    );
+  });
+
   it("records rate-limit failures and retries only failed analyses", async () => {
     await withAiEnv(
       { key: "test-key", fallback: "false" },

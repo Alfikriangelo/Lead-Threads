@@ -393,7 +393,10 @@ async function requestGroqJson<T>(args: {
             deps.deadlineAt !== undefined &&
             Date.now() + delay >= deps.deadlineAt
           ) {
-            throw timeoutError();
+            // Retrying would exceed this batch's budget. Preserve the original
+            // rate_limit error so callers can apply the labeled heuristic
+            // fallback or report the real reason instead of a timeout.
+            throw error;
           }
           recordMetric("ai_retry_attempts_total");
           await resolveSleep(deps)(delay);
@@ -420,7 +423,9 @@ async function requestGroqJson<T>(args: {
             deps.deadlineAt !== undefined &&
             Date.now() + delay >= deps.deadlineAt
           ) {
-            throw timeoutError();
+            // Likewise keep the provider error instead of masking it as a
+            // timeout when there is not enough budget for another attempt.
+            throw error;
           }
           recordMetric("ai_provider_retry_attempts_total");
           await resolveSleep(deps)(delay);
