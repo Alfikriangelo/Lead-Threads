@@ -459,6 +459,29 @@ calibration against a manually reviewed evaluation set.
   were never saved as leads. Deleting a history record removes those links but
   keeps posts and analyses.
 
+### Feedback-driven personalization (learning)
+
+Users can mark analyses as `relevant` or `irrelevant` through
+`POST /api/analysis/[id]/feedback`. A scheduled learning job
+(`POST /api/cron/learn`) runs every 6 hours and rebuilds a per-user learned
+preference profile (`lib/learning.ts`) from all labelled feedback:
+
+- **Negative feedback** suppresses posts similar to examples the user marked
+  irrelevant, both during search (before storage/analysis) and when calibrating
+  stored analyses. Similarity uses meaningful-token cosine/Jaccard/overlap plus
+  bigram overlap, so one broad word like "website" alone never suppresses an
+  unrelated post — there must be shared evidence.
+- **Positive feedback** feeds preferred keywords, topics, and categories back
+  into AI prompts as soft calibration evidence and can recover near-miss
+  classifications during analysis.
+
+A SHA-256 feedback fingerprint (sorted `analysisId:feedback` pairs) gates each
+learning run: when nothing changed since the last stored profile for that user,
+the run is skipped. Supabase mode requires `SUPABASE_SECRET_KEY` (service role)
+for the cron endpoint and `CRON_SECRET` to authorize Vercel Cron calls. See
+`supabase/migrations/20261224000006_feedback_learning.sql` for the
+`feedback_updated_at` column and `user_learning_profiles` table with RLS.
+
 ### Threads setup
 
 The default live source is the self-hosted `ckelepel-threads` connector. The

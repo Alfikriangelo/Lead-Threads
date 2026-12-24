@@ -22,6 +22,7 @@ import {
   type ReplySuggestionRecord,
 } from "@/lib/domain";
 import { getThreadsConfig, isThreadsConfigured } from "@/lib/env";
+import { calibrateAnalysisWithLearning } from "@/lib/learning";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { getStore } from "@/lib/store";
 import type {
@@ -105,11 +106,16 @@ export async function saveLeadForUser(
     if (!analysis) {
       // Failed or skipped posts stay saveable: attach a deterministic local
       // relevant/not-relevant classification before creating the lead.
-      const heuristic = analyzeHeuristic({
-        content: post.content,
-        authorIdentifier: post.authorIdentifier,
-        publishedAt: post.publishedAt,
-      });
+      const learningProfile = await store.getUserLearningProfile(userId);
+      const heuristic = calibrateAnalysisWithLearning(
+        analyzeHeuristic({
+          content: post.content,
+          authorIdentifier: post.authorIdentifier,
+          publishedAt: post.publishedAt,
+        }),
+        post.content,
+        learningProfile?.preferences,
+      );
       analysis = await savePostAnalysis(store, userId, postId, heuristic, {
         modelProvider: "demo-heuristic",
         modelName: "heuristic",
@@ -160,11 +166,15 @@ export async function analyzeLeadForUser(
   if (!lead) {
     throw new ApiError("NOT_FOUND", "Lead not found.", 404);
   }
-  const { analysis, modelProvider, modelName, promptVersion } = await analyzePost({
-    content: lead.post.content,
-    authorIdentifier: lead.post.authorIdentifier,
-    publishedAt: lead.post.publishedAt,
-  });
+  const learningProfile = await store.getUserLearningProfile(userId);
+  const { analysis, modelProvider, modelName, promptVersion } = await analyzePost(
+    {
+      content: lead.post.content,
+      authorIdentifier: lead.post.authorIdentifier,
+      publishedAt: lead.post.publishedAt,
+    },
+    { learningPreferences: learningProfile?.preferences },
+  );
   return savePostAnalysis(store, userId, lead.postId, analysis, {
     modelProvider,
     modelName,
@@ -197,11 +207,15 @@ export async function importManualLead(
     retrievedAt,
   });
 
-  const { analysis, modelProvider, modelName, promptVersion } = await analyzePost({
-    content: input.content,
-    authorIdentifier: post.authorIdentifier,
-    publishedAt: post.publishedAt,
-  });
+  const learningProfile = await store.getUserLearningProfile(userId);
+  const { analysis, modelProvider, modelName, promptVersion } = await analyzePost(
+    {
+      content: input.content,
+      authorIdentifier: post.authorIdentifier,
+      publishedAt: post.publishedAt,
+    },
+    { learningPreferences: learningProfile?.preferences },
+  );
 
   const savedAnalysis = await savePostAnalysis(
     store,

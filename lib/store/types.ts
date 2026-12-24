@@ -19,6 +19,7 @@ import type {
   SearchResultItem,
   SearchStatus,
   User,
+  UserLearningProfile,
 } from "@/lib/domain";
 
 export type UpsertPostInput = {
@@ -218,6 +219,18 @@ export interface DataStore {
     analysisId: string,
     feedback: AnalysisFeedback,
   ): Promise<LeadAnalysisRecord | null>;
+  /** Feedback-labelled analyses joined with their posts for this user. */
+  listFeedbackExamples(
+    userId: string,
+  ): Promise<Array<{ analysis: LeadAnalysisRecord; post: PostRecord }>>;
+  getUserLearningProfile(
+    userId: string,
+  ): Promise<UserLearningProfile | null>;
+  saveUserLearningProfile(
+    profile: UserLearningProfile,
+  ): Promise<UserLearningProfile>;
+  /** User IDs with at least one feedback-labelled analysis (scheduled learning). */
+  listUserIdsWithFeedback(): Promise<string[]>;
 
   createLead(
     userId: string,

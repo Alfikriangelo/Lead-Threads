@@ -13,8 +13,10 @@ import {
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
   type User,
+  type UserLearningProfile,
 } from "@/lib/domain";
 import { getDemoDataFile } from "@/lib/env";
+import { normalizeLearnedPreferences } from "@/lib/learning";
 
 export type DemoUserRecord = User & { passwordHash: string };
 
@@ -49,6 +51,7 @@ export type DemoDatabase = {
   analyses: LeadAnalysisRecord[];
   leads: LeadRecord[];
   replies: ReplySuggestionRecord[];
+  learningProfiles: UserLearningProfile[];
 };
 
 export function emptyDemoDatabase(): DemoDatabase {
@@ -63,6 +66,7 @@ export function emptyDemoDatabase(): DemoDatabase {
     analyses: [],
     leads: [],
     replies: [],
+    learningProfiles: [],
   };
 }
 
@@ -103,6 +107,15 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
                 (topic): topic is string => typeof topic === "string",
               )
             : [],
+          feedback:
+            item.feedback === "relevant" || item.feedback === "irrelevant"
+              ? item.feedback
+              : null,
+          feedbackUpdatedAt:
+            typeof item.feedbackUpdatedAt === "string" &&
+            item.feedbackUpdatedAt.length > 0
+              ? item.feedbackUpdatedAt
+              : null,
         }))
     : [];
   const rawLinks = Array.isArray(value.searchHistoryResults)
@@ -174,6 +187,45 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
               : null,
         }))
     : [];
+  const learningProfiles: UserLearningProfile[] = Array.isArray(
+    value.learningProfiles,
+  )
+    ? (value.learningProfiles as unknown[])
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === "object",
+        )
+        .map((item) => ({
+          userId: typeof item.userId === "string" ? item.userId : "",
+          feedbackFingerprint:
+            typeof item.feedbackFingerprint === "string"
+              ? item.feedbackFingerprint
+              : "",
+          feedbackCount:
+            typeof item.feedbackCount === "number" &&
+            Number.isFinite(item.feedbackCount)
+              ? Math.max(0, Math.floor(item.feedbackCount))
+              : 0,
+          relevantCount:
+            typeof item.relevantCount === "number" &&
+            Number.isFinite(item.relevantCount)
+              ? Math.max(0, Math.floor(item.relevantCount))
+              : 0,
+          irrelevantCount:
+            typeof item.irrelevantCount === "number" &&
+            Number.isFinite(item.irrelevantCount)
+              ? Math.max(0, Math.floor(item.irrelevantCount))
+              : 0,
+          lastLearnedAt:
+            typeof item.lastLearnedAt === "string" ? item.lastLearnedAt : "",
+          updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : "",
+          preferences: normalizeLearnedPreferences(item.preferences),
+        }))
+        .filter(
+          (item) =>
+            item.userId.length > 0 && item.feedbackFingerprint.length > 0,
+        )
+    : [];
   return {
     version: 1,
     users: Array.isArray(value.users) ? value.users : [],
@@ -187,6 +239,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     analyses,
     leads: Array.isArray(value.leads) ? value.leads : [],
     replies,
+    learningProfiles,
   };
 }
 

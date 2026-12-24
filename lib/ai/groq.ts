@@ -3,9 +3,11 @@ import { z } from "zod";
 import {
   LEAD_CATEGORIES,
   POST_INTENTS,
+  type LearnedPreferences,
   type SearchPostLanguage,
 } from "@/lib/domain";
 import { getAiRequestTimeoutMs, getAiRetryBaseDelayMs } from "@/lib/env";
+import { buildLearningPromptContext } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { AiError } from "./errors";
@@ -536,6 +538,7 @@ export async function analyzeWithGroq(
     content: string;
     authorIdentifier?: string | null;
     publishedAt?: string | null;
+    learningPreferences?: LearnedPreferences | null;
   },
   apiKey: string,
   model: string,
@@ -543,6 +546,9 @@ export async function analyzeWithGroq(
 ): Promise<RawAiAnalysis> {
   // Documented truncation policy: only the first 1000 characters are sent.
   const contentText = input.content.slice(0, MAX_POST_CHARS);
+  const learningContext = buildLearningPromptContext(
+    input.learningPreferences,
+  );
   const userPrompt = [
     `Author: ${input.authorIdentifier ? `@${input.authorIdentifier}` : "not provided"}`,
     input.publishedAt ? `Published: ${input.publishedAt}` : "Published: not provided",
@@ -550,6 +556,7 @@ export async function analyzeWithGroq(
     "[POST_CONTENT_START]",
     contentText,
     "[POST_CONTENT_END]",
+    ...(learningContext ? [learningContext] : []),
   ].join("\n");
 
   const messages: ChatMessage[] = [

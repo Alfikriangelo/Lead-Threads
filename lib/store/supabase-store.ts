@@ -20,7 +20,9 @@ import {
   type SearchResultItem,
   type SearchStatus,
   type User,
+  type UserLearningProfile,
 } from "@/lib/domain";
+import { normalizeLearnedPreferences } from "@/lib/learning";
 import type { SupabaseServerClient } from "./supabase/server";
 import type {
   ClaimedSearchResultAnalysis,
@@ -166,7 +168,21 @@ function mapAnalysis(row: Row): LeadAnalysisRecord {
       row.feedback === "relevant" || row.feedback === "irrelevant"
         ? (row.feedback as AnalysisFeedback)
         : null,
+    feedbackUpdatedAt: asNullableString(row.feedback_updated_at),
     createdAt: asString(row.created_at),
+  };
+}
+
+function mapLearningProfile(row: Row): UserLearningProfile {
+  return {
+    userId: asString(row.user_id),
+    feedbackFingerprint: asString(row.feedback_fingerprint),
+    feedbackCount: asNumber(row.feedback_count),
+    relevantCount: asNumber(row.relevant_count),
+    irrelevantCount: asNumber(row.irrelevant_count),
+    lastLearnedAt: asString(row.last_learned_at),
+    updatedAt: asString(row.updated_at),
+    preferences: normalizeLearnedPreferences(row.preferences),
   };
 }
 
@@ -789,6 +805,7 @@ export class SupabaseStore implements DataStore {
           post_intent: input.postIntent ?? null,
           topics: input.topics ?? [],
           feedback: null,
+          feedback_updated_at: null,
         },
         { onConflict: "post_id" },
       )
@@ -833,13 +850,104 @@ export class SupabaseStore implements DataStore {
   ): Promise<LeadAnalysisRecord | null> {
     const { data, error } = await this.supabase
       .from("lead_analysis")
-      .update({ feedback })
+      .update({ feedback, feedback_updated_at: new Date().toISOString() })
       .eq("id", analysisId)
       .eq("user_id", userId)
       .select("*")
       .maybeSingle();
     if (error) fail("Could not save feedback", error);
     return data ? mapAnalysis(asRow(data)) : null;
+  }
+
+  async listFeedbackExamples(
+    userId: string,
+  ): Promise<Array<{ analysis: LeadAnalysisRecord; post: PostRecord }>> {
+    const { data, error } = await this.supabase
+      .from("lead_analysis")
+      .select("*")
+      .eq("user_id", userId)
+      .not("feedback", "is", null);
+    if (error) fail("Could not load feedback examples", error);
+    const analyses = asRows(data)
+      .map(mapAnalysis)
+      .filter((analysis) => analysis.feedback !== null);
+    if (analyses.length === 0) return [];
+
+    const postIds = Array.from(new Set(analyses.map((item) => item.postId)));
+    const postsById = new Map<string, PostRecord>();
+    for (let index = 0; index < postIds.length; index += 100) {
+      const chunk = postIds.slice(index, index + 100);
+      const { data: postData, error: postError } = await this.supabase
+        .from("posts")
+        .select("*")
+        .eq("user_id", userId)
+        .in("id", chunk);
+      if (postError) fail("Could not load feedback posts", postError);
+      for (const row of asRows(postData)) {
+        const post = mapPost(row);
+        postsById.set(post.id, post);
+      }
+    }
+
+    const results: Array<{
+      analysis: LeadAnalysisRecord;
+      post: PostRecord;
+    }> = [];
+    for (const analysis of analyses) {
+      const post = postsById.get(analysis.postId);
+      if (post) results.push({ analysis, post });
+    }
+    return results;
+  }
+
+  async getUserLearningProfile(
+    userId: string,
+  ): Promise<UserLearningProfile | null> {
+    const { data, error } = await this.supabase
+      .from("user_learning_profiles")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load learning profile", error);
+    return data ? mapLearningProfile(asRow(data)) : null;
+  }
+
+  async saveUserLearningProfile(
+    profile: UserLearningProfile,
+  ): Promise<UserLearningProfile> {
+    const { data, error } = await this.supabase
+      .from("user_learning_profiles")
+      .upsert(
+        {
+          user_id: profile.userId,
+          feedback_fingerprint: profile.feedbackFingerprint,
+          feedback_count: profile.feedbackCount,
+          relevant_count: profile.relevantCount,
+          irrelevant_count: profile.irrelevantCount,
+          last_learned_at: profile.lastLearnedAt,
+          updated_at: profile.updatedAt,
+          preferences: normalizeLearnedPreferences(profile.preferences),
+        },
+        { onConflict: "user_id" },
+      )
+      .select("*")
+      .single();
+    if (error) fail("Could not save learning profile", error);
+    return mapLearningProfile(asRow(data));
+  }
+
+  async listUserIdsWithFeedback(): Promise<string[]> {
+    const { data, error } = await this.supabase
+      .from("lead_analysis")
+      .select("user_id")
+      .not("feedback", "is", null);
+    if (error) fail("Could not list users with feedback", error);
+    const userIds = new Set<string>();
+    for (const row of asRows(data)) {
+      const userId = asString(row.user_id);
+      if (userId) userIds.add(userId);
+    }
+    return [...userIds].sort();
   }
 
   async createLead(
@@ -1032,6 +1140,7 @@ export class SupabaseStore implements DataStore {
       { table: "posts", label: "posts" },
       { table: "search_history", label: "search history" },
       { table: "connected_accounts", label: "connections" },
+      { table: "user_learning_profiles", label: "learned preferences" },
     ];
     for (const step of steps) {
       const { error } = await this.supabase

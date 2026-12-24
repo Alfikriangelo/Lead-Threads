@@ -1,5 +1,7 @@
 import "server-only";
+import type { LearnedPreferences } from "@/lib/domain";
 import { getGroqConfig, isAiHeuristicFallbackEnabled } from "@/lib/env";
+import { calibrateAnalysisWithLearning } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { AiError } from "./errors";
@@ -64,12 +66,18 @@ export async function analyzePost(
     forceHeuristic?: boolean;
     fallbackHeuristicOnRateLimit?: boolean;
     groqDeps?: GroqDeps;
+    learningPreferences?: LearnedPreferences | null;
   } = {},
 ): Promise<AnalyzePostResult> {
   const provider = getAiProviderInfo();
+  const learningPreferences = options.learningPreferences ?? null;
   if (provider.kind === "heuristic" || options.forceHeuristic) {
     return {
-      analysis: analyzeHeuristic(input),
+      analysis: calibrateAnalysisWithLearning(
+        analyzeHeuristic(input),
+        input.content,
+        learningPreferences,
+      ),
       modelProvider: "demo-heuristic",
       modelName: "heuristic",
       promptVersion: AI_PROMPT_VERSION,
@@ -80,7 +88,10 @@ export async function analyzePost(
   let usedModel = config.model;
   try {
     const raw: RawAiAnalysis = await analyzeWithGroq(
-      input,
+      {
+        ...input,
+        learningPreferences,
+      },
       config.apiKey!,
       config.model,
       {
@@ -93,7 +104,11 @@ export async function analyzePost(
       },
     );
     return {
-      analysis: normalizeAiAnalysis(raw),
+      analysis: calibrateAnalysisWithLearning(
+        normalizeAiAnalysis(raw),
+        input.content,
+        learningPreferences,
+      ),
       modelProvider:
         usedModel === provider.model ? provider.name : `groq:${usedModel}`,
       modelName: usedModel,
@@ -106,7 +121,11 @@ export async function analyzePost(
       recordMetric("ai_heuristic_fallbacks_total");
       recordMetric(`ai_heuristic_fallback_${error.code}_total`);
       return {
-        analysis: analyzeHeuristic(input),
+        analysis: calibrateAnalysisWithLearning(
+          analyzeHeuristic(input),
+          input.content,
+          learningPreferences,
+        ),
         modelProvider: "demo-heuristic",
         modelName: "heuristic",
         promptVersion: AI_PROMPT_VERSION,

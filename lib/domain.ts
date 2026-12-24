@@ -136,6 +136,47 @@ export const ANALYSIS_STATUS_LABELS: Record<AnalysisStatus, string> = {
 
 export type AnalysisFeedback = "relevant" | "irrelevant";
 
+export const LEARNING_PROFILE_VERSION = 1 as const;
+
+/** A compact, feedback-labelled example persisted in the learned profile. */
+export type LearnedPostExample = {
+  analysisId: string;
+  postId: string;
+  content: string;
+  classification: LeadCategory;
+  postIntent: PostIntent | null;
+  topics: string[];
+  requirements: string[];
+  score: number;
+  feedbackAt: string | null;
+};
+
+/** Deterministic preference signals learned from the user's feedback. */
+export type LearnedPreferences = {
+  version: typeof LEARNING_PROFILE_VERSION;
+  relevantCount: number;
+  irrelevantCount: number;
+  relevantExamples: LearnedPostExample[];
+  irrelevantExamples: LearnedPostExample[];
+  preferredKeywords: string[];
+  suppressedKeywords: string[];
+  preferredTopics: string[];
+  suppressedTopics: string[];
+  preferredCategories: LeadCategory[];
+};
+
+/** Latest learned state for one user, with a feedback fingerprint for gating. */
+export type UserLearningProfile = {
+  userId: string;
+  feedbackFingerprint: string;
+  feedbackCount: number;
+  relevantCount: number;
+  irrelevantCount: number;
+  lastLearnedAt: string;
+  updatedAt: string;
+  preferences: LearnedPreferences;
+};
+
 export type AnalysisStatusFilter = "all" | "relevant" | "not_relevant";
 
 /** Universal author intent stored with every AI analysis, independent of the goal. */
@@ -309,6 +350,8 @@ export type LeadAnalysisRecord = {
   /** Short topic tags extracted from the post. */
   topics?: string[];
   feedback: AnalysisFeedback | null;
+  /** When feedback was last set or changed; used to gate learning runs. */
+  feedbackUpdatedAt?: string | null;
   createdAt: string;
 };
 

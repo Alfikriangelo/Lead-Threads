@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { analyzeHeuristic, prefilterNonRelevant } from "@/lib/ai/heuristic";
 import { planSearch } from "@/lib/ai/planner";
@@ -40,7 +40,7 @@ function makeAnalysis(
     suggestedReply: null,
     modelProvider: "test",
     modelName: null,
-    promptVersion: "v2.5",
+    promptVersion: "v2.6",
     feedback: null,
     createdAt: "2026-12-24T00:00:00.000Z",
     ...overrides,

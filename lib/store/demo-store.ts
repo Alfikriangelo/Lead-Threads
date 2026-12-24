@@ -15,7 +15,9 @@ import {
   type SearchHistoryRecord,
   type SearchResultItem,
   type User,
+  type UserLearningProfile,
 } from "@/lib/domain";
+import { normalizeLearnedPreferences } from "@/lib/learning";
 import { toPublicUser, withDemoDb } from "./demo-db";
 import type {
   ClaimedSearchResultAnalysis,
@@ -500,6 +502,7 @@ export class DemoStore implements DataStore {
         existing.postIntent = input.postIntent ?? null;
         existing.topics = [...(input.topics ?? [])];
         existing.feedback = null;
+        existing.feedbackUpdatedAt = null;
         return { ...existing };
       }
       const created: LeadAnalysisRecord = {
@@ -509,6 +512,7 @@ export class DemoStore implements DataStore {
         postIntent: input.postIntent ?? null,
         topics: [...(input.topics ?? [])],
         feedback: null,
+        feedbackUpdatedAt: null,
         createdAt: now(),
       };
       db.analyses.push(created);
@@ -551,7 +555,71 @@ export class DemoStore implements DataStore {
       );
       if (!analysis) return null;
       analysis.feedback = feedback;
+      analysis.feedbackUpdatedAt = now();
       return { ...analysis };
+    });
+  }
+
+  async listFeedbackExamples(
+    userId: string,
+  ): Promise<Array<{ analysis: LeadAnalysisRecord; post: PostRecord }>> {
+    return withDemoDb((db) => {
+      const results: Array<{
+        analysis: LeadAnalysisRecord;
+        post: PostRecord;
+      }> = [];
+      for (const analysis of db.analyses) {
+        if (analysis.userId !== userId || !analysis.feedback) continue;
+        const post = db.posts.find(
+          (item) => item.id === analysis.postId && item.userId === userId,
+        );
+        if (!post) continue;
+        results.push({ analysis: { ...analysis }, post: { ...post } });
+      }
+      return results;
+    });
+  }
+
+  async getUserLearningProfile(
+    userId: string,
+  ): Promise<UserLearningProfile | null> {
+    return withDemoDb((db) => {
+      const profile = db.learningProfiles.find(
+        (item) => item.userId === userId,
+      );
+      return profile ? structuredClone(profile) : null;
+    });
+  }
+
+  async saveUserLearningProfile(
+    profile: UserLearningProfile,
+  ): Promise<UserLearningProfile> {
+    return withDemoDb((db) => {
+      const timestamp = now();
+      const normalized: UserLearningProfile = {
+        ...profile,
+        preferences: normalizeLearnedPreferences(profile.preferences),
+        updatedAt: profile.updatedAt || timestamp,
+      };
+      const index = db.learningProfiles.findIndex(
+        (item) => item.userId === profile.userId,
+      );
+      if (index >= 0) {
+        db.learningProfiles[index] = normalized;
+      } else {
+        db.learningProfiles.push(normalized);
+      }
+      return structuredClone(normalized);
+    });
+  }
+
+  async listUserIdsWithFeedback(): Promise<string[]> {
+    return withDemoDb((db) => {
+      const userIds = new Set<string>();
+      for (const analysis of db.analyses) {
+        if (analysis.feedback) userIds.add(analysis.userId);
+      }
+      return [...userIds].sort();
     });
   }
 
@@ -755,6 +823,9 @@ export class DemoStore implements DataStore {
       db.leads = db.leads.filter((item) => item.userId !== userId);
       db.analyses = db.analyses.filter((item) => item.userId !== userId);
       db.posts = db.posts.filter((item) => item.userId !== userId);
+      db.learningProfiles = db.learningProfiles.filter(
+        (item) => item.userId !== userId,
+      );
     });
   }
 }

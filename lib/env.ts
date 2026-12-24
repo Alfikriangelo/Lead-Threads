@@ -29,6 +29,16 @@ export function getSupabaseAnonKey(): string | undefined {
   return read("SUPABASE_ANON_KEY") ?? read("NEXT_PUBLIC_SUPABASE_ANON_KEY");
 }
 
+/** Server-only key used by scheduled/admin jobs; never exposed to the browser. */
+export function getSupabaseSecretKey(): string | undefined {
+  return read("SUPABASE_SECRET_KEY") ?? read("SUPABASE_SERVICE_ROLE_KEY");
+}
+
+/** Shared secret Vercel Cron sends as `Authorization: Bearer <secret>`. */
+export function getCronSecret(): string | undefined {
+  return read("CRON_SECRET");
+}
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(getSupabaseUrl() && getSupabaseAnonKey());
 }

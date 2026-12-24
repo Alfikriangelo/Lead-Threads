@@ -12,6 +12,7 @@ import {
   sortByPublishedAtDesc,
   summarizeSearchAnalysis,
   type AnalysisStatus,
+  type LearnedPreferences,
   type SearchAnalysisMetrics,
   type SearchHistoryRecord,
   type SearchParameters,
@@ -26,6 +27,10 @@ import {
   getThreadsConfig,
   isThreadsConfigured,
 } from "@/lib/env";
+import {
+  calibrateAnalysisWithLearning,
+  partitionSuppressedPosts,
+} from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { filterSearchResultsByCriteria } from "@/lib/search-plan";
 import { getStore } from "@/lib/store";
@@ -194,6 +199,7 @@ async function processClaimedItem(
   historyId: string,
   claimed: ClaimedSearchResultAnalysis,
   deadlineAt: number,
+  learningPreferences: LearnedPreferences | null,
 ): Promise<void> {
   const { item, attempts } = claimed;
   const post = item.post;
@@ -220,25 +226,35 @@ async function processClaimedItem(
     // classified locally with the deterministic heuristic before any AI call.
     const prefiltered = prefilterNonRelevant(analysisInput);
     if (prefiltered) {
-      await savePostAnalysis(store, userId, post.id, prefiltered, {
-        modelProvider: "demo-heuristic",
-        modelName: "heuristic",
-        promptVersion: AI_PROMPT_VERSION,
-      });
-      await store.updateSearchResultStatus(userId, historyId, post.id, {
-        analysisStatus: "completed",
-        analysisErrorCode: null,
-        analysisErrorMessage: null,
-        analysisAttempts: attempts,
-        leaseExpiresAt: null,
-      });
-      recordMetric("analysis_prefilter_local_total");
-      recordMetric("analysis_completed_total");
-      return;
+      const calibrated = calibrateAnalysisWithLearning(
+        prefiltered,
+        post.content,
+        learningPreferences,
+      );
+      if (!calibrated.isRelevant) {
+        await savePostAnalysis(store, userId, post.id, calibrated, {
+          modelProvider: "demo-heuristic",
+          modelName: "heuristic",
+          promptVersion: AI_PROMPT_VERSION,
+        });
+        await store.updateSearchResultStatus(userId, historyId, post.id, {
+          analysisStatus: "completed",
+          analysisErrorCode: null,
+          analysisErrorMessage: null,
+          analysisAttempts: attempts,
+          leaseExpiresAt: null,
+        });
+        recordMetric("analysis_prefilter_local_total");
+        recordMetric("analysis_completed_total");
+        return;
+      }
     }
 
     const { analysis, modelProvider, modelName, promptVersion } =
-      await analyzePost(analysisInput, { groqDeps: { deadlineAt } });
+      await analyzePost(analysisInput, {
+        groqDeps: { deadlineAt },
+        learningPreferences,
+      });
     await savePostAnalysis(store, userId, post.id, analysis, {
       modelProvider,
       modelName,
@@ -328,6 +344,8 @@ export async function processSearchAnalysisBatch(
     };
   }
 
+  const learningPreferences =
+    (await store.getUserLearningProfile(userId))?.preferences ?? null;
   const now = options.now ?? Date.now;
   const budgetMs = Math.max(
     0,
@@ -385,7 +403,14 @@ export async function processSearchAnalysisBatch(
     );
     if (!claimed) break;
     processed += 1;
-    await processClaimedItem(store, userId, historyId, claimed, deadlineAt);
+    await processClaimedItem(
+      store,
+      userId,
+      historyId,
+      claimed,
+      deadlineAt,
+      learningPreferences,
+    );
   }
 
   const refreshed = await store.getSearchHistoryResults(userId, historyId);
@@ -851,7 +876,13 @@ export async function runSearch(
       (post) => !previouslySeen.has(post.externalPostId),
     );
     const skippedSeenCount = uniqueSourcePosts.length - freshSourcePosts.length;
-    const sourcePosts = freshSourcePosts.slice(0, input.limit);
+    // Learned negative feedback: suppress new posts similar to examples the
+    // user marked not relevant before they are stored or analyzed.
+    const learningProfile = await store.getUserLearningProfile(userId);
+    const { allowed: allowedSourcePosts, suppressed: suppressedSourcePosts } =
+      partitionSuppressedPosts(freshSourcePosts, learningProfile?.preferences);
+    const skippedSuppressedCount = suppressedSourcePosts.length;
+    const sourcePosts = allowedSourcePosts.slice(0, input.limit);
     const retrievedFallback = new Date().toISOString();
     const analysisCap = getAiAnalysisCapPerSearch();
     const entries: SearchResultItem[] = [];
@@ -939,6 +970,20 @@ export async function runSearch(
     }
     if (uniqueSourcePosts.length > 0 && freshSourcePosts.length === 0) {
       appendNote("All matching posts were already returned in earlier searches.");
+    }
+    if (skippedSuppressedCount > 0) {
+      appendNote(
+        `${skippedSuppressedCount} ${
+          skippedSuppressedCount === 1 ? "post" : "posts"
+        } similar to posts you marked not relevant ${
+          skippedSuppressedCount === 1 ? "was" : "were"
+        } skipped.`,
+      );
+      if (allowedSourcePosts.length === 0) {
+        appendNote(
+          "All matching new posts were similar to posts you marked not relevant.",
+        );
+      }
     }
     if (input.analyze && sourcePosts.length > analysisCap) {
       appendNote(

@@ -1,14 +1,17 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { sortByPublishedAtDesc } from "@/lib/domain";
+import { emptyLearnedPreferences } from "@/lib/learning";
 import { DemoStore } from "@/lib/store/demo-store";
 import type {
   UpsertAnalysisInput,
   UpsertPostInput,
 } from "@/lib/store/types";
+
+const NOW = "2026-12-24T10:00:00.000Z";
 
 const tempDir = path.join(
   os.tmpdir(),
@@ -67,7 +70,7 @@ function analysisInput(
     suggestedReply: "Happy to help!",
     modelProvider: "demo-heuristic",
     modelName: "heuristic",
-    promptVersion: "v2.5",
+    promptVersion: "v2.6",
     ...overrides,
   };
 }
@@ -596,5 +599,184 @@ describe("DemoStore lead lifecycle", () => {
     const keptDetail = await store.getLeadDetail("keep-a", kept.lead.id);
     assert.ok(keptDetail);
     assert.equal(keptDetail.post.id, kept.post.id);
+  });
+});
+
+describe("DemoStore learning profiles and feedback", () => {
+  it("sets feedback timestamp on setAnalysisFeedback", async () => {
+    const store = new DemoStore();
+    const post = await store.upsertPost(postInput("fb-a", "fb-1"));
+    const analysis = await store.upsertAnalysis(
+      analysisInput("fb-a", post.id),
+    );
+    const updated = await store.setAnalysisFeedback(
+      "fb-a",
+      analysis.id,
+      "irrelevant",
+    );
+    assert.ok(updated);
+    assert.equal(updated.feedback, "irrelevant");
+    assert.ok(updated.feedbackUpdatedAt);
+
+    const fetched = await store.getAnalysis("fb-a", analysis.id);
+    assert.ok(fetched);
+    assert.equal(fetched.feedback, "irrelevant");
+    assert.ok(fetched.feedbackUpdatedAt);
+  });
+
+  it("resets feedback timestamp when analysis is re-upserted", async () => {
+    const store = new DemoStore();
+    const post = await store.upsertPost(postInput("fb-b", "fb-2"));
+    const analysis = await store.upsertAnalysis(
+      analysisInput("fb-b", post.id),
+    );
+    await store.setAnalysisFeedback("fb-b", analysis.id, "relevant");
+    const before = (await store.getAnalysis("fb-b", analysis.id))!
+      .feedbackUpdatedAt;
+
+    const reUpserted = await store.upsertAnalysis(
+      analysisInput("fb-b", post.id),
+    );
+    assert.equal(reUpserted.feedback, null);
+    assert.equal(reUpserted.feedbackUpdatedAt, null);
+
+    await store.setAnalysisFeedback("fb-b", analysis.id, "irrelevant");
+    const after = (await store.getAnalysis("fb-b", analysis.id))!
+      .feedbackUpdatedAt;
+    assert.ok(after);
+    assert.ok(after !== before || after.length > 0);
+  });
+
+  it("lists feedback examples joined with posts", async () => {
+    const store = new DemoStore();
+    const post = await store.upsertPost(postInput("fb-c", "fb-3"));
+    const analysis = await store.upsertAnalysis(
+      analysisInput("fb-c", post.id),
+    );
+    await store.setAnalysisFeedback("fb-c", analysis.id, "relevant");
+
+    const examples = await store.listFeedbackExamples("fb-c");
+    assert.equal(examples.length, 1);
+    assert.equal(examples[0].analysis.id, analysis.id);
+    assert.equal(examples[0].analysis.feedback, "relevant");
+    assert.equal(examples[0].post.id, post.id);
+    assert.equal(examples[0].post.content, "Post fb-3");
+  });
+
+  it("only lists feedback-labelled analyses for the owner", async () => {
+    const store = new DemoStore();
+    const postA = await store.upsertPost(postInput("fb-d", "fb-d-1"));
+    const postB = await store.upsertPost(postInput("fb-e", "fb-e-1"));
+    const analysisA = await store.upsertAnalysis(
+      analysisInput("fb-d", postA.id),
+    );
+    const analysisB = await store.upsertAnalysis(
+      analysisInput("fb-e", postB.id),
+    );
+    await store.setAnalysisFeedback("fb-d", analysisA.id, "relevant");
+    await store.setAnalysisFeedback("fb-e", analysisB.id, "irrelevant");
+
+    const examplesA = await store.listFeedbackExamples("fb-d");
+    const examplesB = await store.listFeedbackExamples("fb-e");
+    assert.equal(examplesA.length, 1);
+    assert.equal(examplesB.length, 1);
+    assert.equal(examplesA[0].analysis.id, analysisA.id);
+    assert.equal(examplesB[0].analysis.id, analysisB.id);
+  });
+
+  it("returns null learning profile when none saved", async () => {
+    const store = new DemoStore();
+    const profile = await store.getUserLearningProfile("fb-f");
+    assert.equal(profile, null);
+  });
+
+  it("saves and loads a learning profile", async () => {
+    const store = new DemoStore();
+    const prefs = emptyLearnedPreferences();
+    prefs.irrelevantExamples.push({
+      analysisId: "a1",
+      postId: "p1",
+      content: "need a web developer",
+      classification: "Not Relevant",
+      postIntent: null,
+      topics: [],
+      requirements: [],
+      score: 10,
+      feedbackAt: NOW,
+    });
+
+    const saved = await store.saveUserLearningProfile({
+      userId: "fb-f",
+      feedbackFingerprint: "abc123",
+      feedbackCount: 1,
+      relevantCount: 0,
+      irrelevantCount: 1,
+      lastLearnedAt: NOW,
+      updatedAt: NOW,
+      preferences: prefs,
+    });
+    assert.equal(saved.userId, "fb-f");
+    assert.equal(saved.feedbackFingerprint, "abc123");
+    assert.equal(saved.feedbackCount, 1);
+    assert.equal(saved.irrelevantCount, 1);
+    assert.equal(saved.preferences.irrelevantExamples.length, 1);
+
+    const loaded = await store.getUserLearningProfile("fb-f");
+    assert.ok(loaded);
+    assert.equal(loaded!.feedbackFingerprint, "abc123");
+    assert.equal(loaded!.preferences.irrelevantExamples.length, 1);
+  });
+
+  it("isolates learning profiles by user", async () => {
+    const store = new DemoStore();
+    await store.saveUserLearningProfile({
+      userId: "fb-g",
+      feedbackFingerprint: "user-g",
+      feedbackCount: 1,
+      relevantCount: 1,
+      irrelevantCount: 0,
+      lastLearnedAt: NOW,
+      updatedAt: NOW,
+      preferences: emptyLearnedPreferences(),
+    });
+    const profileG = await store.getUserLearningProfile("fb-g");
+    const profileH = await store.getUserLearningProfile("fb-h");
+    assert.ok(profileG);
+    assert.equal(profileG!.userId, "fb-g");
+    assert.equal(profileH, null);
+  });
+
+  it("lists user IDs that have feedback", async () => {
+    const store = new DemoStore();
+    const postA = await store.upsertPost(postInput("fb-h", "fb-h-1"));
+    const postB = await store.upsertPost(postInput("fb-i", "fb-i-1"));
+    const analysisA = await store.upsertAnalysis(
+      analysisInput("fb-h", postA.id),
+    );
+    const analysisB = await store.upsertAnalysis(
+      analysisInput("fb-i", postB.id),
+    );
+    await store.setAnalysisFeedback("fb-h", analysisA.id, "relevant");
+    await store.setAnalysisFeedback("fb-i", analysisB.id, "irrelevant");
+
+    const userIds = await store.listUserIdsWithFeedback();
+    assert.ok(userIds.includes("fb-h"), "fb-h should have feedback");
+    assert.ok(userIds.includes("fb-i"), "fb-i should have feedback");
+  });
+
+  it("deletes learning profiles on workspace data deletion", async () => {
+    const store = new DemoStore();
+    await store.saveUserLearningProfile({
+      userId: "fb-j",
+      feedbackFingerprint: "keep",
+      feedbackCount: 1,
+      relevantCount: 0,
+      irrelevantCount: 1,
+      lastLearnedAt: NOW,
+      updatedAt: NOW,
+      preferences: emptyLearnedPreferences(),
+    });
+    await store.deleteWorkspaceData("fb-j");
+    assert.equal(await store.getUserLearningProfile("fb-j"), null);
   });
 });
