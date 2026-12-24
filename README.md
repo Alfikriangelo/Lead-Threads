@@ -89,11 +89,14 @@ hardening, and the fail-closed third-party connector adapter).
   live data-source statuses.
 - **Hourly automation.** Configure a per-user hourly search in Settings with a
   goal and/or keywords, source, post language, result limit, and optional
-  auto-send of replies to matching leads. Relevant analyzed posts are saved as
-  leads automatically, and auto-send publishes from the connected Threads
-  account only for eligible live posts, up to the configured per-run cap. The
-  last run timestamp, status, fetched/replied counts, and safe notes appear in
-  Settings.
+  auto-send of replies to matching leads. The same saved goal sentence is used
+  for every hourly search, and auto-send only targets posts found by scheduled
+  searches for that current goal (or keyword set when no goal is set), so
+  changing the goal never sends to older-goal posts. Relevant analyzed posts are
+  saved as leads automatically, and auto-send publishes from the connected
+  Threads account to their post owners only for eligible live posts, up to the
+  configured per-run cap. The last run timestamp, status, fetched/replied
+  counts, and safe notes appear in Settings.
 - **Settings.** Profile, data sources with live connector statuses and
   disconnect controls, hourly automation, AI provider status, privacy links,
   self-service workspace data deletion, and account deletion instructions.
@@ -521,20 +524,24 @@ When no goal or keyword is set, validation rejects the schedule.
 The hourly job (`POST /api/cron/schedule`, authorized with `CRON_SECRET`)
 iterates enabled schedules:
 
-- **Search and analyze.** It runs the schedule's goal/keywords search with the
-  same goal planner, candidate pool, seen-post deduplication, and learned
-  suppression as manual searches, marks the search history with
+- **Search and analyze.** It runs the schedule's saved goal/keywords search
+  with the same goal planner, candidate pool, seen-post deduplication, and
+  learned suppression as manual searches, marks the search history with
   `parameters.schedule = true`, then drains the queued analysis in bounded
   batches. If the previous scheduled analysis is still queued, the next hourly
   run drains it before starting a new search. The whole sweep stays inside a
   45-second budget (under the route's 60-second limit); schedules that run out
   of budget are recorded as failed and retried on the next hour.
 - **Save relevant leads.** Every analyzed relevant post in scheduled search
-  history is saved as a lead if it is not already saved.
+  history whose goal matches the schedule's current goal (or whose keywords
+  match a keyword-only schedule) is saved as a lead if it is not already saved.
 - **Optional auto-send.** With auto-send on, the job drafts and publishes
-  replies through the connected Threads account for eligible live posts only,
-  up to `maxRepliesPerRun` per run. It skips posts that already have a sent
-  reply and leads marked `Contacted`, `Converted`, or `Not Interested`, checks
+  replies through the connected Threads account to the owners of posts from
+  those goal-scoped searches only, for eligible live posts, up to
+  `maxRepliesPerRun` per run. Histories from an older goal are excluded, so
+  changing the goal never sends replies to old-goal posts. It skips posts that
+  already have a sent reply and leads marked `Contacted`, `Converted`, or
+  `Not Interested`, checks
   the same send readiness as manual Send (`THREADS_META_API_ENABLED=true`,
   credentials, `TOKEN_ENCRYPTION_KEY`, connected unexpired account with
   `threads_content_publish`, numeric Threads post ID, and for ckelepel posts a

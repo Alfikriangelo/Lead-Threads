@@ -262,8 +262,9 @@ export default function SettingsScheduleForm({
           className={textareaClass}
         />
         <p className={hintClass}>
-          Optional when keywords are filled. The planner turns the goal into
-          effective search phrases.
+          Optional when keywords are filled. This saved goal is used for every
+          hourly search, and auto-send only replies to posts found by the same
+          goal.
         </p>
       </div>
 
@@ -385,7 +386,7 @@ export default function SettingsScheduleForm({
           className="mt-0.5 h-4 w-4 rounded border-line-strong accent-accent"
         />
         <span>
-          Auto-send replies to matching leads
+          Auto-send replies to post owners found by this goal
           <span className="mt-1 block text-xs leading-relaxed text-muted">
             Generates a reply draft in the post&apos;s language with the free
             demo offer and portfolio link, then publishes it from your connected

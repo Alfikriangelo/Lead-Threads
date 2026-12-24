@@ -325,4 +325,118 @@ describe("hourly search scheduler", () => {
     assert.ok(detail);
     assert.equal(detail.replies.length, 0);
   });
+
+  it("reuses the saved goal each hour and only auto-sends posts from that goal", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-goal-scope-user";
+    await seedConnection(store, userId);
+
+    const oldGoal = "saya ingin mencari customer yang butuh website";
+    const newGoal = "saya ingin mencari pemilik toko kue yang butuh website";
+    await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: oldGoal,
+        keywords: [],
+        limit: 3,
+        autoReply: false,
+      }),
+    );
+
+    const oldPost = {
+      ...connectorPosts(1)[0],
+      externalPostId: "9001",
+    };
+    const newPost = {
+      ...connectorPosts(1)[0],
+      externalPostId: "9002",
+    };
+    const availablePosts: ConnectorPost[] = [oldPost];
+    const connector = new PoolConnector(availablePosts, "threads");
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const runThisSchedule = async (time: string) => {
+      const schedule = await store.getSearchSchedule(userId);
+      assert.ok(schedule);
+      return runScheduledSearches({
+        store,
+        connector,
+        schedules: [schedule],
+        now: () => new Date(time),
+        budgetMs: 30_000,
+      });
+    };
+
+    const seedRun = await runThisSchedule("2026-12-25T10:00:00.000Z");
+    assert.equal(seedRun.schedulesSucceeded, 1);
+    assert.equal(seedRun.totalFetched, 1);
+    assert.equal(seedRun.totalReplied, 0);
+    assert.equal(fetchCalls, 0);
+    const oldLead = (await store.listLeads(userId))[0];
+    assert.ok(oldLead);
+    assert.equal(oldLead.status, "New");
+
+    // The user changes the goal. The next hour searches with the new saved
+    // goal and must not auto-send to the still-unsent lead from the old goal.
+    await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: newGoal,
+        keywords: [],
+        limit: 3,
+        autoReply: true,
+        maxRepliesPerRun: 3,
+      }),
+    );
+    availablePosts.splice(0, availablePosts.length, newPost);
+    const newRun = await runThisSchedule("2026-12-25T11:00:00.000Z");
+    assert.equal(newRun.totalFetched, 1);
+    assert.equal(newRun.totalReplied, 1);
+    assert.equal(fetchCalls, 2);
+
+    const oldDetail = await store.getLeadDetail(userId, oldLead.id);
+    assert.ok(oldDetail);
+    assert.equal(oldDetail.status, "New");
+    assert.equal(
+      oldDetail.replies.some((reply) => Boolean(reply.sentAt)),
+      false,
+      "old-goal lead must not be auto-sent",
+    );
+
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 2);
+    const newLead = leads.find((lead) => lead.id !== oldLead.id);
+    assert.ok(newLead);
+    const newDetail = await store.getLeadDetail(userId, newLead.id);
+    assert.ok(newDetail);
+    assert.equal(newDetail.status, "Contacted");
+    assert.equal(
+      newDetail.replies.filter((reply) => Boolean(reply.sentAt)).length,
+      1,
+    );
+
+    const historiesAfterNewGoal = await store.listSearchHistory(userId, 10, 0);
+    assert.equal(historiesAfterNewGoal.length, 2);
+    assert.equal(historiesAfterNewGoal[0].parameters.goal, newGoal);
+    assert.equal(historiesAfterNewGoal[0].parameters.schedule, true);
+    assert.equal(historiesAfterNewGoal[1].parameters.goal, oldGoal);
+
+    // The following hour keeps searching with the same goal sentence and does
+    // not resend the reply that was already published.
+    const repeatRun = await runThisSchedule("2026-12-25T12:00:00.000Z");
+    assert.equal(repeatRun.totalFetched, 0);
+    assert.equal(repeatRun.totalReplied, 0);
+    assert.equal(fetchCalls, 2);
+    const historiesAfterRepeat = await store.listSearchHistory(userId, 10, 0);
+    assert.equal(historiesAfterRepeat.length, 3);
+    assert.equal(historiesAfterRepeat[0].parameters.goal, newGoal);
+    assert.equal(historiesAfterRepeat[0].parameters.schedule, true);
+  });
 });

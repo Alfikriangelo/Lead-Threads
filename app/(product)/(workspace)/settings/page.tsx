@@ -376,10 +376,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               </span>
             </div>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Configure a search that runs every hour with your goal and
-              keywords, analyzes fresh matching posts, and saves relevant leads
-              automatically. Turn on auto-send to publish replies from your
-              connected Threads account during the same hourly run.
+              Configure a search that runs every hour with the same saved goal
+              and keywords, analyzes fresh matching posts, and saves relevant
+              leads automatically. Turn on auto-send to publish replies from
+              your connected Threads account to the owners of posts found by
+              that same goal during the hourly run.
             </p>
             <SettingsScheduleForm
               initial={initialSchedule}

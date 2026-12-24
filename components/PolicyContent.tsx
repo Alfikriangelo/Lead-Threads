@@ -328,7 +328,8 @@ export default function PolicyContent() {
                     review. Replies are not posted automatically unless you turn
                     on the optional hourly auto-send in Settings, which
                     publishes replies from your connected Threads account to
-                    matching posts. You can also review and edit drafts, copy a
+                    matching posts found by your saved hourly goal. You can also
+                    review and edit drafts, copy a
                     draft yourself, or send a draft as a reply through the Meta
                     Threads API only when that optional integration is enabled,
                     your Threads account is connected with publish permission,

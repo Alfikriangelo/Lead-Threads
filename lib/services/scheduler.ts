@@ -92,6 +92,42 @@ function isActiveHistory(history: SearchHistoryRecord): boolean {
   );
 }
 
+function normalizeScheduleScope(value: string | undefined | null): string {
+  return (value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function normalizeScopeKeywords(keywords: readonly string[] | undefined): string[] {
+  return [
+    ...new Set(
+      (keywords ?? [])
+        .map((keyword) => normalizeScheduleScope(keyword))
+        .filter(Boolean),
+    ),
+  ].sort();
+}
+
+/**
+ * Scope hourly work to the schedule's current goal (or keywords when no goal
+ * is set). Changing the goal must not auto-send replies to older searches
+ * that were planned for a different goal.
+ */
+function historyMatchesScheduleScope(
+  schedule: Pick<SearchSchedule, "goal" | "keywords">,
+  history: SearchHistoryRecord,
+): boolean {
+  const scheduleGoal = normalizeScheduleScope(schedule.goal);
+  if (scheduleGoal) {
+    return normalizeScheduleScope(history.parameters.goal) === scheduleGoal;
+  }
+  if (normalizeScheduleScope(history.parameters.goal)) return false;
+  const scheduleKeywords = normalizeScopeKeywords(schedule.keywords);
+  const historyKeywords = normalizeScopeKeywords(history.parameters.keywords);
+  return (
+    scheduleKeywords.length > 0 &&
+    scheduleKeywords.join("\u0000") === historyKeywords.join("\u0000")
+  );
+}
+
 function isSendableLeadStatus(status: string): boolean {
   return status !== "Contacted" && status !== "Converted" && status !== "Not Interested";
 }
@@ -383,14 +419,17 @@ async function runOneSchedule(
     }
 
     histories = await listScheduledHistories(ctx.store, userId);
-    const leadResult = await ensureRelevantLeads(ctx, userId, histories);
+    const scopedHistories = histories.filter((history) =>
+      historyMatchesScheduleScope(schedule, history),
+    );
+    const leadResult = await ensureRelevantLeads(ctx, userId, scopedHistories);
     leadsSavedCount = leadResult.newLeads;
     errors.push(...leadResult.errors);
 
     const replyResult = await sendScheduledReplies(
       ctx,
       { ...input, ...schedule },
-      histories,
+      scopedHistories,
       deadlineMs,
     );
     repliedCount = replyResult.replied;
