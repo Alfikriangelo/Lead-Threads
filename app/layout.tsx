@@ -8,11 +8,11 @@ import { SITE_NAME, SITE_URL } from "@/lib/site";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "Threads Lead Finder | Coming Soon",
+    default: "Threads Lead Finder | Find clients on Threads",
     template: `%s | ${SITE_NAME}`,
   },
   description:
-    "A focused workspace for finding website leads on Threads is on its way.",
+    "Find people asking for websites on Threads, score every lead with AI, and reply from one focused workspace.",
   applicationName: SITE_NAME,
   authors: [{ name: SITE_NAME }],
   creator: SITE_NAME,
@@ -22,15 +22,15 @@ export const metadata: Metadata = {
     url: "/",
     siteName: SITE_NAME,
     locale: "en_US",
-    title: "Threads Lead Finder | Coming Soon",
+    title: "Turn Threads posts into your next client | Threads Lead Finder",
     description:
-      "A focused workspace for finding website leads on Threads is on its way.",
+      "Find people asking for websites on Threads, score every lead with AI, and reply from one focused workspace.",
   },
   twitter: {
     card: "summary",
-    title: "Threads Lead Finder | Coming Soon",
+    title: "Turn Threads posts into your next client | Threads Lead Finder",
     description:
-      "A focused workspace for finding website leads on Threads is on its way.",
+      "Find people asking for websites on Threads, score every lead with AI, and reply from one focused workspace.",
   },
   robots: {
     index: true,

@@ -2,7 +2,7 @@
    Threads Lead Finder - global foundation
    Fonts: Space Grotesk (display, self-hosted via Fontsource), Geist (body),
    Geist Mono (metadata and labels). Tokens are shared; each route owns its
-   own theme: dark for the Coming Soon page, light for the Policy page.
+   own theme: dark for the landing page, light for the Policy page.
    -------------------------------------------------------------------------- */
 
 :root {

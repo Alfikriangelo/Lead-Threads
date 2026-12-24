@@ -3,7 +3,8 @@
 Next.js (App Router) SaaS app for **Threads Lead Finder**: find people on
 Threads asking for a website, online store, or web app, analyze their posts
 with AI, and manage the best ones as leads. The repo also keeps the public
-"Coming soon." landing page (`/`) and the public Privacy Policy
+product landing page (`/`), which explains the features with animated
+showcase visuals and an "Open the app" path, and the public Privacy Policy
 (`/privacy-policy`).
 
 Built from `Threads_Lead_Finder_PRD_v2.0.md` (FR-001 to FR-052) and extended
@@ -126,7 +127,7 @@ Public pages:
 
 | Route | Description |
 | --- | --- |
-| `/` | Coming soon landing page with an animated Three.js scene and an "Open app" link |
+| `/` | Product landing page with an animated Three.js hero scene, generated illustrations, feature showcase, and "Open the app" links |
 | `/privacy-policy` | Canonical Privacy Policy page, public and statically prerendered |
 | `/policy` | Legacy alias that renders the same Privacy Policy |
 | `/privacy` | 308 redirect to `/privacy-policy` |
