@@ -463,8 +463,9 @@ calibration against a manually reviewed evaluation set.
 
 Users can mark analyses as `relevant` or `irrelevant` through
 `POST /api/analysis/[id]/feedback`. A scheduled learning job
-(`POST /api/cron/learn`) runs every 6 hours and rebuilds a per-user learned
-preference profile (`lib/learning.ts`) from all labelled feedback:
+(`POST /api/cron/learn`) is triggered hourly by GitHub Actions
+(`.github/workflows/learn.yml`) and rebuilds a per-user learned preference
+profile (`lib/learning.ts`) from all labelled feedback:
 
 - **Negative feedback** suppresses posts similar to examples the user marked
   irrelevant, both during search (before storage/analysis) and when calibrating
@@ -478,7 +479,8 @@ preference profile (`lib/learning.ts`) from all labelled feedback:
 A SHA-256 feedback fingerprint (sorted `analysisId:feedback` pairs) gates each
 learning run: when nothing changed since the last stored profile for that user,
 the run is skipped. Supabase mode requires `SUPABASE_SECRET_KEY` (service role)
-for the cron endpoint and `CRON_SECRET` to authorize Vercel Cron calls. See
+for the cron endpoint and `CRON_SECRET` to authorize scheduled cron calls
+(sent as `Authorization: Bearer <CRON_SECRET>` by GitHub Actions). See
 `supabase/migrations/20261224000006_feedback_learning.sql` for the
 `feedback_updated_at` column and `user_learning_profiles` table with RLS.
 

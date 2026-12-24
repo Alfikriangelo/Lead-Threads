@@ -41,7 +41,7 @@ async function handle(request: Request) {
   return jsonSuccess(summary);
 }
 
-/** Vercel Cron entry point: every 6 hours, learns only from new feedback. */
+/** Scheduled learning entry point: learns only from new feedback since last run. */
 export async function GET(request: Request) {
   try {
     return await handle(request);

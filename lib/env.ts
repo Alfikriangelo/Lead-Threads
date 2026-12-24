@@ -34,7 +34,7 @@ export function getSupabaseSecretKey(): string | undefined {
   return read("SUPABASE_SECRET_KEY") ?? read("SUPABASE_SERVICE_ROLE_KEY");
 }
 
-/** Shared secret Vercel Cron sends as `Authorization: Bearer <secret>`. */
+/** Shared secret scheduled cron callers send as `Authorization: Bearer <secret>`. */
 export function getCronSecret(): string | undefined {
   return read("CRON_SECRET");
 }
