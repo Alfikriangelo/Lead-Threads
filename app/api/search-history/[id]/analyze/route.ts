@@ -1,4 +1,3 @@
-import { after } from "next/server";
 import {
   handleRouteError,
   jsonSuccess,
@@ -6,12 +5,11 @@ import {
 } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
 import { enforceRateLimit } from "@/lib/rate-limit";
-import {
-  requestSearchAnalysisRetry,
-  runSearchAnalysis,
-} from "@/lib/services/search";
+import { requestSearchAnalysisRetry } from "@/lib/services/search";
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+export const maxDuration = 60;
 
 export async function POST(_request: Request, context: RouteContext) {
   try {
@@ -24,12 +22,9 @@ export async function POST(_request: Request, context: RouteContext) {
       windowMs: 60_000,
     });
 
+    // Only resets failed/stale leases to pending. The client then drains the
+    // queue through bounded /process batches, so nothing is lost on timeout.
     const result = await requestSearchAnalysisRetry(user.id, id);
-    if (result.queued && !result.alreadyRunning) {
-      after(async () => {
-        await runSearchAnalysis(user.id, id, { retry: true });
-      });
-    }
     return jsonSuccess(result);
   } catch (error) {
     return handleRouteError(error);

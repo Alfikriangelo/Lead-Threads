@@ -5,6 +5,7 @@ import {
   type AnalysisFeedback,
   type ConnectedAccount,
   type ConnectionStatus,
+  type DataSource,
   type LeadAnalysisRecord,
   type LeadDetail,
   type LeadListItem,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/domain";
 import { toPublicUser, withDemoDb } from "./demo-db";
 import type {
+  ClaimedSearchResultAnalysis,
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
@@ -248,7 +250,9 @@ export class DemoStore implements DataStore {
           analysisErrorCode: normalized.analysisErrorCode ?? null,
           analysisErrorMessage: normalized.analysisErrorMessage ?? null,
           analysisAttempts: normalized.analysisAttempts ?? 0,
+          leaseExpiresAt: null,
         });
+        post.seenInSearchAt = post.seenInSearchAt ?? now();
         position += 1;
       }
     });
@@ -289,6 +293,7 @@ export class DemoStore implements DataStore {
           analysisErrorCode: link.analysisErrorCode ?? null,
           analysisStatus: status,
           analysisAttempts: link.analysisAttempts ?? 0,
+          analysisLeaseExpiresAt: link.leaseExpiresAt ?? null,
           leadId: lead?.id ?? null,
         });
       }
@@ -320,6 +325,80 @@ export class DemoStore implements DataStore {
       if (patch.analysisAttempts !== undefined) {
         link.analysisAttempts = patch.analysisAttempts;
       }
+      if (patch.leaseExpiresAt !== undefined) {
+        link.leaseExpiresAt = patch.leaseExpiresAt;
+      }
+    });
+  }
+
+  async claimNextSearchResultAnalysis(
+    userId: string,
+    historyId: string,
+    leaseExpiresAt: string,
+    nowIso: string,
+  ): Promise<ClaimedSearchResultAnalysis | null> {
+    return withDemoDb((db) => {
+      const links = db.searchHistoryResults
+        .filter(
+          (item) => item.searchId === historyId && item.userId === userId,
+        )
+        .sort((a, b) => a.position - b.position);
+      for (const link of links) {
+        const status = link.analysisStatus;
+        const staleRunning =
+          status === "running" &&
+          (!link.leaseExpiresAt || link.leaseExpiresAt <= nowIso);
+        if (status !== "pending" && !staleRunning) continue;
+        const post = db.posts.find(
+          (item) => item.id === link.postId && item.userId === userId,
+        );
+        if (!post) continue;
+        const attempts = (link.analysisAttempts ?? 0) + 1;
+        link.analysisStatus = "running";
+        link.leaseExpiresAt = leaseExpiresAt;
+        link.analysisAttempts = attempts;
+        link.analysisErrorCode = null;
+        link.analysisErrorMessage = null;
+        const analysis =
+          db.analyses.find(
+            (item) => item.userId === userId && item.postId === post.id,
+          ) ?? null;
+        const lead = db.leads.find(
+          (item) => item.userId === userId && item.postId === post.id,
+        );
+        return {
+          attempts,
+          item: {
+            post: { ...post },
+            analysis: analysis ? { ...analysis } : null,
+            analysisError: null,
+            analysisErrorCode: null,
+            analysisStatus: "running",
+            analysisAttempts: attempts,
+            analysisLeaseExpiresAt: leaseExpiresAt,
+            leadId: lead?.id ?? null,
+          },
+        };
+      }
+      return null;
+    });
+  }
+
+  async findSeenExternalPostIds(
+    userId: string,
+    source: DataSource,
+    externalPostIds: string[],
+  ): Promise<Set<string>> {
+    return withDemoDb((db) => {
+      const wanted = new Set(externalPostIds);
+      const seen = new Set<string>();
+      if (wanted.size === 0) return seen;
+      for (const post of db.posts) {
+        if (post.userId !== userId || post.source !== source) continue;
+        if (!post.seenInSearchAt) continue;
+        if (wanted.has(post.externalPostId)) seen.add(post.externalPostId);
+      }
+      return seen;
     });
   }
 

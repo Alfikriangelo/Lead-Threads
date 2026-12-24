@@ -119,7 +119,8 @@ API routes (all JSON routes use the response envelope above):
 
 - `POST /api/search`
 - `GET /api/search-history`, `GET /api/search-history/[id]`, `DELETE /api/search-history/[id]`
-- `POST /api/search-history/[id]/analyze` (retry failed or pending post analyses)
+- `POST /api/search-history/[id]/analyze` (requeue failed or stale post analyses for retry)
+- `POST /api/search-history/[id]/process` (bounded, lease-based analysis batch)
 - `GET /api/leads`, `POST /api/leads`, `GET/PATCH/DELETE /api/leads/[id]`
 - `POST /api/leads/[id]/analyze`
 - `POST /api/leads/[id]/reply-suggestion` and compatible alias
@@ -203,7 +204,6 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model used for analysis and drafting |
 | `AI_REQUEST_TIMEOUT_MS` | `30000` | Per-request AI timeout in milliseconds, clamped from 1000 to 120000 |
-| `AI_MAX_CONCURRENCY` | `1` | Background analysis worker concurrency per search, clamped from 1 to 5 |
 | `AI_ANALYSIS_CAP_PER_SEARCH` | `25` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
 | `AI_REQUESTS_PER_MIN` | `15` | Client-side AI request budget per minute, clamped from 1 to 120 |
 | `AI_TOKEN_BUDGET_PER_MIN` | `6000` | Client-side estimated token budget per minute, clamped from 500 to 200000 |
@@ -245,6 +245,8 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261224000003_search_goal_and_post_intent.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261224000004_reply_send_tracking.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261224000005_analysis_queue_leases.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -268,10 +270,15 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    matched against a goal. The sixth migration adds nullable
    `reply_suggestions.sent_at` and `reply_suggestions.remote_reply_id` so
    explicit Meta Threads API sends can be recorded; the existing
-   `reply_suggestions_own` RLS policy already covers the owning user. Preserve
-   all migrations; do not replace them. Existing deployments must apply the
-   third, fourth, fifth, and sixth migrations before using search history
-   details, per-post analysis states, goal filtering, and reply send tracking.
+   `reply_suggestions_own` RLS policy already covers the owning user. The
+   seventh migration adds `search_history_results.lease_expires_at` for the
+   lease-based analysis queue (requeueing rows stuck in `running`) and
+   `posts.seen_in_search_at` so posts returned by a search are never shown
+   again in later searches for the same user. Preserve all migrations; do not
+   replace them. Existing deployments must apply the third, fourth, fifth,
+   sixth, and seventh migrations before using search history details, per-post
+   analysis states, goal filtering, reply send tracking, and cross-search
+   result deduplication.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
    `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
    confirmation and recovery links through `/api/auth/confirm`.
@@ -377,21 +384,33 @@ calibration against a manually reviewed evaluation set.
 - When only keywords are given, no planner runs and behavior is unchanged.
 - Default limit is `min(20, SEARCH_MAX_RESULTS)`; requests above
   `SEARCH_MAX_RESULTS` fail validation.
+- Posts returned by a search are marked as seen for that user and source and
+  are never returned again by later searches, even after the history entry is
+  deleted. Duplicate connector results in one batch are also collapsed before
+  saving. Previously seen posts are skipped before post storage and AI
+  analysis, and the search note reports how many were skipped. If nothing new
+  remains, the search ends with status `empty`.
 - `analyze` defaults to true. `POST /api/search` stores the posts and returns
-  quickly with status `queued`; AI analysis then runs in the background after
-  the response. Results track per-post states (`pending`, `running`,
-  `completed`, `failed`, `skipped`) with attempts and safe error codes. The UI
-  polls `GET /api/search-history/:id` while analysis is active and shows
+  quickly with status `queued`; no long-running work is scheduled with
+  `after()`. Instead the UI drives bounded batches through
+  `POST /api/search-history/:id/process` (route `maxDuration` 60s, internal
+  budget ~45s). Each batch atomically claims pending items with a short lease
+  in `search_history_results`, analyzes them sequentially with a deadline, and
+  stops before the platform timeout. Interrupted or overlapping invocations
+  are safe: expired leases are reclaimed, a timed-out item returns to
+  `pending`, and the next batch resumes the queue. Results track per-post states
+  (`pending`, `running`, `completed`, `failed`, `skipped`) with attempts and
+  safe error codes, and the UI backs off adaptively while showing
   `Analyzing...` until pending posts finish.
-- Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 25) with
-  worker concurrency `AI_MAX_CONCURRENCY` (default 1). Posts past the cap are
-  returned as `skipped` with `ANALYSIS_LIMIT`.
+- Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 25). Posts
+  past the cap are returned as `skipped` with `ANALYSIS_LIMIT`.
 - Successful analyses are reused per post and never overwritten by re-runs.
   Failed posts keep the stored post with `analysis: null`, a safe
   `analysisError` and `analysisErrorCode`, and the search status becomes
-  `partial` with a clear reason. `POST /api/search-history/:id/analyze` retries
-  only failed or pending posts, and `GET /api/search-history/:id` includes
-  summary metrics (completed, failed, pending, rate-limited, heuristic).
+  `partial` with a clear reason. `POST /api/search-history/:id/analyze` requeues
+  only failed or stale-running posts and lets the client process batches again,
+  and `GET /api/search-history/:id` includes summary metrics (completed,
+  failed, pending, rate-limited, heuristic).
 - When the provider remains rate limited after retries, the optional local
   heuristic fallback labels the analysis `demo-heuristic`; otherwise the failed
   post stays retryable. Provider 429s, retry attempts, fallbacks, and

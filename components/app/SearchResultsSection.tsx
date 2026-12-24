@@ -44,16 +44,19 @@ const filterChipActive = "border-accent bg-accent-soft text-accent-dark";
 const filterChipInactive =
   "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft";
 
-type HistoryResponse = {
-  history: SearchHistoryRecord;
-  items: SearchResultItem[];
-};
-
 type RetryResponse = {
   history: SearchHistoryRecord;
   eligible: number;
   queued: boolean;
   alreadyRunning: boolean;
+};
+
+type ProcessResponse = {
+  history: SearchHistoryRecord;
+  items: SearchResultItem[];
+  processed: number;
+  remaining: number;
+  done: boolean;
 };
 
 export function itemAnalysisStatus(item: SearchResultItem): AnalysisStatus {
@@ -171,39 +174,74 @@ export default function SearchResultsSection({
     if (!active) return;
     let cancelled = false;
     let failures = 0;
+    let idleRounds = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
 
     const schedule = (delay: number) => {
+      if (timer) clearTimeout(timer);
+      if (document.visibilityState === "hidden") return;
       timer = setTimeout(() => {
-        void poll();
+        void tick();
       }, delay);
     };
 
-    async function poll() {
-      const result = await apiRequest<HistoryResponse>(
-        `/api/search-history/${encodeURIComponent(history.id)}`,
+    // Each call processes one bounded batch on the server (claimed with a DB
+    // lease) and returns the latest state, then the next call resumes. There is
+    // no server-side after() work that can be killed mid-analysis.
+    async function tick() {
+      if (cancelled || inFlight) return;
+      if (document.visibilityState === "hidden") return;
+      inFlight = true;
+      const result = await apiRequest<ProcessResponse>(
+        `/api/search-history/${encodeURIComponent(history.id)}/process`,
+        { method: "POST" },
       );
+      inFlight = false;
       if (cancelled) return;
       if (!result.ok) {
         failures += 1;
         setRetryError(result.error.message);
-        if (failures < 3) schedule(3000);
+        if (failures < 3) {
+          schedule(Math.min(15_000, 2_000 * 2 ** (failures - 1)));
+        }
         return;
       }
       failures = 0;
       setRetryError(null);
       setHistory(result.data.history);
       setItems(result.data.items);
-      if (!isAnalysisActive(result.data.history, result.data.items)) {
+      if (
+        result.data.done ||
+        !isAnalysisActive(result.data.history, result.data.items)
+      ) {
         router.refresh();
         return;
       }
-      schedule(2000);
+      // Continue immediately after real progress. If another invocation holds
+      // the current item leases, back off progressively instead of hammering
+      // the endpoint.
+      if (result.data.processed > 0) {
+        idleRounds = 0;
+        schedule(250);
+      } else {
+        idleRounds += 1;
+        schedule(Math.min(10_000, 1_500 * 2 ** Math.min(idleRounds, 3)));
+      }
     }
 
-    schedule(1200);
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        if (timer) clearTimeout(timer);
+        void tick();
+      }
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    schedule(400);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if (timer) clearTimeout(timer);
     };
   }, [active, history.id, pollKey, router]);

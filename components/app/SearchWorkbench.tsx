@@ -533,7 +533,8 @@ export default function SearchWorkbench({
                     ? "Required for goal search: AI analysis matches each post to your goal. Up to "
                     : "Classifies, scores, and extracts requirements. Up to "}
                   {AI_ANALYSIS_CAP} posts per search are analyzed; extra posts
-                  are returned without analysis.
+                  are returned without analysis. Posts that already appeared
+                  in earlier searches are skipped to save AI quota.
                 </span>
               </span>
             </label>

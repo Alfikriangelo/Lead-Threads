@@ -7,6 +7,7 @@ import { ConnectorError } from "@/lib/connectors/types";
 import { detectPostLanguage } from "@/lib/post-language";
 import { hasIndonesianQuery } from "@/lib/search-plan";
 import {
+  processSearchAnalysisBatch,
   requestSearchAnalysisRetry,
   runSearch,
   runSearchAnalysis,
@@ -26,7 +27,6 @@ before(async () => {
   process.env.DEMO_DATA_FILE = dbFile;
   process.env.GROQ_API_KEY = " ";
   // Keep the client-side limiter fast in tests while still exercising it.
-  process.env.AI_MAX_CONCURRENCY = "1";
   process.env.AI_ANALYSIS_CAP_PER_SEARCH = "25";
   process.env.AI_REQUESTS_PER_MIN = "120";
   process.env.AI_TOKEN_BUDGET_PER_MIN = "200000";
@@ -340,19 +340,34 @@ describe("search orchestration", () => {
     assert.ok(storedResults.every((item) => item.analysisStatus === "skipped"));
   });
 
-  it("reuses the same post record across repeated searches (TC-008)", async () => {
-    const input = searchSchema.parse({
+  it("never returns posts that already appeared in earlier searches (TC-008)", async () => {
+    const firstInput = searchSchema.parse({
       keywords: ["web app"],
       source: "demo",
       limit: 2,
       analyze: false,
     });
-    const first = await runSearch("search-user-3", input);
-    const second = await runSearch("search-user-3", input);
-    assert.deepEqual(
-      second.items.map((item) => item.post.id),
-      first.items.map((item) => item.post.id),
+    const first = await runSearch("search-user-3", firstInput);
+    assert.ok(first.items.length > 0);
+    const firstExternalIds = new Set(
+      first.items.map((item) => item.post.externalPostId),
     );
+
+    const second = await runSearch("search-user-3", {
+      ...firstInput,
+      limit: 10,
+    });
+    assert.ok(second.items.length > 0);
+    assert.ok(
+      second.items.every(
+        (item) => !firstExternalIds.has(item.post.externalPostId),
+      ),
+    );
+
+    const third = await runSearch("search-user-3", firstInput);
+    assert.equal(third.status, "empty");
+    assert.deepEqual(third.items, []);
+    assert.match(third.note ?? "", /previously seen|earlier searches/i);
   });
 
   it("applies WIB date filters to search results and records them in history", async () => {
@@ -610,10 +625,76 @@ describe("search orchestration", () => {
 
       const repeated = await runSearch("search-user-idem", input);
       assert.equal(calls, 1);
-      assert.equal(repeated.status, "completed");
-      assert.equal(repeated.items[0].analysis?.id, analysisId);
-      assert.equal(repeated.items[0].analysisStatus, "completed");
+      assert.equal(repeated.status, "empty");
+      assert.deepEqual(repeated.items, []);
+      assert.match(repeated.note ?? "", /earlier searches/i);
     });
+  });
+
+  it("processes analysis in bounded batches and resumes the remaining queue", async () => {
+    const input = searchSchema.parse({
+      keywords: ["web app"],
+      source: "demo",
+      limit: 2,
+    });
+    const outcome = await runSearch("search-user-batch", input);
+    assert.equal(outcome.status, "queued");
+
+    const stalled = await processSearchAnalysisBatch(
+      "search-user-batch",
+      outcome.history.id,
+      { budgetMs: 1 },
+    );
+    assert.ok(stalled);
+    assert.equal(stalled.processed, 0);
+    assert.equal(stalled.remaining, 2);
+    assert.equal(stalled.done, false);
+    assert.equal(stalled.history.status, "queued");
+    assert.ok(stalled.items.every((item) => item.analysisStatus === "pending"));
+
+    const finished = await processSearchAnalysisBatch(
+      "search-user-batch",
+      outcome.history.id,
+      { budgetMs: 60_000, minItemBudgetMs: 0 },
+    );
+    assert.ok(finished);
+    assert.equal(finished.done, true);
+    assert.equal(finished.processed, 2);
+    assert.equal(finished.remaining, 0);
+    assert.equal(finished.history.status, "completed");
+    assert.ok(finished.items.every((item) => item.analysisStatus === "completed"));
+    assert.ok(finished.items.every((item) => item.analysisAttempts === 1));
+  });
+
+  it("reclaims a stale running analysis after its lease expires", async () => {
+    const input = searchSchema.parse({
+      keywords: ["web app"],
+      source: "demo",
+      limit: 1,
+    });
+    const outcome = await runSearch("search-user-stale", input);
+    const store = await getStore();
+    await store.updateSearchResultStatus(
+      "search-user-stale",
+      outcome.history.id,
+      outcome.items[0].post.id,
+      {
+        analysisStatus: "running",
+        analysisAttempts: 0,
+        leaseExpiresAt: new Date(Date.now() - 60_000).toISOString(),
+      },
+    );
+
+    const finished = await processSearchAnalysisBatch(
+      "search-user-stale",
+      outcome.history.id,
+      { budgetMs: 60_000, minItemBudgetMs: 0 },
+    );
+    assert.ok(finished);
+    assert.equal(finished.done, true);
+    assert.equal(finished.items[0].analysisStatus, "completed");
+    assert.equal(finished.items[0].analysisAttempts, 1);
+    assert.equal(finished.items[0].analysisLeaseExpiresAt, null);
   });
 
   it("caps AI analysis per search and marks extra posts as skipped", async () => {

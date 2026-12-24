@@ -279,6 +279,8 @@ export type PostRecord = {
   /** Null when the source did not provide a timestamp. Never fabricated. */
   publishedAt: string | null;
   retrievedAt?: string | null;
+  /** When the post first appeared in a stored search result; null if never. */
+  seenInSearchAt?: string | null;
   createdAt: string;
 };
 
@@ -371,6 +373,8 @@ export type SearchResultItem = {
   analysisStatus?: AnalysisStatus;
   /** Number of worker attempts made to analyze this post for the search. */
   analysisAttempts?: number;
+  /** Lease expiry for a running analysis; expired leases can be reclaimed. */
+  analysisLeaseExpiresAt?: string | null;
   leadId: string | null;
 };
 

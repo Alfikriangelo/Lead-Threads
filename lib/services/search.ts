@@ -20,7 +20,7 @@ import {
 } from "@/lib/domain";
 import {
   getAiAnalysisCapPerSearch,
-  getAiMaxConcurrency,
+  getAiRequestTimeoutMs,
   getSearchLimits,
   getThreadsConfig,
   isThreadsConfigured,
@@ -28,7 +28,11 @@ import {
 import { recordMetric } from "@/lib/observability";
 import { filterSearchResultsByCriteria } from "@/lib/search-plan";
 import { getStore } from "@/lib/store";
-import type { SearchHistoryResultInput } from "@/lib/store/types";
+import type {
+  ClaimedSearchResultAnalysis,
+  DataStore,
+  SearchHistoryResultInput,
+} from "@/lib/store/types";
 import type { SearchInput } from "@/lib/validation";
 
 export type SearchOutcome = {
@@ -48,27 +52,34 @@ export type SearchAnalysisSummary = {
   metrics: SearchAnalysisMetrics;
 };
 
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let nextIndex = 0;
-  async function run() {
-    while (nextIndex < items.length) {
-      const index = nextIndex;
-      nextIndex += 1;
-      results[index] = await worker(items[index], index);
-    }
-  }
-  const workers = Array.from(
-    { length: Math.min(Math.max(1, limit), items.length) },
-    () => run(),
-  );
-  await Promise.all(workers);
-  return results;
-}
+/** Upper bound for one analysis batch endpoint invocation (Vercel route maxDuration 60s). */
+export const ANALYSIS_BATCH_MAX_DURATION_SECONDS = 60;
+/** Leaves headroom under maxDuration so a response is always flushed. */
+export const DEFAULT_ANALYSIS_BATCH_BUDGET_MS = 45_000;
+/** A running item can be reclaimed after this lease expires. */
+const ANALYSIS_ITEM_LEASE_MS = 120_000;
+/** Floor for the default minimum remaining budget before claiming an item. */
+const ANALYSIS_MIN_ITEM_BUDGET_FLOOR_MS = 10_000;
+
+export type ProcessSearchAnalysisOptions = {
+  /** Wall-clock budget for this invocation; defaults to 45s. */
+  budgetMs?: number;
+  /** Minimum remaining budget required before claiming another item. */
+  minItemBudgetMs?: number;
+  /** Lease duration for a claimed item. */
+  leaseMs?: number;
+  /** Injectable clock for tests. */
+  now?: () => number;
+};
+
+export type SearchAnalysisBatchResult = SearchAnalysisSummary & {
+  /** Items claimed and processed during this invocation. */
+  processed: number;
+  /** Items still pending or running after this invocation. */
+  remaining: number;
+  /** True when no pending or running items remain. */
+  done: boolean;
+};
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) {
@@ -138,63 +149,75 @@ function toResultInput(item: SearchResultItem): SearchHistoryResultInput {
   };
 }
 
-const globalForAnalysis = globalThis as unknown as {
-  __tlfAnalysisRuns?: Set<string>;
-};
-
-function activeAnalysisRuns(): Set<string> {
-  if (!globalForAnalysis.__tlfAnalysisRuns) {
-    globalForAnalysis.__tlfAnalysisRuns = new Set<string>();
-  }
-  return globalForAnalysis.__tlfAnalysisRuns;
-}
-
-function analysisRunKey(userId: string, historyId: string): string {
-  return `${userId}:${historyId}`;
-}
-
 export function isSearchAnalysisActive(
   userId: string,
   historyId: string,
 ): boolean {
-  return activeAnalysisRuns().has(analysisRunKey(userId, historyId));
+  // Leases in the database are the source of truth; this helper only remains
+  // for backwards compatibility with callers that expect the old export.
+  void userId;
+  void historyId;
+  return false;
 }
 
-async function processResultItem(
-  store: Awaited<ReturnType<typeof getStore>>,
+async function resetRetryableResults(
+  store: DataStore,
   userId: string,
   historyId: string,
-  item: SearchResultItem,
-): Promise<void> {
-  const post = item.post;
-  const previousAttempts = item.analysisAttempts ?? 0;
-  const existing = await store.getAnalysisByPost(userId, post.id);
-  if (existing) {
-    await store.updateSearchResultStatus(userId, historyId, post.id, {
-      analysisStatus: "completed",
-      analysisErrorCode: null,
-      analysisErrorMessage: null,
-      analysisAttempts: previousAttempts,
-    });
-    return;
-  }
-
-  const attempts = previousAttempts + 1;
-  await store.updateSearchResultStatus(userId, historyId, post.id, {
-    analysisStatus: "running",
-    analysisErrorCode: null,
-    analysisErrorMessage: null,
-    analysisAttempts: attempts,
-  });
-  recordMetric("analysis_attempts_total");
-
-  try {
-    const { analysis, modelProvider, modelName, promptVersion } =
-      await analyzePost({
-        content: post.content,
-        authorIdentifier: post.authorIdentifier,
-        publishedAt: post.publishedAt,
+  nowIso: string,
+): Promise<number> {
+  const items = await store.getSearchHistoryResults(userId, historyId);
+  let reset = 0;
+  for (const item of items) {
+    if (item.analysis) continue;
+    const status = effectiveAnalysisStatus(item);
+    const lease = item.analysisLeaseExpiresAt;
+    const staleRunning = status === "running" && (!lease || lease <= nowIso);
+    if (status === "failed" || staleRunning) {
+      await store.updateSearchResultStatus(userId, historyId, item.post.id, {
+        analysisStatus: "pending",
+        analysisErrorCode: null,
+        analysisErrorMessage: null,
+        leaseExpiresAt: null,
       });
+      reset += 1;
+    }
+  }
+  return reset;
+}
+
+async function processClaimedItem(
+  store: DataStore,
+  userId: string,
+  historyId: string,
+  claimed: ClaimedSearchResultAnalysis,
+  deadlineAt: number,
+): Promise<void> {
+  const { item, attempts } = claimed;
+  const post = item.post;
+  try {
+    const existing = await store.getAnalysisByPost(userId, post.id);
+    if (existing) {
+      await store.updateSearchResultStatus(userId, historyId, post.id, {
+        analysisStatus: "completed",
+        analysisErrorCode: null,
+        analysisErrorMessage: null,
+        analysisAttempts: attempts,
+        leaseExpiresAt: null,
+      });
+      return;
+    }
+
+    recordMetric("analysis_attempts_total");
+    const { analysis, modelProvider, modelName, promptVersion } =
+      await analyzePost(
+        {
+          content: post.content,
+          authorIdentifier: post.authorIdentifier,
+          publishedAt: post.publishedAt,
+        },
+        { groqDeps: { deadlineAt } },
+      );
     await store.upsertAnalysis({
       userId,
       postId: post.id,
@@ -222,26 +245,213 @@ async function processResultItem(
       analysisErrorCode: null,
       analysisErrorMessage: null,
       analysisAttempts: attempts,
+      leaseExpiresAt: null,
     });
     recordMetric("analysis_completed_total");
   } catch (error) {
     const code = analysisFailureCode(error);
     const message = errorMessage(error, "AI analysis failed for this post.");
+    // A timeout caused by this invocation's own budget is not a real provider
+    // failure. Release the item back to pending so the next batch resumes it
+    // without forcing the user to click Retry.
+    const budgetExhausted =
+      code === "AI_TIMEOUT" && Date.now() >= deadlineAt - 2_000;
     await store.updateSearchResultStatus(userId, historyId, post.id, {
-      analysisStatus: "failed",
-      analysisErrorCode: code,
-      analysisErrorMessage: message,
+      analysisStatus: budgetExhausted ? "pending" : "failed",
+      analysisErrorCode: budgetExhausted ? null : code,
+      analysisErrorMessage: budgetExhausted ? null : message,
       analysisAttempts: attempts,
+      leaseExpiresAt: null,
     });
+    if (budgetExhausted) {
+      recordMetric("analysis_deferred_total");
+      return;
+    }
     recordMetric("analysis_failed_total");
     recordMetric(`analysis_failed_${code.toLowerCase()}_total`);
   }
 }
 
 /**
- * Runs queued AI analysis for a stored search in the background. Only posts
- * without a successful analysis are processed; existing analyses are never
- * overwritten. Failed posts are only retried when `retry` is requested.
+ * Processes one bounded batch of queued AI analyses. Each item is claimed
+ * atomically with a lease in the database, so overlapping invocations never
+ * analyze the same post twice and interrupted requests are reclaimed after
+ * their lease expires. Stop before the route's maxDuration and resume with the
+ * next call until `done` is true.
+ */
+export async function processSearchAnalysisBatch(
+  userId: string,
+  historyId: string,
+  options: ProcessSearchAnalysisOptions = {},
+): Promise<SearchAnalysisBatchResult | null> {
+  const store = await getStore();
+  const history = await store.getSearchHistory(userId, historyId);
+  if (!history) return null;
+
+  if (history.parameters.analyze === false) {
+    const items = await store.getSearchHistoryResults(userId, historyId);
+    return {
+      history,
+      items,
+      metrics: summarizeSearchAnalysis(items),
+      processed: 0,
+      remaining: 0,
+      done: true,
+    };
+  }
+
+  const now = options.now ?? Date.now;
+  const budgetMs = Math.max(
+    0,
+    options.budgetMs ?? DEFAULT_ANALYSIS_BATCH_BUDGET_MS,
+  );
+  const leaseMs = Math.max(1_000, options.leaseMs ?? ANALYSIS_ITEM_LEASE_MS);
+  // Only start an item when enough budget remains for a full provider attempt
+  // (the configured AI timeout), clamped so small test budgets never claim.
+  const defaultMinItemBudgetMs = Math.min(
+    getAiRequestTimeoutMs(),
+    Math.max(ANALYSIS_MIN_ITEM_BUDGET_FLOOR_MS, budgetMs),
+  );
+  const minItemBudgetMs = Math.max(
+    0,
+    options.minItemBudgetMs ?? defaultMinItemBudgetMs,
+  );
+  const deadlineAt = now() + budgetMs;
+
+  const current = await store.getSearchHistoryResults(userId, historyId);
+  let reconciled = false;
+  for (const item of current) {
+    if (item.analysis && effectiveAnalysisStatus(item) !== "completed") {
+      await store.updateSearchResultStatus(userId, historyId, item.post.id, {
+        analysisStatus: "completed",
+        analysisErrorCode: null,
+        analysisErrorMessage: null,
+        analysisAttempts: item.analysisAttempts ?? 0,
+        leaseExpiresAt: null,
+      });
+      reconciled = true;
+    }
+  }
+  const initial = reconciled
+    ? await store.getSearchHistoryResults(userId, historyId)
+    : current;
+  const queuedCount = initial.filter((item) => {
+    if (item.analysis) return false;
+    const status = effectiveAnalysisStatus(item);
+    return status === "pending" || status === "running";
+  }).length;
+  if (queuedCount > 0 && history.status === "queued") {
+    recordMetric("analysis_queue_items_total", queuedCount);
+  }
+
+  let processed = 0;
+  while (deadlineAt - now() >= minItemBudgetMs) {
+    const claimedAt = now();
+    const nowIso = new Date(claimedAt).toISOString();
+    const leaseExpiresAt = new Date(claimedAt + leaseMs).toISOString();
+    const claimed = await store.claimNextSearchResultAnalysis(
+      userId,
+      historyId,
+      leaseExpiresAt,
+      nowIso,
+    );
+    if (!claimed) break;
+    processed += 1;
+    await processClaimedItem(store, userId, historyId, claimed, deadlineAt);
+  }
+
+  const refreshed = await store.getSearchHistoryResults(userId, historyId);
+  const remaining = refreshed.filter((item) => {
+    const status = effectiveAnalysisStatus(item);
+    return status === "pending" || status === "running";
+  }).length;
+  const done = remaining === 0;
+
+  if (!done) {
+    let updated = history;
+    const nextStatus: SearchStatus = processed > 0 ? "running" : history.status;
+    if (
+      history.status !== nextStatus ||
+      history.errorMessage !== null ||
+      (history.errorCode ?? null) !== null ||
+      (history.completedAt ?? null) !== null
+    ) {
+      updated =
+        (await store.updateSearchHistory(userId, historyId, {
+          status: nextStatus,
+          errorMessage: null,
+          errorCode: null,
+          completedAt: null,
+        })) ?? history;
+    }
+    return {
+      history: updated,
+      items: refreshed,
+      metrics: summarizeSearchAnalysis(refreshed),
+      processed,
+      remaining,
+      done: false,
+    };
+  }
+
+  const filtered = applyAnalysisFilters(refreshed, history.parameters);
+  if (filtered.length !== refreshed.length) {
+    await store.setSearchHistoryResults(
+      userId,
+      historyId,
+      filtered.map(toResultInput),
+    );
+  }
+
+  const failures = filtered.filter(
+    (item) => effectiveAnalysisStatus(item) === "failed",
+  );
+  let status: SearchStatus;
+  if (filtered.length === 0) {
+    status = "empty";
+  } else if (failures.length > 0) {
+    status = "partial";
+  } else {
+    status = "completed";
+  }
+
+  let errorMessage: string | null = null;
+  let errorCode: string | null = null;
+  if (status === "partial") {
+    const rateLimited = failures.some(
+      (item) => item.analysisErrorCode === "AI_RATE_LIMIT",
+    );
+    errorCode = rateLimited ? "AI_RATE_LIMIT" : "AI_ANALYSIS_PARTIAL";
+    const reason = rateLimited
+      ? " because the AI provider is rate limiting requests"
+      : "";
+    errorMessage = `AI analysis failed for ${failures.length} of ${filtered.length} ${
+      filtered.length === 1 ? "post" : "posts"
+    }${reason}. Retry failed analyses to try again.`;
+  }
+
+  const updated = await store.updateSearchHistory(userId, historyId, {
+    status,
+    resultCount: filtered.length,
+    errorMessage,
+    errorCode,
+    completedAt: new Date(now()).toISOString(),
+  });
+  recordMetric(`search_analysis_${status}_total`);
+  return {
+    history: updated ?? history,
+    items: filtered,
+    metrics: summarizeSearchAnalysis(filtered),
+    processed,
+    remaining: 0,
+    done: true,
+  };
+}
+
+/**
+ * Convenience wrapper that processes the whole queue in one call. Route
+ * handlers must use `processSearchAnalysisBatch` instead so each serverless
+ * invocation stays inside the platform timeout.
  */
 export async function runSearchAnalysis(
   userId: string,
@@ -251,156 +461,32 @@ export async function runSearchAnalysis(
   const store = await getStore();
   const history = await store.getSearchHistory(userId, historyId);
   if (!history) return null;
-
-  if (history.parameters.analyze === false) {
-    const items = await store.getSearchHistoryResults(userId, historyId);
-    return { history, items, metrics: summarizeSearchAnalysis(items) };
+  if (options.retry === true && history.parameters.analyze !== false) {
+    await resetRetryableResults(store, userId, historyId, new Date().toISOString());
   }
-
-  const key = analysisRunKey(userId, historyId);
-  const runs = activeAnalysisRuns();
-  if (runs.has(key)) {
-    const items = await store.getSearchHistoryResults(userId, historyId);
-    const latest = await store.getSearchHistory(userId, historyId);
-    return {
-      history: latest ?? history,
-      items,
-      metrics: summarizeSearchAnalysis(items),
-    };
+  for (let guard = 0; guard < 1_000; guard += 1) {
+    const batch = await processSearchAnalysisBatch(userId, historyId, {
+      budgetMs: 30 * 60_000,
+      minItemBudgetMs: 0,
+      leaseMs: 10 * 60_000,
+    });
+    if (!batch) return null;
+    if (batch.done || batch.processed === 0) {
+      return {
+        history: batch.history,
+        items: batch.items,
+        metrics: batch.metrics,
+      };
+    }
   }
-
-  runs.add(key);
-  try {
-    await store.updateSearchHistory(userId, historyId, {
-      status: "running",
-      errorMessage: null,
-      errorCode: null,
-      completedAt: null,
-    });
-    const current = await store.getSearchHistoryResults(userId, historyId);
-    let reconciled = false;
-    for (const item of current) {
-      if (item.analysis && effectiveAnalysisStatus(item) !== "completed") {
-        await store.updateSearchResultStatus(userId, historyId, item.post.id, {
-          analysisStatus: "completed",
-          analysisErrorCode: null,
-          analysisErrorMessage: null,
-          analysisAttempts: item.analysisAttempts ?? 0,
-        });
-        reconciled = true;
-      }
-    }
-    const source = reconciled
-      ? await store.getSearchHistoryResults(userId, historyId)
-      : current;
-    const retry = options.retry === true;
-    const queue = source.filter((item) => {
-      if (item.analysis) return false;
-      const status = effectiveAnalysisStatus(item);
-      if (status === "pending" || status === "running") return true;
-      return retry && status === "failed";
-    });
-    if (queue.length > 0) {
-      recordMetric("analysis_queue_items_total", queue.length);
-      await mapWithConcurrency(queue, getAiMaxConcurrency(), (item) =>
-        processResultItem(store, userId, historyId, item),
-      );
-    }
-
-    const refreshed = await store.getSearchHistoryResults(userId, historyId);
-    const filtered = applyAnalysisFilters(refreshed, history.parameters);
-    if (filtered.length !== refreshed.length) {
-      await store.setSearchHistoryResults(
-        userId,
-        historyId,
-        filtered.map(toResultInput),
-      );
-    }
-
-    const failures = filtered.filter(
-      (item) => effectiveAnalysisStatus(item) === "failed",
-    );
-    const pendingCount = filtered.filter((item) => {
-      const status = effectiveAnalysisStatus(item);
-      return status === "pending" || status === "running";
-    }).length;
-    let status: SearchStatus;
-    if (filtered.length === 0) {
-      status = "empty";
-    } else if (failures.length > 0 || pendingCount > 0) {
-      status = "partial";
-    } else {
-      status = "completed";
-    }
-
-    let errorMessage: string | null = null;
-    let errorCode: string | null = null;
-    if (status === "partial") {
-      const rateLimited = failures.some(
-        (item) => item.analysisErrorCode === "AI_RATE_LIMIT",
-      );
-      errorCode = rateLimited ? "AI_RATE_LIMIT" : "AI_ANALYSIS_PARTIAL";
-      const parts: string[] = [];
-      if (failures.length > 0) {
-        parts.push(
-          `AI analysis failed for ${failures.length} of ${filtered.length} ${
-            filtered.length === 1 ? "post" : "posts"
-          }`,
-        );
-      }
-      if (pendingCount > 0) {
-        parts.push(
-          `${pendingCount} ${
-            pendingCount === 1 ? "analysis is" : "analyses are"
-          } still pending`,
-        );
-      }
-      const reason = rateLimited
-        ? " because the AI provider is rate limiting requests"
-        : "";
-      errorMessage = `${parts.join("; ")}${reason}. Retry failed analyses to try again.`;
-    }
-
-    const updated = await store.updateSearchHistory(userId, historyId, {
-      status,
-      resultCount: filtered.length,
-      errorMessage,
-      errorCode,
-      completedAt: new Date().toISOString(),
-    });
-    recordMetric(`search_analysis_${status}_total`);
-    return {
-      history: updated ?? history,
-      items: filtered,
-      metrics: summarizeSearchAnalysis(filtered),
-    };
-  } catch (error) {
-    recordMetric("search_analysis_fatal_total");
-    const message = errorMessage(error, "AI analysis could not be completed.");
-    const updated = await store
-      .updateSearchHistory(userId, historyId, {
-        status: "partial",
-        errorMessage: `AI analysis was interrupted: ${message}`,
-        errorCode: "AI_ANALYSIS_ERROR",
-        completedAt: new Date().toISOString(),
-      })
-      .catch(() => null);
-    const items = await store
-      .getSearchHistoryResults(userId, historyId)
-      .catch(() => []);
-    return {
-      history: updated ?? history,
-      items,
-      metrics: summarizeSearchAnalysis(items),
-    };
-  } finally {
-    runs.delete(key);
-  }
+  const last = await processSearchAnalysisBatch(userId, historyId);
+  if (!last) return null;
+  return { history: last.history, items: last.items, metrics: last.metrics };
 }
 
 /**
- * Marks a search ready for retrying only its failed/pending analyses. The
- * caller schedules `runSearchAnalysis(..., { retry: true })` after responding.
+ * Marks failed or stale-running analyses ready for retrying. The caller (or
+ * the next process batch) drains them; nothing runs in `after()`.
  */
 export async function requestSearchAnalysisRetry(
   userId: string,
@@ -427,7 +513,17 @@ export async function requestSearchAnalysisRetry(
       409,
     );
   }
-  if (isSearchAnalysisActive(userId, historyId)) {
+
+  const items = await store.getSearchHistoryResults(userId, historyId);
+  const nowIso = new Date().toISOString();
+  const activeRunning = items.some(
+    (item) =>
+      !item.analysis &&
+      effectiveAnalysisStatus(item) === "running" &&
+      Boolean(item.analysisLeaseExpiresAt) &&
+      (item.analysisLeaseExpiresAt as string) > nowIso,
+  );
+  if (activeRunning) {
     return {
       history,
       eligible: 0,
@@ -436,16 +532,22 @@ export async function requestSearchAnalysisRetry(
     };
   }
 
-  const items = await store.getSearchHistoryResults(userId, historyId);
   const eligible = items.filter((item) => {
     if (item.analysis) return false;
     const status = effectiveAnalysisStatus(item);
-    return status === "pending" || status === "running" || status === "failed";
+    if (status === "pending" || status === "failed") return true;
+    if (status === "running") {
+      return (
+        !item.analysisLeaseExpiresAt || item.analysisLeaseExpiresAt <= nowIso
+      );
+    }
+    return false;
   }).length;
   if (eligible === 0) {
     return { history, eligible: 0, queued: false, alreadyRunning: false };
   }
 
+  await resetRetryableResults(store, userId, historyId, nowIso);
   const updated = await store.updateSearchHistory(userId, historyId, {
     status: "queued",
     errorMessage: null,
@@ -632,10 +734,30 @@ export async function runSearch(
   }
 
   try {
-    const sourcePosts = sortByPublishedAtDesc(
+    const sortedSourcePosts = sortByPublishedAtDesc(
       connectorResult.posts,
       (post) => post.publishedAt,
-    ).slice(0, input.limit);
+    );
+    // Never show a post twice across searches for the same user: dedupe the
+    // connector batch first, then drop posts that already appeared in any
+    // previous stored search result. This saves DB writes, scraping follow-up
+    // work, and AI inference.
+    const batchSeen = new Set<string>();
+    const uniqueSourcePosts = sortedSourcePosts.filter((post) => {
+      if (batchSeen.has(post.externalPostId)) return false;
+      batchSeen.add(post.externalPostId);
+      return true;
+    });
+    const previouslySeen = await store.findSeenExternalPostIds(
+      userId,
+      input.source,
+      uniqueSourcePosts.map((post) => post.externalPostId),
+    );
+    const freshSourcePosts = uniqueSourcePosts.filter(
+      (post) => !previouslySeen.has(post.externalPostId),
+    );
+    const skippedSeenCount = uniqueSourcePosts.length - freshSourcePosts.length;
+    const sourcePosts = freshSourcePosts.slice(0, input.limit);
     const retrievedFallback = new Date().toISOString();
     const analysisCap = getAiAnalysisCapPerSearch();
     const entries: SearchResultItem[] = [];
@@ -711,9 +833,23 @@ export async function runSearch(
       }));
 
     let note = connectorResult.note ?? null;
+    const appendNote = (text: string) => {
+      note = note ? `${note} ${text}` : text;
+    };
+    if (skippedSeenCount > 0) {
+      appendNote(
+        `${skippedSeenCount} previously seen ${
+          skippedSeenCount === 1 ? "post was" : "posts were"
+        } skipped.`,
+      );
+    }
+    if (uniqueSourcePosts.length > 0 && freshSourcePosts.length === 0) {
+      appendNote("All matching posts were already returned in earlier searches.");
+    }
     if (input.analyze && sourcePosts.length > analysisCap) {
-      const capNote = `AI analysis was limited to the first ${analysisCap} results.`;
-      note = note ? `${note} ${capNote}` : capNote;
+      appendNote(
+        `AI analysis was limited to the first ${analysisCap} results.`,
+      );
     }
 
     if (!input.analyze || queuedCount === 0) {

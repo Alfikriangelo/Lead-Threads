@@ -23,6 +23,7 @@ import {
 } from "@/lib/domain";
 import type { SupabaseServerClient } from "./supabase/server";
 import type {
+  ClaimedSearchResultAnalysis,
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
@@ -128,6 +129,7 @@ function mapPost(row: Row): PostRecord {
     permalink: asNullableString(row.permalink),
     publishedAt: asNullableString(row.published_at),
     retrievedAt: asNullableString(row.retrieved_at),
+    seenInSearchAt: asNullableString(row.seen_in_search_at),
     createdAt: asString(row.created_at),
   };
 }
@@ -438,6 +440,7 @@ export class SupabaseStore implements DataStore {
         analysis_error_code: entry.analysisErrorCode ?? null,
         analysis_error_message: entry.analysisErrorMessage ?? null,
         analysis_attempts: entry.analysisAttempts ?? 0,
+        lease_expires_at: null,
       }));
     if (rows.length === 0) return;
 
@@ -445,6 +448,20 @@ export class SupabaseStore implements DataStore {
       .from("search_history_results")
       .insert(rows);
     if (error) fail("Could not save search history results", error);
+
+    // Posts that appeared in a search are never returned by a later search
+    // again, even if this history entry is deleted later.
+    const seenAt = new Date().toISOString();
+    for (let index = 0; index < unique.length; index += 100) {
+      const chunk = unique.slice(index, index + 100);
+      const { error: seenError } = await this.supabase
+        .from("posts")
+        .update({ seen_in_search_at: seenAt })
+        .eq("user_id", userId)
+        .in("id", chunk)
+        .is("seen_in_search_at", null);
+      if (seenError) fail("Could not mark search posts as seen", seenError);
+    }
   }
 
   async getSearchHistoryResults(
@@ -457,7 +474,7 @@ export class SupabaseStore implements DataStore {
     const { data, error } = await this.supabase
       .from("search_history_results")
       .select(
-        "position, analysis_status, analysis_error_code, analysis_error_message, analysis_attempts, post:posts(*)",
+        "position, analysis_status, analysis_error_code, analysis_error_message, analysis_attempts, lease_expires_at, post:posts(*)",
       )
       .eq("search_id", historyId)
       .eq("user_id", userId)
@@ -473,6 +490,7 @@ export class SupabaseStore implements DataStore {
         errorCode: string | null;
         errorMessage: string | null;
         attempts: number;
+        leaseExpiresAt: string | null;
       }
     >();
     for (const row of rows) {
@@ -487,6 +505,7 @@ export class SupabaseStore implements DataStore {
         errorCode: asNullableString(row.analysis_error_code),
         errorMessage: asNullableString(row.analysis_error_message),
         attempts: asNumber(row.analysis_attempts),
+        leaseExpiresAt: asNullableString(row.lease_expires_at),
       });
     }
     if (posts.length === 0) return [];
@@ -534,6 +553,7 @@ export class SupabaseStore implements DataStore {
         analysisStatus:
           state?.status ?? (analysis ? "completed" : "pending"),
         analysisAttempts: state?.attempts ?? 0,
+        analysisLeaseExpiresAt: state?.leaseExpiresAt ?? null,
         leadId: leadByPost.get(post.id) ?? null,
       };
     });
@@ -559,6 +579,9 @@ export class SupabaseStore implements DataStore {
     if (patch.analysisAttempts !== undefined) {
       update.analysis_attempts = patch.analysisAttempts;
     }
+    if (patch.leaseExpiresAt !== undefined) {
+      update.lease_expires_at = patch.leaseExpiresAt;
+    }
     const { error } = await this.supabase
       .from("search_history_results")
       .update(update)
@@ -566,6 +589,109 @@ export class SupabaseStore implements DataStore {
       .eq("post_id", postId)
       .eq("user_id", userId);
     if (error) fail("Could not update search result analysis status", error);
+  }
+
+  async claimNextSearchResultAnalysis(
+    userId: string,
+    historyId: string,
+    leaseExpiresAt: string,
+    nowIso: string,
+  ): Promise<ClaimedSearchResultAnalysis | null> {
+    const { data, error } = await this.supabase
+      .from("search_history_results")
+      .select(
+        "post_id, position, analysis_status, analysis_attempts, lease_expires_at, post:posts(*)",
+      )
+      .eq("search_id", historyId)
+      .eq("user_id", userId)
+      .in("analysis_status", ["pending", "running"])
+      .order("position", { ascending: true });
+    if (error) fail("Could not load search analysis queue", error);
+
+    const candidates = asRows(data).filter((row) => {
+      const status = asString(row.analysis_status, "pending");
+      if (status === "pending") return true;
+      const lease = asNullableString(row.lease_expires_at);
+      return !lease || lease <= nowIso;
+    });
+
+    for (const row of candidates) {
+      const postRow = row.post;
+      if (!postRow || typeof postRow !== "object") continue;
+      const post = mapPost(asRow(postRow));
+      if (post.userId !== userId) continue;
+      const status = asString(row.analysis_status, "pending");
+      const attempts = asNumber(row.analysis_attempts) + 1;
+      const update = {
+        analysis_status: "running",
+        analysis_attempts: attempts,
+        analysis_error_code: null,
+        analysis_error_message: null,
+        lease_expires_at: leaseExpiresAt,
+        updated_at: nowIso,
+      };
+      const base = () =>
+        this.supabase
+          .from("search_history_results")
+          .update(update)
+          .eq("search_id", historyId)
+          .eq("user_id", userId)
+          .eq("post_id", post.id);
+      const claim =
+        status === "pending"
+          ? await base()
+              .eq("analysis_status", "pending")
+              .select("post_id")
+              .maybeSingle()
+          : await base()
+              .eq("analysis_status", "running")
+              .or(`lease_expires_at.is.null,lease_expires_at.lte.${nowIso}`)
+              .select("post_id")
+              .maybeSingle();
+      if (claim.error) fail("Could not claim search result analysis", claim.error);
+      if (!claim.data) continue;
+      return {
+        attempts,
+        item: {
+          post,
+          analysis: null,
+          analysisError: null,
+          analysisErrorCode: null,
+          analysisStatus: "running",
+          analysisAttempts: attempts,
+          analysisLeaseExpiresAt: leaseExpiresAt,
+          leadId: null,
+        },
+      };
+    }
+    return null;
+  }
+
+  async findSeenExternalPostIds(
+    userId: string,
+    source: DataSource,
+    externalPostIds: string[],
+  ): Promise<Set<string>> {
+    const seen = new Set<string>();
+    const unique = Array.from(
+      new Set(externalPostIds.filter((id) => id.length > 0)),
+    );
+    for (let index = 0; index < unique.length; index += 100) {
+      const chunk = unique.slice(index, index + 100);
+      const { data, error } = await this.supabase
+        .from("posts")
+        .select("external_post_id")
+        .eq("user_id", userId)
+        .eq("source", source)
+        .not("seen_in_search_at", "is", null)
+        .in("external_post_id", chunk);
+      if (error) fail("Could not check previously seen posts", error);
+      for (const row of asRows(data)) {
+        const externalId = asString(row.external_post_id);
+        if (externalId) seen.add(externalId);
+      }
+    }
+    return seen;
   }
 
   async deleteSearchHistory(

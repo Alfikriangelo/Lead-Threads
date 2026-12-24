@@ -35,6 +35,7 @@ export type DemoSearchHistoryResultLink = {
   analysisErrorCode: string | null;
   analysisErrorMessage: string | null;
   analysisAttempts: number;
+  leaseExpiresAt: string | null;
 };
 
 export type DemoDatabase = {
@@ -150,6 +151,11 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
           Number.isFinite(record.analysisAttempts)
             ? record.analysisAttempts
             : 0,
+        leaseExpiresAt:
+          typeof record.leaseExpiresAt === "string" &&
+          record.leaseExpiresAt.length > 0
+            ? record.leaseExpiresAt
+            : null,
       };
     });
   const replies: ReplySuggestionRecord[] = Array.isArray(value.replies)

@@ -310,6 +310,76 @@ describe("DemoStore ownership isolation", () => {
     assert.equal(updated?.completedAt, "2026-12-24T11:00:00.000Z");
   });
 
+  it("leases queued analyses exclusively and reclaims expired leases", async () => {
+    const store = new DemoStore();
+    const post = await store.upsertPost(postInput("lease-a", "lease-1"));
+    const history = await store.createSearchHistory({
+      userId: "lease-a",
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 10, analyze: true },
+      status: "queued",
+      resultCount: 1,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: null,
+    });
+    await store.setSearchHistoryResults("lease-a", history.id, [
+      post.id,
+    ]);
+
+    const claimed = await store.claimNextSearchResultAnalysis(
+      "lease-a",
+      history.id,
+      "2026-12-24T10:02:00.000Z",
+      "2026-12-24T10:00:00.000Z",
+    );
+    assert.ok(claimed);
+    assert.equal(claimed.attempts, 1);
+    assert.equal(claimed.item.analysisStatus, "running");
+
+    // An active lease cannot be claimed again, not even by another user.
+    assert.equal(
+      await store.claimNextSearchResultAnalysis(
+        "lease-a",
+        history.id,
+        "2026-12-24T10:04:00.000Z",
+        "2026-12-24T10:01:00.000Z",
+      ),
+      null,
+    );
+    assert.equal(
+      await store.claimNextSearchResultAnalysis(
+        "lease-b",
+        history.id,
+        "2026-12-24T10:04:00.000Z",
+        "2026-12-24T10:01:00.000Z",
+      ),
+      null,
+    );
+
+    // After expiry the interrupted item is reclaimed and attempts increment.
+    const reclaimed = await store.claimNextSearchResultAnalysis(
+      "lease-a",
+      history.id,
+      "2026-12-24T10:05:00.000Z",
+      "2026-12-24T10:03:00.000Z",
+    );
+    assert.ok(reclaimed);
+    assert.equal(reclaimed.attempts, 2);
+
+    const seen = await store.findSeenExternalPostIds("lease-a", "demo", [
+      "lease-1",
+      "lease-unknown",
+    ]);
+    assert.deepEqual([...seen], ["lease-1"]);
+    assert.equal(
+      (await store.findSeenExternalPostIds("lease-b", "demo", ["lease-1"]))
+        .size,
+      0,
+    );
+  });
+
   it("scopes duplicate source and post IDs to each owner (TC-008)", async () => {
     const store = new DemoStore();
     const first = await store.upsertPost(postInput("dup-a", "same-id"));

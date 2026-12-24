@@ -49,6 +49,8 @@ export type GroqDeps = {
   rateLimiter?: { acquire(estimatedTokens: number): Promise<void> } | null;
   /** Override exponential backoff base delay in milliseconds. */
   retryBaseDelayMs?: number;
+  /** Absolute epoch ms after which no new provider attempt may start. */
+  deadlineAt?: number;
 };
 
 type GroqChatPayload = {
@@ -165,10 +167,23 @@ async function groqChat(
   if (limiter) {
     await limiter.acquire(estimateRequestTokens(messages, maxTokens));
   }
+  if (deps.deadlineAt !== undefined && Date.now() >= deps.deadlineAt) {
+    throw timeoutError();
+  }
   recordMetric("ai_requests_total");
 
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const timeoutMs = deps.timeoutMs ?? getAiRequestTimeoutMs();
+  const configuredTimeoutMs = deps.timeoutMs ?? getAiRequestTimeoutMs();
+  const timeoutMs =
+    deps.deadlineAt === undefined
+      ? configuredTimeoutMs
+      : Math.min(
+          configuredTimeoutMs,
+          Math.max(1, deps.deadlineAt - Date.now()),
+        );
+  if (deps.deadlineAt !== undefined && deps.deadlineAt - Date.now() <= 0) {
+    throw timeoutError();
+  }
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -344,6 +359,9 @@ async function requestGroqJson<T>(args: {
   let lastError: unknown = null;
 
   for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
+    if (deps.deadlineAt !== undefined && Date.now() >= deps.deadlineAt) {
+      throw timeoutError();
+    }
     try {
       const content = await groqChat(
         args.apiKey,
@@ -371,6 +389,12 @@ async function requestGroqJson<T>(args: {
             error.retryAfterMs,
             deps,
           );
+          if (
+            deps.deadlineAt !== undefined &&
+            Date.now() + delay >= deps.deadlineAt
+          ) {
+            throw timeoutError();
+          }
           recordMetric("ai_retry_attempts_total");
           await resolveSleep(deps)(delay);
           continue;
@@ -392,6 +416,12 @@ async function requestGroqJson<T>(args: {
             error.retryAfterMs,
             deps,
           );
+          if (
+            deps.deadlineAt !== undefined &&
+            Date.now() + delay >= deps.deadlineAt
+          ) {
+            throw timeoutError();
+          }
           recordMetric("ai_provider_retry_attempts_total");
           await resolveSleep(deps)(delay);
           continue;

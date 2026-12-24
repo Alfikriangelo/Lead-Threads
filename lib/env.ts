@@ -158,7 +158,6 @@ function readPositiveInt(name: string, fallback: number, min: number, max: numbe
 export const DEFAULT_SEARCH_MAX_KEYWORDS = 5;
 export const DEFAULT_SEARCH_MAX_RESULTS = 50;
 export const DEFAULT_AI_REQUEST_TIMEOUT_MS = 30_000;
-export const DEFAULT_AI_MAX_CONCURRENCY = 1;
 export const DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH = 25;
 export const DEFAULT_AI_TOKEN_BUDGET_PER_MIN = 6_000;
 export const DEFAULT_AI_REQUESTS_PER_MIN = 15;
@@ -188,16 +187,6 @@ export function getAiRequestTimeoutMs(): number {
     DEFAULT_AI_REQUEST_TIMEOUT_MS,
     1_000,
     120_000,
-  );
-}
-
-/** Analysis worker concurrency per search. Defaults to 1 to protect provider quotas. */
-export function getAiMaxConcurrency(): number {
-  return readPositiveInt(
-    "AI_MAX_CONCURRENCY",
-    DEFAULT_AI_MAX_CONCURRENCY,
-    1,
-    5,
   );
 }
 

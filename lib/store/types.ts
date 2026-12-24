@@ -99,6 +99,12 @@ export type UpdateSearchResultStatusInput = {
   analysisErrorCode?: string | null;
   analysisErrorMessage?: string | null;
   analysisAttempts?: number;
+  leaseExpiresAt?: string | null;
+};
+
+export type ClaimedSearchResultAnalysis = {
+  item: SearchResultItem;
+  attempts: number;
 };
 
 export type CreateReplyInput = {
@@ -173,6 +179,22 @@ export interface DataStore {
     postId: string,
     patch: UpdateSearchResultStatusInput,
   ): Promise<void>;
+  /**
+   * Atomically claims the next pending result, or a running result whose lease
+   * expired, for AI analysis. Returns null when nothing can be claimed.
+   */
+  claimNextSearchResultAnalysis(
+    userId: string,
+    historyId: string,
+    leaseExpiresAt: string,
+    nowIso: string,
+  ): Promise<ClaimedSearchResultAnalysis | null>;
+  /** External post IDs for this user/source that already appeared in a search. */
+  findSeenExternalPostIds(
+    userId: string,
+    source: DataSource,
+    externalPostIds: string[],
+  ): Promise<Set<string>>;
   deleteSearchHistory(userId: string, historyId: string): Promise<boolean>;
 
   upsertPost(input: UpsertPostInput): Promise<PostRecord>;
