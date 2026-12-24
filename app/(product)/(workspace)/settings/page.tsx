@@ -203,8 +203,13 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                       <div className="mt-2 space-y-1.5 text-xs leading-relaxed text-body">
                         <p>
                           Search reads public Threads posts that your granted
-                          permissions allow. Nothing is posted, replied to, or
-                          sent on your behalf.
+                          permissions allow. Reply drafts are published from
+                          your connected account only when you explicitly
+                          confirm Send on a lead page, which requires the{" "}
+                          <code className="font-mono text-[0.6875rem]">
+                            threads_content_publish
+                          </code>{" "}
+                          permission.
                         </p>
                         <p>
                           Access token expires{" "}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client";
 import { copyText } from "@/lib/clipboard";
@@ -90,7 +91,22 @@ export default function ReplyPanel({
             after you confirm.
           </p>
           {sendReadiness.reason ? (
-            <p className={`${hintClass} mt-2`}>{sendReadiness.reason}</p>
+            <p className={`${hintClass} mt-2`}>
+              {sendReadiness.reason}
+              {!sendReadiness.ready &&
+              sendReadiness.postSendable &&
+              /settings/i.test(sendReadiness.reason) ? (
+                <>
+                  {" "}
+                  <Link
+                    href="/settings"
+                    className="font-medium text-accent underline-offset-4 hover:underline"
+                  >
+                    Open Settings
+                  </Link>
+                </>
+              ) : null}
+            </p>
           ) : null}
         </div>
       </div>
