@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { isMetaThreadsApiEnabled, isThreadsConfigured } from "@/lib/env";
+import {
+  DEFAULT_THREADS_SCOPES,
+  isMetaThreadsApiEnabled,
+  isThreadsConfigured,
+} from "@/lib/env";
 
 const ENV_KEYS = [
   "THREADS_META_API_ENABLED",
@@ -30,6 +34,13 @@ describe("Meta Threads API feature flag", () => {
     });
     assert.equal(isMetaThreadsApiEnabled(), false);
     assert.equal(isThreadsConfigured(), false);
+  });
+
+  it("requests publish permission by default for reply sending", () => {
+    assert.equal(
+      DEFAULT_THREADS_SCOPES,
+      "threads_basic,threads_keyword_search,threads_content_publish",
+    );
   });
 
   it("requires both the explicit flag and complete credentials", () => {

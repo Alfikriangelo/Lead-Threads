@@ -1,0 +1,349 @@
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, afterEach, before, describe, it } from "node:test";
+import { ApiError } from "@/lib/api";
+import { publishThreadsReply } from "@/lib/connectors/threads";
+import { ConnectorError } from "@/lib/connectors/types";
+import { encryptSecret } from "@/lib/crypto";
+import type { DataSource } from "@/lib/domain";
+import {
+  getReplySendReadinessForUser,
+  sendReplyForUser,
+} from "@/lib/services/leads";
+import { DemoStore } from "@/lib/store/demo-store";
+
+const tempDir = path.join(
+  os.tmpdir(),
+  `threads-lead-finder-reply-send-${process.pid}-${Date.now()}`,
+);
+const dbFile = path.join(tempDir, "demo-db.json");
+const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+const ENV_KEYS = [
+  "THREADS_META_API_ENABLED",
+  "THREADS_APP_ID",
+  "THREADS_APP_SECRET",
+  "TOKEN_ENCRYPTION_KEY",
+] as const;
+const originalFetch = globalThis.fetch;
+
+before(async () => {
+  process.env.APP_MODE = "demo";
+  process.env.DEMO_DATA_FILE = dbFile;
+  await fs.rm(tempDir, { recursive: true, force: true });
+});
+
+after(async () => {
+  await fs.rm(tempDir, { recursive: true, force: true });
+});
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  for (const key of ENV_KEYS) delete process.env[key];
+});
+
+function setMetaEnv(): void {
+  process.env.THREADS_META_API_ENABLED = "true";
+  process.env.THREADS_APP_ID = "app-id";
+  process.env.THREADS_APP_SECRET = "app-secret";
+  process.env.TOKEN_ENCRYPTION_KEY = ENCRYPTION_KEY;
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+async function seedReply(
+  userId: string,
+  options: {
+    source?: DataSource;
+    externalPostId?: string;
+    withConnection?: boolean;
+    tokenExpiresAt?: string | null;
+  } = {},
+) {
+  const store = new DemoStore();
+  const post = await store.upsertPost({
+    userId,
+    source: options.source ?? "ckelepel_threads",
+    externalPostId: options.externalPostId ?? "9876543210",
+    authorIdentifier: "owner",
+    content: "Butuh jasa pembuatan website untuk toko kue.",
+    permalink: null,
+    publishedAt: "2026-12-24T00:00:00.000Z",
+    retrievedAt: "2026-12-24T00:00:00.000Z",
+  });
+  const analysis = await store.upsertAnalysis({
+    userId,
+    postId: post.id,
+    isRelevant: true,
+    classification: "Website Development Needed",
+    intent: "Needs a new website",
+    businessContext: null,
+    requirements: [],
+    intentScore: 80,
+    relevanceScore: 85,
+    specificityScore: 70,
+    opportunityScore: 75,
+    score: 79,
+    priority: "High",
+    explanation: "The author asks for a website.",
+    suggestedReply: "Halo, siap bantu buat website-nya.",
+    modelProvider: "demo-heuristic",
+    modelName: "heuristic",
+    promptVersion: "v2.5",
+  });
+  const lead = await store.createLead(userId, post.id, analysis.id);
+  const reply = await store.createReply({
+    userId,
+    leadId: lead.id,
+    generatedContent:
+      "Halo, siap bantu buat website-nya.\nhttps://alfikriportfolio.vercel.app/",
+    modelProvider: "demo-heuristic",
+  });
+  if (options.withConnection !== false) {
+    await store.saveConnection({
+      userId,
+      provider: "threads",
+      providerUserId: "threads-user-1",
+      username: "owner_threads",
+      accessTokenEncrypted: encryptSecret("access-token-123", ENCRYPTION_KEY),
+      tokenExpiresAt:
+        options.tokenExpiresAt ?? "2027-01-01T00:00:00.000Z",
+    });
+  }
+  return { store, post, analysis, lead, reply };
+}
+
+describe("Meta Threads reply publishing", () => {
+  it("publishes the final edited text and records sent state", async () => {
+    setMetaEnv();
+    const { store, post, reply } = await seedReply("send-user-1");
+    const readiness = await getReplySendReadinessForUser("send-user-1", post);
+    assert.deepEqual(readiness, {
+      ready: true,
+      postSendable: true,
+      reason: null,
+    });
+
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      if (calls.length === 1) return jsonResponse({ id: "creation-1" });
+      return jsonResponse({ id: "reply-999" });
+    }) as typeof fetch;
+
+    const finalText =
+      "Halo, siap bantu buat website-nya.\nhttps://alfikriportfolio.vercel.app/";
+    const sent = await sendReplyForUser(
+      "send-user-1",
+      reply.id,
+      `  ${finalText}  `,
+    );
+
+    assert.equal(calls.length, 2);
+    assert.equal(
+      calls[0].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads",
+    );
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(
+      (calls[0].init.headers as Record<string, string>).Authorization,
+      "Bearer access-token-123",
+    );
+    const containerBody = new URLSearchParams(String(calls[0].init.body));
+    assert.equal(containerBody.get("media_type"), "TEXT");
+    assert.equal(containerBody.get("text"), finalText);
+    assert.equal(containerBody.get("reply_to_id"), "9876543210");
+
+    assert.equal(
+      calls[1].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads_publish",
+    );
+    const publishBody = new URLSearchParams(String(calls[1].init.body));
+    assert.equal(publishBody.get("creation_id"), "creation-1");
+
+    assert.ok(sent.sentAt?.endsWith("Z"));
+    assert.equal(sent.remoteReplyId, "reply-999");
+    assert.equal(sent.generatedContent, finalText);
+    const reloaded = await store.getReply("send-user-1", reply.id);
+    assert.equal(reloaded?.sentAt, sent.sentAt);
+    assert.equal(reloaded?.remoteReplyId, "reply-999");
+
+    await assert.rejects(
+      sendReplyForUser("send-user-1", reply.id, "Send again"),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.code === "REPLY_ALREADY_SENT" &&
+        error.status === 409,
+    );
+    assert.equal(calls.length, 2);
+  });
+
+  it("rejects demo and manual posts before calling Meta", async () => {
+    setMetaEnv();
+    const demo = await seedReply("send-user-demo", {
+      source: "demo",
+      externalPostId: "demo-001",
+    });
+    const manual = await seedReply("send-user-manual", {
+      source: "manual",
+      externalPostId: "manual-123",
+    });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return jsonResponse({ id: "unexpected" });
+    }) as typeof fetch;
+
+    for (const [userId, reply] of [
+      ["send-user-demo", demo.reply],
+      ["send-user-manual", manual.reply],
+    ] as const) {
+      await assert.rejects(
+        sendReplyForUser(userId, reply.id, "Halo"),
+        (error: unknown) =>
+          error instanceof ApiError &&
+          error.code === "REPLY_NOT_SENDABLE" &&
+          error.status === 422,
+      );
+    }
+    assert.equal(calls, 0);
+
+    const readiness = await getReplySendReadinessForUser(
+      "send-user-demo",
+      demo.post,
+    );
+    assert.equal(readiness.ready, false);
+    assert.equal(readiness.postSendable, false);
+    assert.match(readiness.reason ?? "", /demo data|manual import/i);
+  });
+
+  it("fails closed when the Meta API integration is disabled", async () => {
+    const { post, reply } = await seedReply("send-user-disabled", {
+      withConnection: false,
+    });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return jsonResponse({ id: "unexpected" });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      sendReplyForUser("send-user-disabled", reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ConnectorError && error.code === "not_configured",
+    );
+    assert.equal(calls, 0);
+
+    const readiness = await getReplySendReadinessForUser(
+      "send-user-disabled",
+      post,
+    );
+    assert.equal(readiness.ready, false);
+    assert.equal(readiness.postSendable, true);
+    assert.match(readiness.reason ?? "", /disabled/i);
+  });
+
+  it("requires a connected, unexpired Threads account", async () => {
+    setMetaEnv();
+    const missing = await seedReply("send-user-no-conn", {
+      withConnection: false,
+    });
+    const expired = await seedReply("send-user-expired", {
+      tokenExpiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return jsonResponse({ id: "unexpected" });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      sendReplyForUser("send-user-no-conn", missing.reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ConnectorError && error.code === "not_connected",
+    );
+    await assert.rejects(
+      sendReplyForUser("send-user-expired", expired.reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ConnectorError && error.code === "token_expired",
+    );
+    assert.equal(calls, 0);
+
+    const missingReadiness = await getReplySendReadinessForUser(
+      "send-user-no-conn",
+      missing.post,
+    );
+    assert.equal(missingReadiness.ready, false);
+    assert.match(missingReadiness.reason ?? "", /Connect your Threads account/i);
+    const expiredReadiness = await getReplySendReadinessForUser(
+      "send-user-expired",
+      expired.post,
+    );
+    assert.equal(expiredReadiness.ready, false);
+    assert.match(expiredReadiness.reason ?? "", /expired/i);
+  });
+
+  it("maps publish permission errors to not_authorized without marking sent", async () => {
+    setMetaEnv();
+    const { store, reply } = await seedReply("send-user-403");
+    globalThis.fetch = (async () =>
+      jsonResponse(
+        { error: { message: "Permission denied", code: 10 } },
+        403,
+      )) as typeof fetch;
+
+    await assert.rejects(
+      sendReplyForUser("send-user-403", reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.code === "not_authorized" &&
+        /threads_content_publish/.test(error.message) &&
+        /Reconnect Threads/i.test(error.message),
+    );
+    const reloaded = await store.getReply("send-user-403", reply.id);
+    assert.equal(reloaded?.sentAt, null);
+    assert.equal(reloaded?.remoteReplyId, null);
+  });
+
+  it("rejects malformed Meta publish payloads safely", async () => {
+    globalThis.fetch = (async () => jsonResponse({})) as typeof fetch;
+    await assert.rejects(
+      publishThreadsReply({
+        threadsUserId: "threads-user-1",
+        accessToken: "token",
+        text: "Halo",
+        replyToId: "9876543210",
+      }),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.code === "invalid_response",
+    );
+
+    for (const [status, code] of [
+      [403, 10],
+      [400, 200],
+    ] as const) {
+      globalThis.fetch = (async () =>
+        jsonResponse(
+          { error: { message: "Permission denied", code } },
+          status,
+        )) as typeof fetch;
+      await assert.rejects(
+        publishThreadsReply({
+          threadsUserId: "threads-user-1",
+          accessToken: "token",
+          text: "Halo",
+          replyToId: "9876543210",
+        }),
+        (error: unknown) =>
+          error instanceof ConnectorError && error.code === "not_authorized",
+      );
+    }
+  });
+});

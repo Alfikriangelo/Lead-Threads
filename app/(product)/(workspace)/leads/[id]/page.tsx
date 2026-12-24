@@ -30,6 +30,7 @@ import {
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
+import { getReplySendReadinessForUser } from "@/lib/services/leads";
 import { getStore } from "@/lib/store";
 
 export const metadata: Metadata = {
@@ -49,6 +50,10 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
   if (!lead) notFound();
 
   const { post, analysis } = lead;
+  const replySendReadiness = await getReplySendReadinessForUser(
+    user.id,
+    post,
+  );
   const authorLabel = post.authorIdentifier
     ? `@${post.authorIdentifier}`
     : "Unknown author";
@@ -227,7 +232,11 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
 
         <aside aria-label="Lead pipeline and reply drafts" className="min-w-0 space-y-6">
           <LeadControls leadId={lead.id} initialStatus={lead.status} />
-          <ReplyPanel leadId={lead.id} initialReplies={lead.replies} />
+          <ReplyPanel
+            leadId={lead.id}
+            initialReplies={lead.replies}
+            sendReadiness={replySendReadiness}
+          />
         </aside>
       </div>
     </div>

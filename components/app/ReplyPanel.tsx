@@ -5,12 +5,14 @@ import { apiRequest } from "@/lib/client";
 import { copyText } from "@/lib/clipboard";
 import type { ReplySuggestionRecord } from "@/lib/domain";
 import { formatDateTime } from "@/lib/format";
+import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { ProviderBadge } from "./Badges";
 import {
   IconAlert,
   IconCheck,
   IconCopy,
   IconRefresh,
+  IconSend,
   IconSparkles,
 } from "./icons";
 import {
@@ -25,14 +27,28 @@ import {
   textareaClass,
 } from "./ui";
 
-const MAX_REPLY = 1200;
+const MAX_REPLY = THREADS_REPLY_MAX_CHARS;
+
+type ReplySendReadiness = {
+  ready: boolean;
+  postSendable: boolean;
+  reason: string | null;
+};
+
+const DEFAULT_SEND_READINESS: ReplySendReadiness = {
+  ready: false,
+  postSendable: false,
+  reason: null,
+};
 
 export default function ReplyPanel({
   leadId,
   initialReplies,
+  sendReadiness = DEFAULT_SEND_READINESS,
 }: {
   leadId: string;
   initialReplies: ReplySuggestionRecord[];
+  sendReadiness?: ReplySendReadiness;
 }) {
   const [replies, setReplies] = useState(initialReplies);
   const [generating, setGenerating] = useState(false);
@@ -69,8 +85,13 @@ export default function ReplyPanel({
           </h2>
           <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
             Draft a helpful reply, then edit and copy it. Drafts are never
-            posted or sent automatically. You stay in control of what you send.
+            posted or sent automatically. When direct send is available, the
+            Send button publishes the reply through the Meta Threads API only
+            after you confirm.
           </p>
+          {sendReadiness.reason ? (
+            <p className={`${hintClass} mt-2`}>{sendReadiness.reason}</p>
+          ) : null}
         </div>
       </div>
 
@@ -104,7 +125,11 @@ export default function ReplyPanel({
         <ul className="mt-4 space-y-4">
           {replies.map((reply) => (
             <li key={reply.id}>
-              <ReplyDraftCard reply={reply} onUpdated={replaceReply} />
+              <ReplyDraftCard
+                reply={reply}
+                sendReadiness={sendReadiness}
+                onUpdated={replaceReply}
+              />
             </li>
           ))}
         </ul>
@@ -115,14 +140,17 @@ export default function ReplyPanel({
 
 function ReplyDraftCard({
   reply,
+  sendReadiness,
   onUpdated,
 }: {
   reply: ReplySuggestionRecord;
+  sendReadiness: ReplySendReadiness;
   onUpdated: (updated: ReplySuggestionRecord) => void;
 }) {
   const [content, setContent] = useState(reply.generatedContent);
   const [savedContent, setSavedContent] = useState(reply.generatedContent);
   const [saving, setSaving] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,16 +162,17 @@ function ReplyDraftCard({
   }, []);
 
   const dirty = content.trim() !== savedContent.trim();
+  const sent = Boolean(reply.sentAt);
 
   async function save() {
-    if (saving || !dirty) return;
+    if (saving || !dirty || sent) return;
     const trimmed = content.trim();
     if (!trimmed) {
       setError("Reply cannot be empty.");
       return;
     }
     if (trimmed.length > MAX_REPLY) {
-      setError("Keep the reply under 1,200 characters.");
+      setError(`Keep the reply under ${MAX_REPLY} characters.`);
       return;
     }
     setError(null);
@@ -153,6 +182,37 @@ function ReplyDraftCard({
       { method: "PATCH", json: { content: trimmed } },
     );
     setSaving(false);
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    setContent(result.data.reply.generatedContent);
+    setSavedContent(result.data.reply.generatedContent);
+    onUpdated(result.data.reply);
+  }
+
+  async function send() {
+    if (sending || sent || !sendReadiness.ready) return;
+    const trimmed = content.trim();
+    if (!trimmed) {
+      setError("Reply cannot be empty.");
+      return;
+    }
+    if (trimmed.length > MAX_REPLY) {
+      setError(`Keep the reply under ${MAX_REPLY} characters.`);
+      return;
+    }
+    const confirmed = window.confirm(
+      "Send this reply to Threads now? It will be published as a reply from your connected Threads account. This cannot be undone and this draft cannot be sent again.",
+    );
+    if (!confirmed) return;
+    setError(null);
+    setSending(true);
+    const result = await apiRequest<{ reply: ReplySuggestionRecord }>(
+      `/api/replies/${reply.id}/send`,
+      { method: "POST", json: { content: trimmed } },
+    );
+    setSending(false);
     if (!result.ok) {
       setError(result.error.message);
       return;
@@ -177,6 +237,9 @@ function ReplyDraftCard({
           Drafted{" "}
           <time dateTime={reply.createdAt}>{formatDateTime(reply.createdAt)}</time>
         </span>
+        {reply.sentAt ? (
+          <span className="text-xs font-medium text-positive">Sent</span>
+        ) : null}
       </div>
 
       {error ? (
@@ -195,6 +258,7 @@ function ReplyDraftCard({
         onChange={(event) => setContent(event.target.value)}
         rows={5}
         maxLength={MAX_REPLY}
+        readOnly={sent}
         className={`${textareaClass} mt-2.5 bg-surface`}
       />
 
@@ -207,13 +271,13 @@ function ReplyDraftCard({
             type="button"
             className={buttonSmall}
             onClick={() => void save()}
-            disabled={saving || !dirty}
+            disabled={saving || !dirty || sent}
           >
             {saving ? "Saving..." : dirty ? "Save changes" : "Saved"}
           </button>
           <button
             type="button"
-            className={buttonSmallPrimary}
+            className={buttonSmall}
             onClick={() => void copy()}
           >
             {copied === "ok" ? (
@@ -223,9 +287,30 @@ function ReplyDraftCard({
             )}
             {copied === "ok" ? "Copied" : "Copy reply"}
           </button>
+          <button
+            type="button"
+            className={buttonSmallPrimary}
+            onClick={() => void send()}
+            disabled={sending || sent || !sendReadiness.ready}
+            title={!sendReadiness.ready ? sendReadiness.reason ?? undefined : undefined}
+          >
+            <IconSend className="h-3.5 w-3.5" />
+            {sending ? "Sending..." : sent ? "Sent to Threads" : "Send to Threads"}
+          </button>
         </div>
       </div>
 
+      {reply.sentAt ? (
+        <p className={`${alertSuccessClass} mt-3`} role="status">
+          <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Sent to Threads {formatDateTime(reply.sentAt)}.
+            {reply.remoteReplyId
+              ? ` Threads reply ID: ${reply.remoteReplyId}.`
+              : ""}
+          </span>
+        </p>
+      ) : null}
       {copied === "ok" ? (
         <p className={`${alertSuccessClass} mt-3`} role="status">
           <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />

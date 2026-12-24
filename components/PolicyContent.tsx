@@ -229,8 +229,11 @@ export default function PolicyContent() {
                     as the permissions you granted, access tokens, and token
                     expiry. This deployment retrieves public Threads posts
                     through the connector described below, so connecting a
-                    Threads account is not required and no Threads access token
-                    is stored. We do not receive or store your Threads password.
+                    Threads account is not required. If the optional Meta
+                    Threads API connection is enabled and you choose to connect
+                    an account, an encrypted access token is stored as
+                    described below; otherwise no Threads access token is
+                    stored. We do not receive or store your Threads password.
                   </li>
                   <li>
                     <strong>Public Threads content.</strong> Through the
@@ -321,9 +324,12 @@ export default function PolicyContent() {
                   </li>
                   <li>
                     Generate internal lead scores and draft replies for you to
-                    review. Draft replies are suggestions only and are not
-                    posted to Threads automatically. You edit and copy them
-                    yourself.
+                    review. Draft replies are suggestions only and are never
+                    posted or sent automatically. You review and edit them, and
+                    you can copy a draft yourself. You can also send a draft as
+                    a reply through the Meta Threads API only when that optional
+                    integration is enabled, your Threads account is connected
+                    with publish permission, and you explicitly confirm Send.
                   </li>
                   <li>
                     Remember which analyses you marked as relevant or not
@@ -370,7 +376,8 @@ export default function PolicyContent() {
                         deployment or the Threads API if an operator enables it,
                         and, only if you connect a Threads account on a
                         deployment that enables it, authenticating your Threads
-                        account.
+                        account and publishing a reply to Threads only when you
+                        explicitly confirm Send in a reply draft.
                       </p>
                       <p>
                         <strong>Information involved.</strong> Public post
@@ -378,7 +385,10 @@ export default function PolicyContent() {
                         searches, the requests needed to access Threads, and,
                         only if you connect a Threads account on a deployment
                         that enables it, your account identifier, username,
-                        granted permissions, and access tokens.
+                        granted permissions, and access tokens. If you
+                        explicitly send a reply draft, we also send the reply
+                        text and target post ID to Meta and receive the
+                        published reply ID.
                       </p>
                       <p>
                         <strong>Handling.</strong> Meta processes this
@@ -520,16 +530,18 @@ export default function PolicyContent() {
                   email and profile name, search keywords and history, public
                   post content returned by searches or pasted through manual
                   import, AI classification output, lead scores, feedback, lead
-                  statuses, draft replies, and notes. If a deployment enables
-                  the optional Threads account connection and you connect an
-                  account, we also persist connected account details such as
-                  your Threads account identifier and username and encrypted
-                  OAuth access tokens. This deployment uses the self-hosted
-                  Threads connector without a Threads account connection, so no
-                  Threads access token is stored for your workspace. We do not
-                  store your account password or your Threads password. In
-                  local demo mode, all of this is kept in a local demo database
-                  on the demo server instead of Supabase.
+                  statuses, draft replies and send status (sent time and
+                  Threads reply ID when you send one), and notes. If a deployment
+                  enables the optional Threads account connection and you
+                  connect an account, we also persist connected account details
+                  such as your Threads account identifier and username and
+                  encrypted OAuth access tokens. This deployment retrieves
+                  public Threads posts through the self-hosted connector, so if
+                  you do not connect a Threads account, no Threads access token
+                  is stored for your workspace. We do not store your account
+                  password or your Threads password. In local demo mode, all of
+                  this is kept in a local demo database on the demo server
+                  instead of Supabase.
                 </p>
 
                 <h3 className={styles.subheading}>Security</h3>
@@ -571,9 +583,9 @@ export default function PolicyContent() {
                       and you connect an account: encrypted and kept while your
                       account stays connected, until you disconnect in Settings
                       or in your Threads or Meta settings, until the token
-                      expires, or until you replace it by reconnecting. This
-                      deployment does not connect Threads accounts and stores no
-                      Threads access tokens.
+                      expires, or until you replace it by reconnecting. If you do
+                      not connect a Threads account, no Threads access token is
+                      stored.
                     </dd>
                   </div>
                   <div className={styles.row}>
@@ -593,9 +605,12 @@ export default function PolicyContent() {
                       Saved leads, statuses, notes, feedback, and reply drafts
                       are kept while your account is active until you delete the
                       lead, delete your workspace data, or ask us to delete
-                      them. Deleting a lead removes that lead, its notes, and its
-                      reply drafts, while the stored post and analysis remain
-                      until you delete workspace data or ask us to delete them.
+                      them. When you send a reply draft through the Meta Threads
+                      API, its sent time and Threads reply ID stay with the
+                      draft. Deleting a lead removes that lead, its notes, and
+                      its reply drafts, while the stored post and analysis
+                      remain until you delete workspace data or ask us to delete
+                      them.
                     </dd>
                   </div>
                   <div className={styles.row}>
@@ -667,9 +682,11 @@ export default function PolicyContent() {
                 <ul className={styles.list}>
                   <li>
                     <strong>With Meta.</strong> As part of accessing public
-                    Threads content through the configured Threads source and,
+                    Threads content through the configured Threads source, and,
                     only if the optional Threads account connection is enabled
-                    and you connect an account, authenticating you.
+                    and you connect an account, authenticating you and
+                    publishing a reply when you explicitly confirm Send in a
+                    reply draft.
                   </li>
                   <li>
                     <strong>With AI providers.</strong> With Groq when post

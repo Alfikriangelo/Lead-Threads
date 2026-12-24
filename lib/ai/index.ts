@@ -1,6 +1,7 @@
 import "server-only";
 import { getGroqConfig, isAiHeuristicFallbackEnabled } from "@/lib/env";
 import { recordMetric } from "@/lib/observability";
+import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { AiError } from "./errors";
 import { analyzeWithGroq, generateReplyWithGroq, type GroqDeps } from "./groq";
 import {
@@ -8,6 +9,7 @@ import {
   generateHeuristicReply,
   type AnalyzeInput,
 } from "./heuristic";
+import { ensurePortfolioLink } from "./reply-text";
 import {
   AI_PROMPT_VERSION,
   normalizeAiAnalysis,
@@ -122,13 +124,16 @@ export async function generateReply(input: {
   const provider = getAiProviderInfo();
   if (provider.kind === "heuristic" || options.forceHeuristic) {
     return {
-      content: generateHeuristicReply({
-        category: input.analysis.classification,
-        input: {
-          content: input.content,
-          authorIdentifier: input.authorIdentifier,
-        },
-      }),
+      content: ensurePortfolioLink(
+        generateHeuristicReply({
+          category: input.analysis.classification,
+          input: {
+            content: input.content,
+            authorIdentifier: input.authorIdentifier,
+          },
+        }),
+        THREADS_REPLY_MAX_CHARS,
+      ),
       modelProvider: "demo-heuristic",
     };
   }
@@ -144,5 +149,8 @@ export async function generateReply(input: {
     provider.model,
     options.groqDeps,
   );
-  return { content: reply, modelProvider: provider.name };
+  return {
+    content: ensurePortfolioLink(reply, THREADS_REPLY_MAX_CHARS),
+    modelProvider: provider.name,
+  };
 }

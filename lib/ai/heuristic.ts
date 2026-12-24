@@ -4,6 +4,8 @@ import {
   type LeadCategory,
   type PostIntent,
 } from "@/lib/domain";
+import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
+import { ensurePortfolioLink } from "./reply-text";
 import type { AiAnalysis } from "./schema";
 
 export type AnalyzeInput = {
@@ -378,36 +380,36 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
 
 const REPLY_TEMPLATES: Record<LeadCategory, string> = {
   "Website Development Needed":
-    "Happy to help with the new website. We can walk through the pages you need, a realistic timeline, and budget before any commitment. Would you like to share a bit more about your goals and must-have features?",
+    "happy to help with the new site. What pages or features do you need first? Tell me a bit about your goals and I can share a realistic timeline and budget.",
   "Website Redesign Needed":
-    "Happy to help with the redesign. We usually start by reviewing what is slowing the current site down and what needs to be easier to update, then propose a clear scope and timeline. Would you like to share the current link and your priorities?",
+    "happy to help with the redesign. What's the main thing you want to fix on the current site? Share the link and I'll take a look.",
   "E-commerce Website Needed":
-    "Happy to help with the online store. We can map out the product catalog, checkout, and payment or shipping options you mentioned, then suggest a practical launch plan. What products and payment methods do you want to support first?",
+    "happy to help with the online store. What products are you selling first, and how do you want customers to pay? I can map out a simple launch plan.",
   "Web Application Needed":
-    "Happy to help build the web application. We can start with the core workflows and user roles you described, then agree on a phased timeline so something useful ships early. Could you share which features are must-haves for version one?",
+    "happy to help build the web app. Which workflow needs to work first for your team? We can start with the core features and build in phases.",
   "Looking for Web Developer":
-    "Happy to help with this project. We can review the scope, timeline, and budget, and I can share relevant work before you decide. What is the best way to get the details over?",
+    "happy to help with your project. Could you share a bit more about the scope and timeline you have in mind? I can tell you if it's a good fit.",
   "General Business Discussion":
-    "Happy to help if you decide to take this further. We can talk through options and give you a straightforward view of scope, timeline, and budget.",
+    "happy to chat if you ever need a hand with a website or web app. What are you working on right now?",
   "Not Relevant":
-    "Happy to help if you ever need a website or web application built. Feel free to reach out whenever it is useful.",
+    "happy to help if you ever need a website or web app built. Feel free to reach out anytime.",
 };
 
 const REPLY_TEMPLATES_ID: Record<LeadCategory, string> = {
   "Website Development Needed":
-    "Halo, siap bantu untuk website barunya. Kita bisa bahas halaman yang dibutuhkan, perkiraan timeline, dan budget dulu sebelum lanjut. Boleh ceritakan tujuan dan fitur yang wajib ada?",
+    "siap bantu buat website barunya. Halaman atau fitur apa yang paling dibutuhkan dulu? Ceritakan sedikit tujuannya, nanti aku bantu kasih gambaran timeline dan budget.",
   "Website Redesign Needed":
-    "Halo, siap bantu untuk redesign-nya. Kami biasanya mulai dengan melihat apa yang membuat website sekarang lambat atau sulit diubah, lalu menyusun scope dan timeline yang jelas. Boleh share link website dan prioritas utamanya?",
+    "siap bantu redesign website-nya. Bagian mana yang paling pengen diperbaiki dari website sekarang? Boleh share link-nya, nanti aku lihat dan kasih saran.",
   "E-commerce Website Needed":
-    "Halo, siap bantu untuk toko online-nya. Kita bisa petakan katalog produk, checkout, serta opsi pembayaran dan pengiriman yang disebutkan, lalu buat rencana peluncuran yang realistis. Produk apa dan metode pembayaran apa yang ingin didukung lebih dulu?",
+    "siap bantu buat toko online-nya. Produk apa yang mau dijual lebih dulu dan metode pembayaran apa yang diutamakan? Nanti kita susun rencana peluncuran yang simpel.",
   "Web Application Needed":
-    "Halo, siap bantu membangun aplikasi web-nya. Kita bisa mulai dari alur kerja inti dan peran pengguna yang disebutkan, lalu sepakati timeline bertahap agar versi awal cepat dipakai. Fitur apa saja yang wajib ada di versi pertama?",
+    "siap bantu bangun web app-nya. Fitur apa yang paling wajib jalan duluan? Kita bisa mulai dari alur inti lalu lanjut bertahap.",
   "Looking for Web Developer":
-    "Halo, siap bantu untuk proyek ini. Kita bisa bahas scope, timeline, dan budget dulu, lalu saya kirim contoh pekerjaan yang relevan sebelum Anda memutuskan. Apa cara terbaik untuk diskusi detailnya?",
+    "siap bantu proyek ini. Boleh ceritakan sedikit scope dan target waktunya? Nanti aku kasih tahu kalau cocok buat dikerjakan bareng.",
   "General Business Discussion":
-    "Halo, siap bantu kalau mau dibahas lebih lanjut. Kita bisa bahas opsi, scope, timeline, dan budget secara gamblang tanpa komitmen.",
+    "siap ngobrol kalau nanti butuh bantuan website atau web app. Lagi ngerjain apa sekarang?",
   "Not Relevant":
-    "Halo, siap bantu kapan pun butuh website atau aplikasi web. Silakan hubungi kalau ada yang bisa dibantu.",
+    "kalau nanti butuh bikin website atau web app, tinggal chat aja ya.",
 };
 
 const INDONESIAN_TEXT_MARKER =
@@ -434,6 +436,9 @@ export function generateHeuristicReply(input: {
   const body = (
     useIndonesian ? REPLY_TEMPLATES_ID : REPLY_TEMPLATES
   )[input.category];
-  const full = `${greeting} ${body}`;
-  return full.length > 450 ? `${full.slice(0, 447).trimEnd()}...` : full;
+  const portfolioLine = useIndonesian
+    ? `Portofolio saya: ${PORTFOLIO_URL}`
+    : `Some of my work: ${PORTFOLIO_URL}`;
+  const full = `${greeting} ${body}\n\n${portfolioLine}`;
+  return ensurePortfolioLink(full, THREADS_REPLY_MAX_CHARS);
 }

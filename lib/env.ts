@@ -6,7 +6,8 @@
 export type AppMode = "demo" | "supabase";
 
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
-export const DEFAULT_THREADS_SCOPES = "threads_basic,threads_keyword_search";
+export const DEFAULT_THREADS_SCOPES =
+  "threads_basic,threads_keyword_search,threads_content_publish";
 export const DEFAULT_SITE_URL = "https://threadsleadfinder.com";
 
 function read(name: string): string | undefined {

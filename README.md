@@ -54,17 +54,23 @@ hardening, and the fail-closed third-party connector adapter).
   publish date, newest first (posts without a valid date go last).
 - **Search.** Multi-keyword search (comma or new line separated, up to the
   configured limit), goal-driven search, result limit, optional AI analysis,
-  date filters only for sources that support them, category and relevance
-  filters, a result-view AI category filter that supports any category or
-  multiple selected categories, partial-result and per-post AI failure states,
-  source diagnostics, and saved search history including empty, partial, failed,
-  and rate-limited runs.
+  date filters only for sources that support them, including quick 24h,
+  1 week, and 1 month presets plus custom calendar dates in WIB, category and
+  relevance filters, a result-view AI category filter that supports any
+  category or multiple selected categories, partial-result and per-post AI
+  failure states, source diagnostics, and saved search history including
+  empty, partial, failed, and rate-limited runs.
 - **Lead management.** Save leads from search results or manual import,
   statuses (New, Qualified, Contacted, Converted, Not Interested), notes,
   filters including source, pagination, lead deletion, and re-analysis of a
   saved lead.
-- **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Drafts
-  are never posted or sent to Threads automatically.
+- **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Every
+  draft includes the portfolio link `https://alfikriportfolio.vercel.app/` and
+  stays within the 500-character Threads reply limit. Drafts are never posted
+  or sent to Threads automatically; when the optional Meta Threads API
+  integration is enabled and a Threads account is connected with
+  `threads_content_publish`, you can explicitly confirm Send to publish a
+  reply from that account.
 - **Search History page.** Browse all search history records, review keywords,
   source, parameters, status, and error codes, delete one history record
   without touching leads or stored posts, and paginate older records.
@@ -202,7 +208,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
 | `THREADS_APP_ID`, `THREADS_APP_SECRET` | empty | Optional Meta Threads API OAuth app credentials; used only when `THREADS_META_API_ENABLED=true` and all credentials are present |
 | `THREADS_REDIRECT_URI` | `${NEXT_PUBLIC_SITE_URL}/api/auth/threads/callback` | OAuth redirect URI for the optional Meta Threads API connector |
-| `THREADS_SCOPES` | `threads_basic,threads_keyword_search` | Permissions requested during optional Meta OAuth |
+| `THREADS_SCOPES` | `threads_basic,threads_keyword_search,threads_content_publish` | Permissions requested during optional Meta OAuth; `threads_content_publish` is required for Send to Threads |
 | `TOKEN_ENCRYPTION_KEY` | empty | 32-byte base64 key for AES-256-GCM encryption of Threads access tokens at rest; required only for the optional Meta connector |
 | `THREADS_CKELEPEL_ENABLED` | `false` | Fail-closed flag for the live ckelepel-threads connector; only the exact value `true` opens the first gate |
 | `THREADS_CKELEPEL_AUTHORIZATION_STATUS` | `pending` | Must be `approved` for the ckelepel-threads gate to open |
@@ -230,6 +236,8 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261224000002_search_result_analysis_status.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261224000003_search_goal_and_post_intent.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261224000004_reply_send_tracking.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -250,10 +258,13 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    The fifth migration adds nullable `lead_analysis.post_intent`, normalized
    `lead_analysis.topics`, and the allowed intent check constraint. Existing
    analyses stay valid and fall back to their category and post content when
-   matched against a goal. Preserve all migrations; do not replace them.
-   Existing deployments must apply the third, fourth, and fifth migrations
-   before using search history details, per-post analysis states, and goal
-   filtering.
+   matched against a goal. The sixth migration adds nullable
+   `reply_suggestions.sent_at` and `reply_suggestions.remote_reply_id` so
+   explicit Meta Threads API sends can be recorded; the existing
+   `reply_suggestions_own` RLS policy already covers the owning user. Preserve
+   all migrations; do not replace them. Existing deployments must apply the
+   third, fourth, fifth, and sixth migrations before using search history
+   details, per-post analysis states, goal filtering, and reply send tracking.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
    `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
    confirmation and recovery links through `/api/auth/confirm`.
@@ -389,7 +400,8 @@ integration, disabled by default, and is not required.
 To use the official Meta Threads API anyway:
 
 1. Create a Threads app in the Meta developer dashboard, add the Threads API
-   use case, and request `threads_basic` and `threads_keyword_search`.
+   use case, and request `threads_basic`, `threads_keyword_search`, and (if you
+   want the reply Send button) `threads_content_publish`.
 2. Set `THREADS_REDIRECT_URI` to
    `<origin>/api/auth/threads/callback` and register the same URL in the app.
 3. Set `THREADS_META_API_ENABLED=true`, `THREADS_APP_ID`,
@@ -415,6 +427,20 @@ Disconnecting uses `POST /api/data-sources/threads/disconnect` (the legacy
 `/api/connections/threads/disconnect` remains an alias), deletes the stored
 token, and makes a best-effort permissions revocation call. Tokens are
 encrypted at rest, never shown in the browser, and never written to logs.
+
+Sending a reply draft (`POST /api/replies/:id/send`) also uses the optional
+Meta Threads API. It requires `THREADS_META_API_ENABLED=true`, complete app
+credentials, `TOKEN_ENCRYPTION_KEY`, a connected and unexpired Threads account
+that granted `threads_content_publish`, and a post with a numeric Threads post
+ID (demo and manual posts are rejected). The server decrypts the stored token,
+creates a text container with `POST /v1.0/:userId/threads` (`media_type=TEXT`,
+`text`, `reply_to_id`), publishes it with
+`POST /v1.0/:userId/threads_publish` (`creation_id`), then stores `sent_at` and
+`remote_reply_id` on the draft. Sends are rate limited, require explicit
+confirmation in the UI, and a draft that was already sent is rejected with
+`REPLY_ALREADY_SENT`. A `403` or Meta error code `10`/`200` is mapped to
+`SOURCE_NOT_AUTHORIZED` with a reconnect message. Drafts are never sent
+automatically.
 
 ### Live Threads connector: ckelepel-threads
 
@@ -495,7 +521,7 @@ lib/
   store/                      Store interface, demo JSON store, Supabase store
   services/                   Search, lead, data-source workflows, demo seeding
 proxy.ts                      Next 16 proxy: refreshes Supabase sessions
-supabase/migrations/          Init, v2.2, search-history-results, analysis-status, goal/post-intent migrations
+supabase/migrations/          Init, v2.2, search-history-results, analysis-status, goal/post-intent, reply-send-tracking migrations
 tests/                        node:test unit and integration tests
 next.config.ts                Redirects and security headers
 ```
@@ -653,5 +679,10 @@ credentials and the latest migrations.
   category/content fallback until they are re-analyzed.
 - Account deletion is request-based; workspace data deletion is self-service,
   and deleting a lead does not delete its stored post or analysis.
-- Reply drafts are copy-only; the app never posts or replies to Threads on the
-  user's behalf.
+- The sixth migration `20261224000004_reply_send_tracking.sql` must be applied
+  to the live project before sending replies, because the store reads and writes
+  `reply_suggestions.sent_at` and `remote_reply_id`.
+- Reply drafts are never sent automatically. Copying works always; the Send
+  button needs the optional Meta Threads API enabled, a connected Threads
+  account with `threads_content_publish`, and a live Threads post with a
+  numeric ID. Demo and manual posts must be replied to by hand.

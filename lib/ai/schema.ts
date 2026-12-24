@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
+import { ensurePortfolioLink } from "./reply-text";
 import {
   LEAD_CATEGORIES,
   POST_INTENTS,
@@ -12,7 +14,7 @@ import {
 /** Scores must be finite numbers within 0-100; out-of-range values fail validation. */
 const rawScore = z.coerce.number().finite().min(0).max(100);
 
-export const AI_PROMPT_VERSION = "v2.4";
+export const AI_PROMPT_VERSION = "v2.5";
 
 export const rawAiAnalysisSchema = z
   .object({
@@ -152,6 +154,8 @@ export function normalizeAiAnalysis(raw: RawAiAnalysis): AiAnalysis {
     priority,
     explanation: cleanText(raw.explanation, 600),
     suggestedReply:
-      isRelevant && suggested ? cleanText(suggested, 600) : null,
+      isRelevant && suggested
+        ? ensurePortfolioLink(suggested, THREADS_REPLY_MAX_CHARS)
+        : null,
   };
 }

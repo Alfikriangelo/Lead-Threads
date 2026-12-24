@@ -152,6 +152,22 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
             : 0,
       };
     });
+  const replies: ReplySuggestionRecord[] = Array.isArray(value.replies)
+    ? (value.replies as unknown[])
+        .filter(
+          (item): item is ReplySuggestionRecord =>
+            Boolean(item) && typeof item === "object",
+        )
+        .map((item) => ({
+          ...item,
+          sentAt:
+            typeof item.sentAt === "string" && item.sentAt ? item.sentAt : null,
+          remoteReplyId:
+            typeof item.remoteReplyId === "string" && item.remoteReplyId
+              ? item.remoteReplyId
+              : null,
+        }))
+    : [];
   return {
     version: 1,
     users: Array.isArray(value.users) ? value.users : [],
@@ -164,7 +180,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     posts: Array.isArray(value.posts) ? value.posts : [],
     analyses,
     leads: Array.isArray(value.leads) ? value.leads : [],
-    replies: Array.isArray(value.replies) ? value.replies : [],
+    replies,
   };
 }
 

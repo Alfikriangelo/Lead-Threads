@@ -306,9 +306,29 @@ export type ReplySuggestionRecord = {
   userId: string;
   generatedContent: string;
   modelProvider: string;
+  /** When the draft was published to Threads through the Meta API. */
+  sentAt: string | null;
+  /** Threads reply ID returned by the Meta API after publishing. */
+  remoteReplyId: string | null;
   createdAt: string;
   updatedAt: string;
 };
+
+/**
+ * Whether a stored post can be replied to through the Meta Threads API.
+ * Only live Threads posts with a numeric Threads post ID qualify; demo and
+ * manual imports have synthetic IDs and must be replied to by hand.
+ */
+export function isThreadsReplyTarget(post: {
+  source: DataSource;
+  externalPostId: string;
+}): boolean {
+  return (
+    post.source !== "demo" &&
+    post.source !== "manual" &&
+    /^\d+$/.test(post.externalPostId)
+  );
+}
 
 export type LeadListItem = LeadRecord & {
   post: PostRecord;

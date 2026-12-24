@@ -67,7 +67,7 @@ function analysisInput(
     suggestedReply: "Happy to help!",
     modelProvider: "demo-heuristic",
     modelName: "heuristic",
-    promptVersion: "v2.4",
+    promptVersion: "v2.5",
     ...overrides,
   };
 }
@@ -380,6 +380,52 @@ describe("DemoStore lead lifecycle", () => {
     const reloaded = await store.getLeadDetail("life-a", lead.id);
     assert.equal(reloaded?.status, "Qualified");
     assert.equal(reloaded?.notes, "Called on Tuesday.");
+  });
+
+  it("tracks sent reply state and refuses to mark the same draft twice", async () => {
+    const store = new DemoStore();
+    const { lead } = await seedLead(store, "send-a", "send-1");
+    const reply = await store.createReply({
+      userId: "send-a",
+      leadId: lead.id,
+      generatedContent: "Initial draft",
+      modelProvider: "demo-heuristic",
+    });
+    assert.equal(reply.sentAt, null);
+    assert.equal(reply.remoteReplyId, null);
+
+    const sent = await store.markReplySent("send-a", reply.id, {
+      content: "Final sent text",
+      sentAt: "2026-12-24T03:00:00.000Z",
+      remoteReplyId: "remote-reply-1",
+    });
+    assert.ok(sent);
+    assert.equal(sent.generatedContent, "Final sent text");
+    assert.equal(sent.sentAt, "2026-12-24T03:00:00.000Z");
+    assert.equal(sent.remoteReplyId, "remote-reply-1");
+
+    assert.equal(
+      await store.markReplySent("send-a", reply.id, {
+        content: "Duplicate",
+        sentAt: "2026-12-24T04:00:00.000Z",
+        remoteReplyId: "remote-reply-2",
+      }),
+      null,
+    );
+    assert.equal(
+      await store.markReplySent("send-b", reply.id, {
+        content: "Wrong owner",
+        sentAt: "2026-12-24T04:00:00.000Z",
+        remoteReplyId: "remote-reply-3",
+      }),
+      null,
+    );
+
+    const reloaded = await store.getReply("send-a", reply.id);
+    assert.equal(reloaded?.generatedContent, "Final sent text");
+    assert.equal(reloaded?.remoteReplyId, "remote-reply-1");
+    const detail = await store.getLeadDetail("send-a", lead.id);
+    assert.equal(detail?.replies[0].sentAt, "2026-12-24T03:00:00.000Z");
   });
 
   it("deletes a lead with its notes and replies but keeps post and analysis (TC-014)", async () => {

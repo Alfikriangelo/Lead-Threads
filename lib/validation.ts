@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getSearchLimits } from "./env";
+import { THREADS_REPLY_MAX_CHARS } from "./site";
 import {
   LEAD_CATEGORIES,
   LEAD_STATUSES,
@@ -329,7 +330,21 @@ export const replyUpdateSchema = z.object({
     .string()
     .trim()
     .min(1, "Reply cannot be empty.")
-    .max(1200, "Keep the reply under 1,200 characters."),
+    .max(
+      THREADS_REPLY_MAX_CHARS,
+      `Keep the reply under ${THREADS_REPLY_MAX_CHARS} characters.`,
+    ),
+});
+
+export const replySendSchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, "Reply cannot be empty.")
+    .max(
+      THREADS_REPLY_MAX_CHARS,
+      `Keep the reply under ${THREADS_REPLY_MAX_CHARS} characters.`,
+    ),
 });
 
 export const feedbackSchema = z.object({

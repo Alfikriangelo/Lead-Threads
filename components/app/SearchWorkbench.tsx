@@ -18,6 +18,11 @@ import {
   type SearchStatus,
 } from "@/lib/domain";
 import {
+  getQuickSearchDateRange,
+  SEARCH_DATE_PRESET_OPTIONS,
+  type SearchDatePreset,
+} from "@/lib/search-date-range";
+import {
   TestDataBadge,
 } from "./Badges";
 import SearchResultsSection from "./SearchResultsSection";
@@ -56,6 +61,11 @@ type SearchResponse = {
 };
 
 const AI_ANALYSIS_CAP = 25;
+const datePresetChipBase =
+  "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-accent/20";
+const datePresetChipActive = "border-accent bg-accent-soft text-accent-dark";
+const datePresetChipInactive =
+  "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft";
 
 function parseKeywordInput(value: string): string[] {
   const seen = new Set<string>();
@@ -125,6 +135,7 @@ export default function SearchWorkbench({
   const [analyze, setAnalyze] = useState(true);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [datePreset, setDatePreset] = useState<SearchDatePreset>("any");
   const [category, setCategory] = useState("");
   const [analysisStatus, setAnalysisStatus] =
     useState<AnalysisStatusFilter>("all");
@@ -142,11 +153,39 @@ export default function SearchWorkbench({
   const goalActive = goalText.length > 0;
   const effectiveAnalyze = analyze || goalActive;
 
-  function resetFilters() {
+  function clearDateFilters() {
     setDateFrom("");
     setDateTo("");
+    setDatePreset("any");
+  }
+
+  function resetFilters() {
+    clearDateFilters();
     setCategory("");
     setAnalysisStatus("all");
+  }
+
+  function selectDatePreset(next: SearchDatePreset) {
+    setDatePreset(next);
+    if (next === "any") {
+      setDateFrom("");
+      setDateTo("");
+      return;
+    }
+    if (next === "custom") return;
+    const range = getQuickSearchDateRange(next);
+    setDateFrom(range.dateFrom);
+    setDateTo(range.dateTo);
+  }
+
+  function changeDateFrom(value: string) {
+    setDateFrom(value);
+    setDatePreset(value || dateTo ? "custom" : "any");
+  }
+
+  function changeDateTo(value: string) {
+    setDateTo(value);
+    setDatePreset(value || dateFrom ? "custom" : "any");
   }
 
   function changeSource(nextValue: string) {
@@ -154,8 +193,7 @@ export default function SearchWorkbench({
     if (!next) return;
     setSource(next.source);
     if (!next.capabilities.dateFilters) {
-      setDateFrom("");
-      setDateTo("");
+      clearDateFilters();
     }
   }
 
@@ -473,42 +511,78 @@ export default function SearchWorkbench({
               <legend className="px-1 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
                 Filters
               </legend>
-              <div
-                className={`grid gap-4 ${
-                  showDateFilters && showAnalysisFilters
-                    ? "sm:grid-cols-2 xl:grid-cols-4"
-                    : "sm:grid-cols-2"
-                }`}
-              >
+              <div className="grid gap-4 sm:grid-cols-2">
                 {showDateFilters ? (
-                  <>
-                    <div>
-                      <label htmlFor="search-from" className={labelClass}>
-                        Published from
-                      </label>
-                      <input
-                        id="search-from"
-                        name="dateFrom"
-                        type="date"
-                        value={dateFrom}
-                        onChange={(event) => setDateFrom(event.target.value)}
-                        className={inputClass}
-                      />
+                  <div className="sm:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[0.8125rem] font-medium text-ink">
+                        Published date
+                      </span>
+                      <div
+                        className="flex flex-wrap gap-1.5"
+                        role="group"
+                        aria-label="Quick published date range"
+                      >
+                        {SEARCH_DATE_PRESET_OPTIONS.map((option) => {
+                          const selected = datePreset === option.id;
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              title={option.title}
+                              aria-pressed={selected}
+                              onClick={() => selectDatePreset(option.id)}
+                              className={`${datePresetChipBase} ${
+                                selected
+                                  ? datePresetChipActive
+                                  : datePresetChipInactive
+                              }`}
+                            >
+                              {option.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div>
-                      <label htmlFor="search-to" className={labelClass}>
-                        Published to
-                      </label>
-                      <input
-                        id="search-to"
-                        name="dateTo"
-                        type="date"
-                        value={dateTo}
-                        onChange={(event) => setDateTo(event.target.value)}
-                        className={inputClass}
-                      />
+                    <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="search-from" className={labelClass}>
+                          Published from
+                        </label>
+                        <input
+                          id="search-from"
+                          name="dateFrom"
+                          type="date"
+                          value={dateFrom}
+                          max={dateTo || undefined}
+                          onChange={(event) =>
+                            changeDateFrom(event.target.value)
+                          }
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="search-to" className={labelClass}>
+                          Published to
+                        </label>
+                        <input
+                          id="search-to"
+                          name="dateTo"
+                          type="date"
+                          value={dateTo}
+                          min={dateFrom || undefined}
+                          onChange={(event) =>
+                            changeDateTo(event.target.value)
+                          }
+                          className={inputClass}
+                        />
+                      </div>
                     </div>
-                  </>
+                    <p className={hintClass}>
+                      Quick ranges use WIB (Asia/Jakarta) dates. Choose a preset
+                      or edit the calendar fields for a custom range.
+                    </p>
+                  </div>
                 ) : null}
                 {showAnalysisFilters ? (
                   <>

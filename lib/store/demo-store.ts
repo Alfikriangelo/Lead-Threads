@@ -20,6 +20,7 @@ import type {
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
+  MarkReplySentInput,
   SaveConnectionInput,
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
@@ -587,6 +588,8 @@ export class DemoStore implements DataStore {
       const created: ReplySuggestionRecord = {
         id: randomUUID(),
         ...input,
+        sentAt: null,
+        remoteReplyId: null,
         createdAt: timestamp,
         updatedAt: timestamp,
       };
@@ -620,6 +623,24 @@ export class DemoStore implements DataStore {
         (item) => item.id === replyId && item.userId === userId,
       );
       return reply ? { ...reply } : null;
+    });
+  }
+
+  async markReplySent(
+    userId: string,
+    replyId: string,
+    input: MarkReplySentInput,
+  ): Promise<ReplySuggestionRecord | null> {
+    return withDemoDb((db) => {
+      const reply = db.replies.find(
+        (item) => item.id === replyId && item.userId === userId,
+      );
+      if (!reply || reply.sentAt) return null;
+      reply.generatedContent = input.content;
+      reply.sentAt = input.sentAt;
+      reply.remoteReplyId = input.remoteReplyId;
+      reply.updatedAt = input.sentAt;
+      return { ...reply };
     });
   }
 

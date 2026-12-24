@@ -37,6 +37,7 @@ function cleanMessage(message: string | undefined, fallback: string): string {
 function classifyThreadsError(
   status: number,
   payload: GraphErrorPayload | null,
+  action: "search" | "publish" = "search",
 ): ConnectorError {
   const code = payload?.error?.code ?? payload?.code;
   if (
@@ -45,7 +46,9 @@ function classifyThreadsError(
   ) {
     return new ConnectorError(
       "rate_limited",
-      "Threads rate limit reached. Wait a few minutes before searching again.",
+      action === "publish"
+        ? "Threads rate limit reached. Wait a few minutes before sending again."
+        : "Threads rate limit reached. Wait a few minutes before searching again.",
     );
   }
   if (code === 190 || status === 401) {
@@ -54,11 +57,21 @@ function classifyThreadsError(
       "Your Threads connection has expired. Reconnect Threads in Settings.",
     );
   }
+  if (status === 403 || code === 10 || code === 200) {
+    return new ConnectorError(
+      "not_authorized",
+      action === "publish"
+        ? "Your Threads connection is not allowed to publish replies. Reconnect Threads in Settings and approve the threads_content_publish permission."
+        : "Your Threads connection is missing permission for this request. Reconnect Threads in Settings and approve the requested permissions.",
+    );
+  }
   return new ConnectorError(
     "provider_error",
     cleanMessage(
       payload?.error?.message ?? payload?.error_message,
-      "Threads could not complete this request right now. Please try again.",
+      action === "publish"
+        ? "Threads could not send this reply right now. Please try again."
+        : "Threads could not complete this request right now. Please try again.",
     ),
   );
 }
@@ -144,6 +157,104 @@ async function searchOneKeyword(
   }
 
   return { rows: Array.isArray(payload?.data) ? payload.data : [] };
+}
+
+export type PublishThreadsReplyInput = {
+  threadsUserId: string;
+  accessToken: string;
+  text: string;
+  replyToId: string;
+};
+
+export type PublishThreadsReplyResult = {
+  remoteReplyId: string;
+};
+
+type GraphPostPayload = GraphErrorPayload & { id?: unknown };
+
+async function postGraphForm(
+  path: string,
+  accessToken: string,
+  params: Record<string, string>,
+): Promise<GraphPostPayload> {
+  let response: Response;
+  try {
+    response = await fetch(`${GRAPH_BASE}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams(params).toString(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw new ConnectorError(
+        "timeout",
+        "Threads took too long to respond. Please try again.",
+      );
+    }
+    throw new ConnectorError(
+      "provider_error",
+      "Could not reach Threads. Check your connection and try again.",
+    );
+  }
+
+  const payload = (await readJson(response)) as GraphPostPayload | null;
+  if (!response.ok) {
+    throw classifyThreadsError(response.status, payload, "publish");
+  }
+  if (payload && (payload.error || payload.error_message)) {
+    throw classifyThreadsError(response.status, payload, "publish");
+  }
+  return payload ?? {};
+}
+
+/**
+ * Publishes a text reply to an existing Threads post in two steps: create a
+ * text container with `reply_to_id`, then publish that container. Requires a
+ * Threads access token with the `threads_content_publish` permission.
+ */
+export async function publishThreadsReply(
+  input: PublishThreadsReplyInput,
+): Promise<PublishThreadsReplyResult> {
+  const userId = encodeURIComponent(input.threadsUserId);
+  const container = await postGraphForm(
+    `/v1.0/${userId}/threads`,
+    input.accessToken,
+    {
+      media_type: "TEXT",
+      text: input.text,
+      reply_to_id: input.replyToId,
+    },
+  );
+  const creationId =
+    typeof container.id === "string" ? container.id.trim() : "";
+  if (!creationId) {
+    throw new ConnectorError(
+      "invalid_response",
+      "Threads did not return a draft id for this reply. Please try again.",
+    );
+  }
+
+  const published = await postGraphForm(
+    `/v1.0/${userId}/threads_publish`,
+    input.accessToken,
+    { creation_id: creationId },
+  );
+  const remoteReplyId =
+    typeof published.id === "string" ? published.id.trim() : "";
+  if (!remoteReplyId) {
+    throw new ConnectorError(
+      "invalid_response",
+      "Threads did not confirm the published reply. Check your Threads profile before trying again.",
+    );
+  }
+  return { remoteReplyId };
 }
 
 /**

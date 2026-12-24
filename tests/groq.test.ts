@@ -448,8 +448,10 @@ describe("Groq reply drafting", () => {
       calls += 1;
       const body = JSON.parse(String(init?.body)) as {
         messages: Array<{ content: string }>;
+        max_completion_tokens?: number;
       };
       assert.match(body.messages[1].content, /\[POST_CONTENT_START\]/);
+      assert.ok((body.max_completion_tokens ?? 0) >= 600);
       if (calls === 1) return chatResponse(JSON.stringify({ reply: "" }));
       return chatResponse(JSON.stringify({ reply: "Happy to help!" }));
     };
@@ -464,7 +466,72 @@ describe("Groq reply drafting", () => {
       "model",
       { fetchImpl, timeoutMs: 2000, rateLimiter: null },
     );
-    assert.equal(reply, "Happy to help!");
+    assert.equal(
+      reply,
+      "Happy to help!\nhttps://alfikriportfolio.vercel.app/",
+    );
+    assert.equal(calls, 2);
+  });
+
+  it("normalizes and deduplicates the portfolio link in generated replies", async () => {
+    const fetchImpl: typeof fetch = async () =>
+      chatResponse(
+        JSON.stringify({
+          reply:
+            "Coba cek ini ya https://www.alfikriportfolio.vercel.app dan https://alfikriportfolio.vercel.app",
+        }),
+      );
+    const reply = await generateReplyWithGroq(
+      {
+        content: "Butuh jasa pembuatan website",
+        authorIdentifier: "owner",
+        category: "Website Development Needed",
+        intent: "Needs a website",
+      },
+      "key",
+      "model",
+      { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+    );
+    assert.match(reply, /^Coba cek ini ya https:\/\/alfikriportfolio\.vercel\.app\/(?: dan)?$/);
+    assert.equal(
+      reply.split("https://alfikriportfolio.vercel.app/").length - 1,
+      1,
+    );
+  });
+
+  it("retries json_validate_failed and reports a reply-specific error", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: "json_validate_failed",
+            type: "invalid_request_error",
+            message: "raw validation payload",
+          },
+        }),
+        { status: 400 },
+      );
+    };
+    await assert.rejects(
+      generateReplyWithGroq(
+        {
+          content: "Butuh jasa pembuatan website",
+          authorIdentifier: "owner",
+          category: "Website Development Needed",
+          intent: "Needs a website",
+        },
+        "key",
+        "model",
+        { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "invalid_response" &&
+        /reply/i.test(error.message) &&
+        !/analysis/i.test(error.message),
+    );
     assert.equal(calls, 2);
   });
 });

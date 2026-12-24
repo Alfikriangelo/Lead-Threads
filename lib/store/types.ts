@@ -108,6 +108,13 @@ export type CreateReplyInput = {
   modelProvider: string;
 };
 
+export type MarkReplySentInput = {
+  /** The final reply text that was published to Threads. */
+  content: string;
+  sentAt: string;
+  remoteReplyId: string;
+};
+
 /**
  * Persistence boundary. Two implementations exist:
  * - DemoStore: file-backed JSON for local demo mode / tests
@@ -209,6 +216,15 @@ export interface DataStore {
   getReply(
     userId: string,
     replyId: string,
+  ): Promise<ReplySuggestionRecord | null>;
+  /**
+   * Stores the published reply content, timestamp, and remote Threads ID.
+   * Returns null when the draft does not exist for the user or was already sent.
+   */
+  markReplySent(
+    userId: string,
+    replyId: string,
+    input: MarkReplySentInput,
   ): Promise<ReplySuggestionRecord | null>;
 
   /** Clears workspace data but keeps the user account and login. */

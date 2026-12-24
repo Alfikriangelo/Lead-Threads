@@ -354,7 +354,10 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                 <span>
                   Reply drafts are suggestions only. They are never posted or
-                  sent to Threads automatically.
+                  sent to Threads automatically. You can copy a draft, or use
+                  Send when the optional Meta Threads API connection is ready
+                  and confirm the reply before it is published from your
+                  connected account.
                 </span>
               </li>
             </ul>

@@ -40,7 +40,7 @@ function makeAnalysis(
     suggestedReply: null,
     modelProvider: "test",
     modelName: null,
-    promptVersion: "v2.4",
+    promptVersion: "v2.5",
     feedback: null,
     createdAt: "2026-12-24T00:00:00.000Z",
     ...overrides,

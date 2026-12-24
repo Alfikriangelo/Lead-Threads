@@ -26,6 +26,7 @@ import type {
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
+  MarkReplySentInput,
   SaveConnectionInput,
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
@@ -187,6 +188,8 @@ function mapReply(row: Row): ReplySuggestionRecord {
     userId: asString(row.user_id),
     generatedContent: asString(row.generated_content),
     modelProvider: asString(row.model_provider),
+    sentAt: asNullableString(row.sent_at),
+    remoteReplyId: asNullableString(row.remote_reply_id),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
   };
@@ -847,6 +850,27 @@ export class SupabaseStore implements DataStore {
       .eq("user_id", userId)
       .maybeSingle();
     if (error) fail("Could not load reply draft", error);
+    return data ? mapReply(asRow(data)) : null;
+  }
+
+  async markReplySent(
+    userId: string,
+    replyId: string,
+    input: MarkReplySentInput,
+  ): Promise<ReplySuggestionRecord | null> {
+    const { data, error } = await this.supabase
+      .from("reply_suggestions")
+      .update({
+        generated_content: input.content,
+        sent_at: input.sentAt,
+        remote_reply_id: input.remoteReplyId,
+      })
+      .eq("id", replyId)
+      .eq("user_id", userId)
+      .is("sent_at", null)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not mark reply as sent", error);
     return data ? mapReply(asRow(data)) : null;
   }
 

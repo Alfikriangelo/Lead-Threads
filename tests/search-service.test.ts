@@ -154,7 +154,7 @@ describe("search orchestration", () => {
       assert.ok(item.analysis);
       assert.equal(item.analysis.modelProvider, "demo-heuristic");
       assert.equal(item.analysis.modelName, "heuristic");
-      assert.equal(item.analysis.promptVersion, "v2.4");
+      assert.equal(item.analysis.promptVersion, "v2.5");
       assert.equal(item.analysisStatus, "completed");
       assert.equal(item.analysisError, null);
       assert.equal(item.analysisAttempts, 1);
@@ -259,7 +259,7 @@ describe("search orchestration", () => {
     for (const item of summary.items) {
       assert.equal(item.analysisStatus, "completed");
       assert.equal(item.analysis?.postIntent, "needs_service");
-      assert.equal(item.analysis?.promptVersion, "v2.4");
+      assert.equal(item.analysis?.promptVersion, "v2.5");
     }
   });
 

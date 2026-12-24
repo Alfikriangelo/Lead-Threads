@@ -1,13 +1,13 @@
 /**
- * Deterministic formatting helpers (UTC) so server-rendered output matches
- * the client and never triggers hydration mismatches.
+ * Deterministic formatting helpers in WIB (Asia/Jakarta) so server-rendered
+ * output matches the client and never triggers hydration mismatches.
  */
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
   year: "numeric",
-  timeZone: "UTC",
+  timeZone: "Asia/Jakarta",
 });
 
 const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
@@ -16,8 +16,8 @@ const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
-  hour12: false,
-  timeZone: "UTC",
+  hourCycle: "h23",
+  timeZone: "Asia/Jakarta",
 });
 
 export function formatDate(
@@ -37,7 +37,7 @@ export function formatDateTime(
   if (!value) return fallback;
   const date = typeof value === "string" ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return fallback;
-  return `${dateTimeFormatter.format(date)} UTC`;
+  return `${dateTimeFormatter.format(date)} WIB`;
 }
 
 export function initialsFromName(name: string, email: string): string {

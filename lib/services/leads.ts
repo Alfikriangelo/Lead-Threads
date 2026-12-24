@@ -2,14 +2,22 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { analyzePost, generateReply } from "@/lib/ai";
 import { ApiError } from "@/lib/api";
+import { publishThreadsReply } from "@/lib/connectors/threads";
+import { ConnectorError } from "@/lib/connectors/types";
+import { decryptSecret } from "@/lib/crypto";
 import {
   applyLeadFilters,
+  isThreadsReplyTarget,
+  type ConnectedAccount,
   type LeadAnalysisRecord,
   type LeadDetail,
   type LeadListItem,
   type LeadRecord,
+  type PostRecord,
   type ReplySuggestionRecord,
 } from "@/lib/domain";
+import { getThreadsConfig, isThreadsConfigured } from "@/lib/env";
+import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { getStore } from "@/lib/store";
 import type {
   ImportInput,
@@ -226,4 +234,162 @@ export async function generateDraftReplyForLead(
     generatedContent: draft.content,
     modelProvider: draft.modelProvider,
   });
+}
+
+export type ReplySendReadiness = {
+  ready: boolean;
+  postSendable: boolean;
+  reason: string | null;
+};
+
+function isConnectionExpired(connection: ConnectedAccount): boolean {
+  return (
+    connection.connectionStatus === "expired" ||
+    (connection.tokenExpiresAt
+      ? Date.parse(connection.tokenExpiresAt) <= Date.now()
+      : false)
+  );
+}
+
+/** Safe, user-facing readiness for sending a reply through the Meta API. */
+export async function getReplySendReadinessForUser(
+  userId: string,
+  post: Pick<PostRecord, "source" | "externalPostId">,
+): Promise<ReplySendReadiness> {
+  if (!isThreadsReplyTarget(post)) {
+    return {
+      ready: false,
+      postSendable: false,
+      reason:
+        "This post is from demo data or a manual import, so it cannot be sent through the Meta Threads API. Copy the reply and post it yourself.",
+    };
+  }
+  if (!isThreadsConfigured()) {
+    return {
+      ready: false,
+      postSendable: true,
+      reason:
+        "Direct send is disabled on this deployment. Copy the reply and post it yourself, or ask the operator to enable the Meta Threads API.",
+    };
+  }
+  const store = await getStore();
+  const connection = await store.getConnection(userId, "threads");
+  if (!connection || connection.connectionStatus === "disconnected") {
+    return {
+      ready: false,
+      postSendable: true,
+      reason:
+        "Connect your Threads account in Settings to send replies directly from here.",
+    };
+  }
+  if (isConnectionExpired(connection)) {
+    return {
+      ready: false,
+      postSendable: true,
+      reason:
+        "Your Threads connection has expired. Reconnect Threads in Settings to send replies directly.",
+    };
+  }
+  return { ready: true, postSendable: true, reason: null };
+}
+
+/**
+ * Publishes the reply draft to Threads through the Meta Threads API using the
+ * user's connected account, then records the sent content and remote reply ID.
+ */
+export async function sendReplyForUser(
+  userId: string,
+  replyId: string,
+  content: string,
+): Promise<ReplySuggestionRecord> {
+  const store = await getStore();
+  const reply = await store.getReply(userId, replyId);
+  if (!reply) {
+    throw new ApiError("NOT_FOUND", "Reply draft not found.", 404);
+  }
+  if (reply.sentAt) {
+    throw new ApiError(
+      "REPLY_ALREADY_SENT",
+      "This reply was already sent to Threads.",
+      409,
+    );
+  }
+  const text = content.trim();
+  if (!text) {
+    throw new ApiError("VALIDATION_ERROR", "Reply cannot be empty.", 400);
+  }
+  if (text.length > THREADS_REPLY_MAX_CHARS) {
+    throw new ApiError(
+      "VALIDATION_ERROR",
+      `Keep the reply under ${THREADS_REPLY_MAX_CHARS} characters.`,
+      400,
+    );
+  }
+
+  const lead = await store.getLeadDetail(userId, reply.leadId);
+  if (!lead) {
+    throw new ApiError("NOT_FOUND", "Lead not found.", 404);
+  }
+  if (!isThreadsReplyTarget(lead.post)) {
+    throw new ApiError(
+      "REPLY_NOT_SENDABLE",
+      "Only live Threads posts with a numeric post ID can be replied to through the Meta Threads API. Copy this reply and post it yourself.",
+      422,
+    );
+  }
+  if (!isThreadsConfigured()) {
+    throw new ConnectorError(
+      "not_configured",
+      "Sending replies through the Meta Threads API is disabled on this deployment. Copy the reply and post it yourself, or ask the operator to enable the Meta Threads API.",
+    );
+  }
+  const connection = await store.getConnection(userId, "threads");
+  if (!connection || connection.connectionStatus === "disconnected") {
+    throw new ConnectorError(
+      "not_connected",
+      "Connect your Threads account in Settings before sending replies through the Meta Threads API.",
+    );
+  }
+  if (isConnectionExpired(connection)) {
+    throw new ConnectorError(
+      "token_expired",
+      "Your Threads connection has expired. Reconnect Threads in Settings.",
+    );
+  }
+  const { encryptionKey } = getThreadsConfig();
+  if (!encryptionKey) {
+    throw new ConnectorError(
+      "not_configured",
+      "Sending replies through the Meta Threads API is not configured on this deployment. Copy the reply and post it yourself.",
+    );
+  }
+  let accessToken: string;
+  try {
+    accessToken = decryptSecret(connection.accessTokenEncrypted, encryptionKey);
+  } catch {
+    throw new ConnectorError(
+      "not_authorized",
+      "Your stored Threads connection could not be read. Reconnect Threads in Settings and try again.",
+    );
+  }
+
+  const { remoteReplyId } = await publishThreadsReply({
+    threadsUserId: connection.providerUserId,
+    accessToken,
+    text,
+    replyToId: lead.post.externalPostId,
+  });
+  const sent = await store.markReplySent(userId, reply.id, {
+    content: text,
+    sentAt: new Date().toISOString(),
+    remoteReplyId,
+  });
+  if (!sent) {
+    throw new ApiError(
+      "REPLY_ALREADY_SENT",
+      "This reply was already sent to Threads.",
+      409,
+    );
+  }
+  return sent;
 }
