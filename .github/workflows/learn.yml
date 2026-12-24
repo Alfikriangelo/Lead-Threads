@@ -1,0 +1,15 @@
+name: Scheduled Learning
+
+on:
+  schedule:
+    - cron: '0 * * * *'   # every hour
+  workflow_dispatch:
+
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Vercel learning cron
+        run: |
+          curl -X POST https://lead-threads.vercel.app/api/cron/learn \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
