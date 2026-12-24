@@ -189,14 +189,82 @@ describe("Ckelepel connector gating", () => {
     await expectCode({ keywords: ["website"], limit: 0 }, "invalid_request");
     await expectCode({ keywords: ["website"], limit: 1000 }, "invalid_request");
     await expectCode(
-      { keywords: ["website"], limit: 10, dateFrom: "2026-01-01" },
-      "unsupported",
+      { keywords: ["website"], limit: 10, dateFrom: "not-a-date" },
+      "invalid_request",
+    );
+    await expectCode(
+      {
+        keywords: ["website"],
+        limit: 10,
+        dateFrom: "2026-01-02",
+        dateTo: "2026-01-01",
+      },
+      "invalid_request",
     );
     await expectCode(
       { keywords: ["website"], limit: 10, cursor: "abc" },
       "unsupported",
     );
     assert.equal(loaderCalls, 0);
+  });
+
+  it("filters results by inclusive WIB publish date with extra fetched candidates", async () => {
+    const calls: Array<{ query: unknown; options: unknown }> = [];
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      now: () => new Date("2026-12-23T10:00:00.000Z"),
+      loader: async () => ({
+        searchThreads: async (query, options) => {
+          calls.push({ query, options });
+          return {
+            status: "ok",
+            results: [
+              {
+                id: "before-day",
+                caption: "Need a website before the range",
+                taken_at: Date.UTC(2026, 11, 20, 16, 30) / 1000,
+              },
+              {
+                id: "start-of-day-wib",
+                caption: "Need a website at the start of the WIB day",
+                taken_at: Date.UTC(2026, 11, 20, 17, 30) / 1000,
+              },
+              {
+                id: "unknown-date",
+                caption: "Need a website without a usable timestamp",
+              },
+              {
+                id: "after-day",
+                caption: "Need a website after the range",
+                taken_at: Date.UTC(2026, 11, 21, 17, 0) / 1000,
+              },
+              {
+                id: "end-of-day-wib",
+                caption: "Need a website at the end of the WIB day",
+                taken_at: Date.UTC(2026, 11, 21, 16, 59) / 1000,
+              },
+            ],
+          };
+        },
+      }),
+    });
+    const result = await connector.search({
+      keywords: ["website"],
+      limit: 5,
+      dateFrom: "2026-12-21",
+      dateTo: "2026-12-21",
+    });
+    assert.deepEqual(calls, [
+      {
+        query: ["website"],
+        options: { limit: 15, expand: false, strict: true },
+      },
+    ]);
+    assert.deepEqual(
+      result.posts.map((post) => post.externalPostId),
+      ["start-of-day-wib", "end-of-day-wib"],
+    );
+    assert.equal(result.hasMore, false);
   });
 
   it("calls only the verified searchThreads export with strict options", async () => {

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   getQuickSearchDateRange,
   getWibDateString,
+  isWithinWibDateRange,
   SEARCH_DATE_PRESET_OPTIONS,
 } from "@/lib/search-date-range";
 
@@ -40,5 +41,36 @@ describe("search date presets", () => {
       SEARCH_DATE_PRESET_OPTIONS.map((option) => option.id),
       ["any", "24h", "1w", "1m", "custom"],
     );
+  });
+
+  it("filters timestamps by inclusive WIB calendar dates", () => {
+    // 17:30 UTC on Dec 20 is already Dec 21 in WIB (UTC+7).
+    assert.equal(
+      isWithinWibDateRange(
+        "2026-12-20T17:30:00.000Z",
+        "2026-12-21",
+        "2026-12-21",
+      ),
+      true,
+    );
+    assert.equal(
+      isWithinWibDateRange(
+        "2026-12-20T16:30:00.000Z",
+        "2026-12-21",
+        "2026-12-21",
+      ),
+      false,
+    );
+    assert.equal(
+      isWithinWibDateRange("2026-12-21T16:59:59.000Z", "2026-12-21", "2026-12-21"),
+      true,
+    );
+    assert.equal(
+      isWithinWibDateRange("2026-12-21T17:00:00.000Z", "2026-12-21", "2026-12-21"),
+      false,
+    );
+    assert.equal(isWithinWibDateRange(null, "2026-12-21", undefined), false);
+    assert.equal(isWithinWibDateRange("invalid", undefined, "2026-12-21"), false);
+    assert.equal(isWithinWibDateRange(null), true);
   });
 });

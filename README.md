@@ -54,9 +54,9 @@ hardening, and the fail-closed third-party connector adapter).
   publish date, newest first (posts without a valid date go last).
 - **Search.** Multi-keyword search (comma or new line separated, up to the
   configured limit), goal-driven search, result limit, optional AI analysis,
-  date filters only for sources that support them, including quick 24h,
-  1 week, and 1 month presets plus custom calendar dates in WIB, category and
-  relevance filters, a result-view AI category filter that supports any
+  date filters on all search sources, including quick 24h, 1 week, and
+  1 month presets plus custom calendar dates in WIB (Asia/Jakarta), category
+  and relevance filters, a result-view AI category filter that supports any
   category or multiple selected categories, partial-result and per-post AI
   failure states, source diagnostics, and saved search history including
   empty, partial, failed, and rate-limited runs.
@@ -378,8 +378,10 @@ calibration against a manually reviewed evaluation set.
 - Search responses include the search record, items, and analysis metrics;
   history queries return the same per-result state so posts can be reviewed
   after a reload.
-- Date filters are rejected with 422 `UNSUPPORTED_FILTER` for sources whose
-  capabilities do not include `dateFilters`; the UI hides unsupported filters.
+- Date filters use inclusive WIB calendar dates. Sources whose capabilities do
+  not include `dateFilters` would be rejected with 422 `UNSUPPORTED_FILTER` and
+  hidden in the UI; all current search sources (`demo`, `threads`, and
+  `ckelepel_threads`) support them.
 - Source IDs accept PRD aliases (`mock`, `threads_authorized_api`,
   `manual_import`, and legacy `ckpelel_threads`). Canonical storage identifiers
   remain `demo`, `threads`, `ckelepel_threads`, and `manual`.
@@ -460,11 +462,14 @@ Important caveats before activation:
   no `LICENSE` file. Confirm license terms with the copyright holder before
   redistributing it or enabling live collection.
 - Only the verified export `searchThreads` in `src/index.js` is used, with
-  `{ limit, expand: false, strict: true }`. The adapter validates keywords and
-  limit, rejects date filters, cursor pagination, or unknown options, maps only
-  normalized fields, rejects malformed records safely, deduplicates, enforces a
-  timeout, and never emits SQLite writes, cookies, tokens, proxies, or
-  credentials.
+  `{ limit, expand: false, strict: true }`. The adapter validates keywords,
+  limit, and date-range format, rejects cursor pagination or unknown options,
+  maps only normalized fields, rejects malformed records safely, deduplicates,
+  enforces a timeout, and never emits SQLite writes, cookies, tokens, proxies,
+  or credentials. Because the package has no native date filter, the adapter
+  fetches extra candidates when `dateFrom`/`dateTo` are set, filters normalized
+  posts by inclusive WIB publish date (posts without a usable timestamp are
+  excluded), and then applies the requested limit.
 - The gate is fail-closed. `getCkelepelGate()` opens only when
   `THREADS_CKELEPEL_ENABLED=true`, `THREADS_CKELEPEL_AUTHORIZATION_STATUS=approved`,
   and `THREADS_CKELEPEL_REVIEW_REFERENCE` is non-empty. Otherwise the status is

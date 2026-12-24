@@ -6,6 +6,7 @@ import {
   getSearchLimits,
   type CkelepelGate,
 } from "@/lib/env";
+import { isWithinWibDateRange } from "@/lib/search-date-range";
 import {
   AuthorizedDataConnector,
   ConnectorError,
@@ -21,8 +22,18 @@ import {
 
 const PACKAGE_NAME = "ckelepel-threads";
 const DEFAULT_TIMEOUT_MS = 30_000;
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 type UnknownRecord = Record<string, unknown>;
+
+function isValidIsoDate(value: string): boolean {
+  if (!ISO_DATE_PATTERN.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
 
 export type CkelepelSearchThreads = (
   query: string | string[],
@@ -268,7 +279,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
   readonly source = "ckelepel_threads" as const;
   readonly capabilities: ConnectorCapabilities = {
     multiKeyword: true,
-    dateFilters: false,
+    dateFilters: true,
     pagination: false,
     requiresAccount: false,
     isLive: true,
@@ -393,10 +404,20 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         "The connector result limit is invalid.",
       );
     }
-    if (input.dateFrom || input.dateTo || input.cursor) {
+    if (input.cursor) {
       throw new ConnectorError(
         "unsupported",
-        "The live Threads connector does not support date filters or pagination.",
+        "The live Threads connector does not support cursor pagination.",
+      );
+    }
+    if (
+      (input.dateFrom && !isValidIsoDate(input.dateFrom)) ||
+      (input.dateTo && !isValidIsoDate(input.dateTo)) ||
+      (input.dateFrom && input.dateTo && input.dateFrom > input.dateTo)
+    ) {
+      throw new ConnectorError(
+        "invalid_request",
+        "The connector date range is invalid.",
       );
     }
 
@@ -418,13 +439,19 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     }
 
     const retrievedAt = this.now().toISOString();
+    const hasDateFilter = Boolean(input.dateFrom || input.dateTo);
+    // The package has no server-side date filter, so fetch extra candidates
+    // and filter them locally by published date before applying the limit.
+    const fetchLimit = hasDateFilter
+      ? Math.min(100, Math.max(input.limit, input.limit * 3))
+      : input.limit;
     let raw: unknown;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       raw = await Promise.race([
         Promise.resolve().then(() =>
           searchThreads(keywords, {
-            limit: input.limit,
+            limit: fetchLimit,
             expand: false,
             strict: true,
           }),
@@ -459,14 +486,19 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         message: `Merged ${deduped.duplicates} duplicate connector record${deduped.duplicates === 1 ? "" : "s"}.`,
       });
     }
-    const posts = deduped.posts.slice(0, input.limit);
+    const dateFiltered = deduped.posts.filter((post) =>
+      isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo),
+    );
+    const posts = dateFiltered.slice(0, input.limit);
     return {
       posts,
-      hasMore: deduped.posts.length > posts.length,
+      hasMore: dateFiltered.length > posts.length,
       diagnostics: diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
       note:
         posts.length === 0
-          ? "The connector returned no matching posts. Try broader keywords."
+          ? hasDateFilter
+            ? "The connector found no matching posts in the selected date range. Try a wider range or broader keywords."
+            : "The connector returned no matching posts. Try broader keywords."
           : undefined,
     };
   }

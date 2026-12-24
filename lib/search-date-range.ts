@@ -99,3 +99,22 @@ export function getQuickSearchDateRange(
   }
   return { dateFrom: shiftIsoMonths(today, -1), dateTo: today };
 }
+
+/**
+ * Checks whether a timestamp falls on an inclusive WIB calendar date range.
+ * Timestamps without a valid date never match an active date filter.
+ */
+export function isWithinWibDateRange(
+  publishedAt: string | null | undefined,
+  dateFrom?: string,
+  dateTo?: string,
+): boolean {
+  if (!dateFrom && !dateTo) return true;
+  if (!publishedAt) return false;
+  const date = new Date(publishedAt);
+  if (Number.isNaN(date.getTime())) return false;
+  const day = getWibDateString(date);
+  if (dateFrom && day < dateFrom) return false;
+  if (dateTo && day > dateTo) return false;
+  return true;
+}

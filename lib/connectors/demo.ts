@@ -7,6 +7,7 @@ import {
   type ConnectorStatus,
 } from "./types";
 import { DEMO_POSTS } from "./demo-data";
+import { isWithinWibDateRange } from "@/lib/search-date-range";
 
 function matchesKeyword(
   post: { content: string; authorIdentifier: string | null },
@@ -60,9 +61,11 @@ export class DemoConnector extends AuthorizedDataConnector {
       if (!input.keywords.some((keyword) => matchesKeyword(post, keyword))) {
         return false;
       }
-      const day = post.publishedAt ? post.publishedAt.slice(0, 10) : null;
-      if (input.dateFrom && (!day || day < input.dateFrom)) return false;
-      if (input.dateTo && (!day || day > input.dateTo)) return false;
+      if (
+        !isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo)
+      ) {
+        return false;
+      }
       return true;
     })
       .map((post) => ({ ...post, retrievedAt }))

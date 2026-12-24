@@ -24,7 +24,10 @@ type GraphErrorPayload = {
 };
 
 function toUnixSeconds(date: string, endOfDay: boolean): number {
-  const suffix = endOfDay ? "T23:59:59.000Z" : "T00:00:00.000Z";
+  // Date filters use inclusive WIB calendar dates (UTC+7, no DST).
+  const suffix = endOfDay
+    ? "T23:59:59.999+07:00"
+    : "T00:00:00.000+07:00";
   return Math.floor(Date.parse(`${date}${suffix}`) / 1000);
 }
 

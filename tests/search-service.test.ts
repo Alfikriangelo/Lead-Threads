@@ -3,7 +3,6 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { ApiError } from "@/lib/api";
 import { ConnectorError } from "@/lib/connectors/types";
 import {
   requestSearchAnalysisRetry,
@@ -11,6 +10,7 @@ import {
   runSearchAnalysis,
 } from "@/lib/services/search";
 import { getStore } from "@/lib/store";
+import { getWibDateString } from "@/lib/search-date-range";
 import { searchSchema } from "@/lib/validation";
 
 const tempDir = path.join(
@@ -306,27 +306,31 @@ describe("search orchestration", () => {
     );
   });
 
-  it("rejects date filters for sources without date support and records failure", async () => {
+  it("applies WIB date filters to search results and records them in history", async () => {
     const input = searchSchema.parse({
-      keywords: ["website"],
-      source: "ckelepel_threads",
-      limit: 5,
-      dateFrom: "2026-01-01",
+      keywords: ["website", "web"],
+      source: "demo",
+      limit: 10,
+      analyze: false,
+      dateFrom: "2026-12-22",
+      dateTo: "2026-12-22",
     });
-    await assert.rejects(
-      runSearch("search-user-4", input),
-      (error: unknown) =>
-        error instanceof ApiError &&
-        error.code === "UNSUPPORTED_FILTER" &&
-        error.status === 422,
-    );
+    const outcome = await runSearch("search-user-4", input);
+    assert.ok(outcome.items.length > 0);
+    for (const item of outcome.items) {
+      assert.ok(item.post.publishedAt);
+      assert.equal(
+        getWibDateString(new Date(item.post.publishedAt)),
+        "2026-12-22",
+      );
+    }
     const history = await getStore().then((store) =>
       store.listSearchHistory("search-user-4", 10, 0),
     );
     assert.equal(history.length, 1);
-    assert.equal(history[0].status, "failed");
-    assert.equal(history[0].errorCode, "UNSUPPORTED_FILTER");
-    assert.equal(history[0].parameters.dateFrom, "2026-01-01");
+    assert.equal(history[0].status, "completed");
+    assert.equal(history[0].parameters.dateFrom, "2026-12-22");
+    assert.equal(history[0].parameters.dateTo, "2026-12-22");
   });
 
   it("blocks disabled third-party sources and records a safe error code", async () => {
