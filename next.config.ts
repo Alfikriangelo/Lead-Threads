@@ -12,6 +12,17 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // The ckelepel connector loads its optional package at runtime through
+  // createRequire + a dynamic import, so Next.js file tracing cannot discover
+  // it statically. Include the package (and its runtime dependencies) in the
+  // serverless trace so Vercel deployments can resolve it.
+  outputFileTracingIncludes: {
+    "/*": [
+      "./node_modules/ckelepel-threads/**/*",
+      "./node_modules/undici/**/*",
+      "./node_modules/commander/**/*",
+    ],
+  },
   async redirects() {
     return [
       // /privacy-policy is the canonical public route required by the PRD.
