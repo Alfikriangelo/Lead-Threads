@@ -388,13 +388,15 @@ export default function SettingsScheduleForm({
         <span>
           Auto-send replies to post owners found by this goal
           <span className="mt-1 block text-xs leading-relaxed text-muted">
-            Generates a reply draft in the post&apos;s language with the free
+            Only High priority leads (lead score 75 or higher) are auto-replied.
+            It generates a reply draft in the post&apos;s language with the free
             demo offer and portfolio link, then publishes it from your connected
             Threads account. Requires the Meta Threads API and{" "}
             <code className="font-mono text-[0.6875rem]">
               threads_content_publish
             </code>
-            . Posts that cannot be sent are skipped, and leads are always saved.
+            . Lower-scoring posts are saved as leads for manual review, and posts
+            that cannot be sent are skipped.
           </span>
         </span>
       </label>

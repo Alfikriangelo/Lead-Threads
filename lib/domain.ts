@@ -589,6 +589,12 @@ export const PRIORITY_THRESHOLDS = {
   medium: 50,
 } as const;
 
+/**
+ * Hourly auto-send only publishes replies for High priority leads at or above
+ * this lead score. Lower-scoring leads are still saved for manual review.
+ */
+export const AUTO_REPLY_MIN_SCORE = PRIORITY_THRESHOLDS.high;
+
 /** Weighted score formula shared by the Groq and demo analyzers. */
 export function computeLeadScore(scores: {
   intentScore: number;

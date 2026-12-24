@@ -110,9 +110,10 @@ hardening, and the fail-closed third-party connector adapter).
   saved goal sentence. Scheduled goal searches keep strict plan filtering so
   auto-send only sees matching posts. Relevant analyzed posts are
   saved as leads automatically, and auto-send publishes from the connected
-  Threads account to their post owners only for eligible live posts, up to the
-  configured per-run cap. The last run timestamp, status, fetched/replied
-  counts, and safe notes appear in Settings.
+  Threads account to their post owners only for eligible live posts whose lead
+  score is 75 or higher (High priority), up to the configured per-run cap.
+  Lower-scoring leads are still saved for manual review. The last run
+  timestamp, status, fetched/replied counts, and safe notes appear in Settings.
 - **Settings.** Profile, data sources with live connector statuses and
   disconnect controls, hourly automation, AI provider status, feedback
   learning with a Retrain now button, privacy links, self-service workspace
@@ -397,10 +398,13 @@ probability:
 - Opportunity 15%
 
 Scores of 75 or more are High priority, 50 to 74 are Medium, and below 50 is
-Low. The formula lives in `lib/domain.ts` (`LEAD_SCORE_WEIGHTS`,
-`PRIORITY_THRESHOLDS`, `computeLeadScore`) and is shared by Groq and the local
-analyzer. The weights and thresholds are initial MVP values and still need
-calibration against a manually reviewed evaluation set.
+Low. Hourly auto-send only replies to High priority leads (score 75 or more,
+`AUTO_REPLY_MIN_SCORE`); lower-scoring relevant leads are still saved for
+manual review. The formula lives in `lib/domain.ts` (`LEAD_SCORE_WEIGHTS`,
+`PRIORITY_THRESHOLDS`, `AUTO_REPLY_MIN_SCORE`, `computeLeadScore`) and is
+shared by Groq and the local analyzer. The weights and thresholds are initial
+MVP values and still need calibration against a manually reviewed evaluation
+set.
 
 ### Search behavior
 
@@ -574,8 +578,11 @@ iterates enabled schedules:
   match a keyword-only schedule) is saved as a lead if it is not already saved.
 - **Optional auto-send.** With auto-send on, the job drafts and publishes
   replies through the connected Threads account to the owners of posts from
-  those goal-scoped searches only, for eligible live posts, up to
-  `maxRepliesPerRun` per run. Histories from an older goal are excluded, so
+  those goal-scoped searches only, for eligible live posts with a lead score of
+  75 or higher (`AUTO_REPLY_MIN_SCORE`, aligned with the High priority
+  threshold), up to `maxRepliesPerRun` per run. Lower-scoring relevant posts
+  are still saved as leads but are left for manual review. Histories from an
+  older goal are excluded, so
   changing the goal never sends replies to old-goal posts. It skips posts that
   already have a sent reply and leads marked `Contacted`, `Converted`, or
   `Not Interested`, checks

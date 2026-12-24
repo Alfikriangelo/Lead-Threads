@@ -74,7 +74,8 @@ function connectorPosts(count: number): ConnectorPost[] {
   return Array.from({ length: count }, (_, index) => ({
     externalPostId: String(1000 + index),
     authorIdentifier: `buyer_${index}`,
-    content: "Butuh jasa pembuatan website untuk toko kue saya.",
+    content:
+      "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan. Rekomendasi ada?",
     permalink: null,
     publishedAt: new Date(base - index * 60_000).toISOString(),
     retrievedAt: "2026-12-25T09:30:00.000Z",
@@ -271,6 +272,80 @@ describe("hourly search scheduler", () => {
     const histories = await store.listSearchHistory(userId, 10, 0);
     assert.equal(histories.length, 3);
     assert.ok(histories.every((item) => item.parameters.schedule === true));
+  });
+
+  it("auto-sends only to leads scoring 75 or higher and still saves lower-scoring leads", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-score-gate-user";
+    await seedConnection(store, userId);
+    await store.saveSearchSchedule(
+      scheduleFor(userId, { limit: 2, maxRepliesPerRun: 5 }),
+    );
+
+    const posts = connectorPosts(2).map((post, index) => ({
+      ...post,
+      content:
+        index === 0
+          ? "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan. Rekomendasi ada?"
+          : "Butuh jasa pembuatan website untuk toko kue saya.",
+    }));
+    const connector = new PoolConnector(posts, "threads");
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const summary = await runScheduledSearches({
+      store,
+      connector,
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      budgetMs: 30_000,
+    });
+
+    const history = await store.listSearchHistory(userId, 10, 0);
+    assert.equal(history.length, 1);
+    const results = await store.getSearchHistoryResults(
+      userId,
+      history[0].id,
+    );
+    assert.equal(results.length, 2);
+    const high = results.find(
+      (item) => (item.analysis?.score ?? 0) >= 75,
+    );
+    const low = results.find((item) => (item.analysis?.score ?? 0) < 75);
+    assert.ok(high, "fixture must include a High priority (75+) post");
+    assert.ok(low, "fixture must include a below-75 relevant post");
+    assert.equal(low.analysis?.isRelevant, true);
+
+    // Both relevant posts become leads, but only the High priority post is
+    // auto-replied; the low scorer stays New for manual follow-up.
+    assert.equal(summary.totalFetched, 2);
+    assert.equal(summary.totalReplied, 1);
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 2);
+    const highLead = leads.find((lead) => lead.postId === high.post.id);
+    const lowLead = leads.find((lead) => lead.postId === low.post.id);
+    assert.ok(highLead);
+    assert.ok(lowLead);
+    assert.equal(highLead.status, "Contacted");
+    assert.equal(lowLead.status, "New");
+
+    const highDetail = await store.getLeadDetail(userId, highLead.id);
+    const lowDetail = await store.getLeadDetail(userId, lowLead.id);
+    assert.ok(highDetail);
+    assert.ok(lowDetail);
+    assert.equal(
+      highDetail.replies.filter((reply) => Boolean(reply.sentAt)).length,
+      1,
+    );
+    assert.equal(lowDetail.replies.length, 0);
   });
 
   it("still saves leads and marks the run partial when auto-send is unavailable", async () => {

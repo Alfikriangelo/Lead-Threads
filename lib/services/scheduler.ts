@@ -1,11 +1,12 @@
 import "server-only";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import { ConnectorError } from "@/lib/connectors/types";
-import type {
-  SearchHistoryRecord,
-  SearchResultItem,
-  SearchSchedule,
-  SearchScheduleRunStatus,
+import {
+  AUTO_REPLY_MIN_SCORE,
+  type SearchHistoryRecord,
+  type SearchResultItem,
+  type SearchSchedule,
+  type SearchScheduleRunStatus,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { matchesSearchItemCriteria } from "@/lib/search-plan";
@@ -295,6 +296,9 @@ async function sendScheduledReplies(
     for (const item of items) {
       if (!item.analysis?.isRelevant) continue;
       if (!matchesScheduleGoalStrictly(history, item)) continue;
+      // Auto-send is reserved for High priority leads (score 75+). Lower-scoring
+      // relevant posts still become leads for manual review and follow-up.
+      if (item.analysis.score < AUTO_REPLY_MIN_SCORE) continue;
       if (replied >= schedule.maxRepliesPerRun) break outer;
       if (ctx.now().getTime() >= deadlineMs) {
         incomplete = true;
@@ -536,7 +540,8 @@ export async function runSearchSchedule(
 /**
  * Hourly automation sweep: each enabled schedule runs its goal/keywords
  * search, analyzes fresh posts, saves relevant leads, and optionally sends
- * reply drafts to eligible live Threads posts using the connected account.
+ * reply drafts to eligible live Threads posts scoring 75 or higher using the
+ * connected account.
  */
 export async function runScheduledSearches(
   options: RunScheduledSearchesOptions = {},
