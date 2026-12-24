@@ -8,6 +8,7 @@ import type {
   SearchScheduleRunStatus,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
+import { matchesSearchItemCriteria } from "@/lib/search-plan";
 import { getAdminStore } from "@/lib/store";
 import type { DataStore } from "@/lib/store/types";
 import { searchScheduleSchema, searchSchema } from "@/lib/validation";
@@ -132,6 +133,19 @@ function isSendableLeadStatus(status: string): boolean {
   return status !== "Contacted" && status !== "Converted" && status !== "Not Interested";
 }
 
+/**
+ * Auto-send stays strict: a post must satisfy the goal plan criteria even if a
+ * historical scheduled search was stored before strict filtering was enforced.
+ */
+function matchesScheduleGoalStrictly(
+  history: SearchHistoryRecord,
+  item: SearchResultItem,
+): boolean {
+  const plan = history.parameters.plan;
+  if (!plan) return true;
+  return matchesSearchItemCriteria(item, plan.criteria);
+}
+
 async function listScheduledHistories(
   store: DataStore,
   userId: string,
@@ -219,6 +233,7 @@ async function ensureRelevantLeads(
     }
     for (const item of items) {
       if (!item.analysis?.isRelevant) continue;
+      if (!matchesScheduleGoalStrictly(history, item)) continue;
       try {
         const existing = await ctx.store.findLeadByPost(userId, item.post.id);
         if (existing) continue;
@@ -279,6 +294,7 @@ async function sendScheduledReplies(
     }
     for (const item of items) {
       if (!item.analysis?.isRelevant) continue;
+      if (!matchesScheduleGoalStrictly(history, item)) continue;
       if (replied >= schedule.maxRepliesPerRun) break outer;
       if (ctx.now().getTime() >= deadlineMs) {
         incomplete = true;
@@ -395,10 +411,12 @@ async function runOneSchedule(
       !analysisPending &&
       ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS
     ) {
+      const rotationSeed = Math.floor(ctx.now().getTime() / 3_600_000);
       const outcome = await runSearch(userId, buildScheduleSearchInput(schedule), {
         store: ctx.store,
         connector: ctx.connector,
         scheduled: true,
+        rotationSeed,
       });
       fetchedCount = outcome.items.length;
       histories = [

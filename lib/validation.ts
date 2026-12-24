@@ -167,6 +167,13 @@ export const searchSchema = z
     dateTo: optionalIsoDate,
     category: categoryFilterSchema,
     analysisStatus: analysisStatusSchema,
+    /** Opaque connector cursor for loading the next page of results. */
+    cursor: z
+      .string()
+      .trim()
+      .max(500, "The cursor is too long.")
+      .optional()
+      .transform((value) => (value ? value : undefined)),
   })
   .strict()
   .superRefine((data, ctx) => {

@@ -6,7 +6,10 @@ import {
   getConnector,
   type AuthorizedDataConnector,
 } from "@/lib/connectors";
-import type { ConnectorDiagnostic } from "@/lib/connectors/types";
+import type {
+  ConnectorDiagnostic,
+  ConnectorPost,
+} from "@/lib/connectors/types";
 import { decryptSecret } from "@/lib/crypto";
 import {
   ApiError,
@@ -53,6 +56,7 @@ export type SearchOutcome = {
   status: SearchStatus;
   items: SearchResultItem[];
   hasMore: boolean;
+  nextCursor: string | null;
   note: string | null;
   diagnostics: ConnectorDiagnostic[];
   metrics: SearchAnalysisMetrics;
@@ -147,10 +151,142 @@ function applyAnalysisFilters(
   } else if (parameters.analysisStatus === "not_relevant") {
     results = results.filter((item) => item.analysis?.isRelevant === false);
   }
-  if (parameters.plan) {
+  // Manual searches keep every analyzed post visible (looser goal filtering)
+  // while scheduled searches stay strictly filtered to the saved goal so
+  // auto-send only targets matching posts.
+  if (parameters.plan && parameters.schedule === true) {
     results = filterSearchResultsByCriteria(results, parameters.plan.criteria);
   }
   return results;
+}
+
+/**
+ * Ranks fresh candidate posts so the limited AI analysis budget is spent on
+ * the most promising posts first instead of merely the first N returned.
+ */
+function prioritizePostsForAnalysis(
+  posts: ConnectorPost[],
+  parameters: SearchParameters,
+): Set<number> {
+  const include = (parameters.plan?.criteria.includeKeywords ?? []).map(
+    (keyword) => keyword.toLowerCase(),
+  );
+  const exclude = (parameters.plan?.criteria.excludeKeywords ?? []).map(
+    (keyword) => keyword.toLowerCase(),
+  );
+  const targetIntents = new Set(parameters.plan?.criteria.intents ?? []);
+  const scored = posts.map((post, index) => {
+    const content = post.content.toLowerCase();
+    const prefiltered = prefilterNonRelevant({
+      content: post.content,
+      authorIdentifier: post.authorIdentifier,
+      publishedAt: post.publishedAt,
+    });
+    // A null prefilter result means the post is a potential lead candidate.
+    // Clearly non-leads only stay competitive when their detected intent is
+    // exactly what this plan is looking for (e.g. hiring posts for a job goal).
+    let score = 0;
+    if (!prefiltered) {
+      score += 60;
+    } else if (
+      prefiltered.postIntent &&
+      targetIntents.has(prefiltered.postIntent)
+    ) {
+      score += 60;
+    }
+    let includeMatches = 0;
+    for (const keyword of include) {
+      if (keyword && content.includes(keyword)) includeMatches += 1;
+    }
+    score += Math.min(40, includeMatches * 10);
+    for (const keyword of exclude) {
+      if (keyword && content.includes(keyword)) score -= 30;
+    }
+    const engagement = post.engagement;
+    if (engagement) {
+      score += Math.min(
+        10,
+        Math.floor(
+          ((engagement.likes ?? 0) +
+            (engagement.replies ?? 0) * 2 +
+            (engagement.reposts ?? 0) * 2) /
+            5,
+        ),
+      );
+    }
+    return { index, score };
+  });
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  const cap = getAiAnalysisCapPerSearch();
+  return new Set(scored.slice(0, cap).map((entry) => entry.index));
+}
+
+function parseNumericCursor(cursor: string | undefined): number | null {
+  if (cursor === undefined) return 0;
+  const trimmed = cursor.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function resolveNextCursor(options: {
+  connectorResult: {
+    posts: ConnectorPost[];
+    hasMore: boolean;
+    nextCursor?: string;
+  };
+  supportsPagination: boolean;
+  inputCursor: string | undefined;
+  sourcePosts: ConnectorPost[];
+  candidateLimit: number;
+}): string | null {
+  const {
+    connectorResult,
+    supportsPagination,
+    inputCursor,
+    sourcePosts,
+    candidateLimit,
+  } = options;
+  if (!supportsPagination) return null;
+  const connectorPosts = connectorResult.posts;
+  if (connectorPosts.length === 0) {
+    return connectorResult.hasMore ? (connectorResult.nextCursor ?? null) : null;
+  }
+  const startOffset = parseNumericCursor(inputCursor);
+  if (startOffset === null) {
+    // Opaque connector cursors can only be advanced as a whole page.
+    return connectorResult.nextCursor ?? null;
+  }
+  if (sourcePosts.length > 0) {
+    // Advance from the last consumed post in the connector's own order. The
+    // connector cursor is an offset into that order, while stored results are
+    // sorted by publish date; using the raw connector index avoids skipping
+    // unconsumed candidates that share the fetched batch.
+    const consumedIds = new Set(
+      sourcePosts.map((post) => post.externalPostId),
+    );
+    let lastConsumedIndex = -1;
+    for (let index = 0; index < connectorPosts.length; index += 1) {
+      const post = connectorPosts[index];
+      if (consumedIds.has(post.externalPostId)) lastConsumedIndex = index;
+    }
+    if (lastConsumedIndex >= 0) {
+      const hasUnconsumed = lastConsumedIndex + 1 < connectorPosts.length;
+      if (
+        hasUnconsumed ||
+        connectorResult.hasMore ||
+        connectorResult.nextCursor !== undefined
+      ) {
+        return String(startOffset + lastConsumedIndex + 1);
+      }
+      return null;
+    }
+  }
+  const nextOffset = startOffset + connectorPosts.length;
+  if (connectorResult.hasMore || connectorPosts.length >= candidateLimit) {
+    return String(nextOffset);
+  }
+  return null;
 }
 
 function toResultInput(item: SearchResultItem): SearchHistoryResultInput {
@@ -701,6 +837,8 @@ export type RunSearchOptions = {
   connector?: AuthorizedDataConnector;
   /** Marks the search as created by the hourly automation schedule. */
   scheduled?: boolean;
+  /** Deterministic seed (e.g. current hour) for rotating planner queries. */
+  rotationSeed?: number;
 };
 
 export async function runSearch(
@@ -725,6 +863,7 @@ export async function runSearch(
   if (input.analysisStatus && input.analysisStatus !== "all") {
     parameters.analysisStatus = input.analysisStatus;
   }
+  if (input.cursor) parameters.cursor = input.cursor;
   const summary = input.goal ?? input.keywords.join(", ");
   let effectiveKeywords = input.keywords;
 
@@ -760,6 +899,13 @@ export async function runSearch(
   ) {
     const message =
       "Date filters are not supported by the selected source. Remove the date filter and try again.";
+    await recordHistory("failed", 0, message, "UNSUPPORTED_FILTER");
+    recordMetric("search_status_failed_total");
+    throw new ApiError("UNSUPPORTED_FILTER", message, 422);
+  }
+  if (input.cursor && !connector.capabilities.pagination) {
+    const message =
+      "Pagination is not supported by the selected source. Start a new search instead.";
     await recordHistory("failed", 0, message, "UNSUPPORTED_FILTER");
     recordMetric("search_status_failed_total");
     throw new ApiError("UNSUPPORTED_FILTER", message, 422);
@@ -838,6 +984,7 @@ export async function runSearch(
       keywords: input.keywords.length > 0 ? input.keywords : undefined,
       maxQueries,
       language: input.language,
+      rotationSeed: options.rotationSeed,
     });
     parameters.plan = plan;
     parameters.keywords = plan.queries;
@@ -857,6 +1004,7 @@ export async function runSearch(
       dateFrom: input.dateFrom,
       dateTo: input.dateTo,
       language: input.language,
+      cursor: input.cursor,
       accessToken,
     });
   } catch (error) {
@@ -905,12 +1053,26 @@ export async function runSearch(
       partitionSuppressedPosts(freshSourcePosts, learningProfile?.preferences);
     const skippedSuppressedCount = suppressedSourcePosts.length;
     const sourcePosts = allowedSourcePosts.slice(0, input.limit);
-    // Fresh allowed candidates beyond the requested limit, or more raw
-    // candidates available from the connector, mean the user can request more.
+    const nextCursor = resolveNextCursor({
+      connectorResult,
+      supportsPagination: connector.capabilities.pagination,
+      inputCursor: input.cursor,
+      sourcePosts,
+      candidateLimit,
+    });
+    // Fresh allowed candidates beyond the requested limit, unconsumed
+    // candidates in the fetched pool, or more raw candidates from the
+    // connector mean the user can load another page.
     const hasMore =
-      allowedSourcePosts.length > input.limit || connectorResult.hasMore;
+      allowedSourcePosts.length > input.limit ||
+      connectorResult.hasMore ||
+      nextCursor !== null;
+    parameters.nextCursor = nextCursor;
     const retrievedFallback = new Date().toISOString();
     const analysisCap = getAiAnalysisCapPerSearch();
+    const prioritizedForAnalysis: Set<number> = input.analyze
+      ? prioritizePostsForAnalysis(sourcePosts, parameters)
+      : new Set<number>();
     const entries: SearchResultItem[] = [];
     let queuedCount = 0;
 
@@ -951,7 +1113,7 @@ export async function runSearch(
           analysisAttempts: 0,
           leadId: null,
         });
-      } else if (index >= analysisCap) {
+      } else if (!prioritizedForAnalysis.has(index)) {
         entries.push({
           post: savedPost,
           analysis: null,
@@ -1013,7 +1175,7 @@ export async function runSearch(
     }
     if (input.analyze && sourcePosts.length > analysisCap) {
       appendNote(
-        `AI analysis was limited to the first ${analysisCap} results.`,
+        `AI analysis was limited to the top ${analysisCap} prioritized results.`,
       );
     }
 
@@ -1036,15 +1198,19 @@ export async function runSearch(
         status,
         items: results,
         hasMore,
+        nextCursor,
         note,
         diagnostics: connectorResult.diagnostics ?? [],
         metrics: summarizeSearchAnalysis(results),
       };
     }
 
-    const visibleEntries = parameters.plan
-      ? filterSearchResultsByCriteria(entries, parameters.plan.criteria)
-      : entries;
+    // Auto-send stays strict to the goal while manual searches keep every
+    // analyzed post visible for the user to review.
+    const visibleEntries =
+      parameters.plan && parameters.schedule === true
+        ? filterSearchResultsByCriteria(entries, parameters.plan.criteria)
+        : entries;
     const items = withLeads(visibleEntries);
     const history = await recordHistory(
       "queued",
@@ -1066,6 +1232,7 @@ export async function runSearch(
       status: "queued",
       items,
       hasMore,
+      nextCursor,
       note,
       diagnostics: connectorResult.diagnostics ?? [],
       metrics: summarizeSearchAnalysis(items),

@@ -9,31 +9,31 @@ import {
   type SearchResultItem,
 } from "@/lib/domain";
 
-export const DEFAULT_PLAN_MAX_QUERIES = 5;
+export const DEFAULT_PLAN_MAX_QUERIES = 10;
 
 const WEBSITE_TOPIC_PATTERN =
-  /\b(website|web site|situs|situs web|landing page|webapp|web app|web apps|aplikasi|aplikasi web|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|e-?commerce|company profile|profil perusahaan|wordpress|shopify|desain web|web design|jasa website|bikin website|bikinin website|buat website|pembuatan website)\b/i;
+  /\b(website|web site|situs|situs web|situs online|landing page|landing|webapp|web app|web apps|aplikasi|aplikasi web|aplikasi mobile|mobile app|android|ios|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|marketplace|e-?commerce|company profile|company website|profil perusahaan|website perusahaan|web perusahaan|web profil|wordpress|shopify|desain web|web design|web development|pengembangan web|jasa website|bikin website|bikinin website|buat website|pembuatan website|platform|dashboard|booking|reservasi|payment gateway)\b/i;
 
 const DEVELOPER_TOPIC_PATTERN =
-  /\b(web developer|developer web|pengembang web|pengembang aplikasi|programmer web|web programmer|dev web|developer|programmer|pemrogram|frontend|front-end|backend|back-end|fullstack|full stack|full-stack|software engineer|software developer)\b/i;
+  /\b(web developer|developer web|pengembang web|pengembang aplikasi|programmer web|web programmer|dev web|developer|programmer|pemrogram|frontend|front-end|backend|back-end|fullstack|full stack|full-stack|software engineer|software developer|software house|mobile developer|app developer|react developer|nextjs developer|laravel developer|agensi web|web agency|digital agency|freelancer web|web freelancer)\b/i;
 
 const JOB_GOAL_PATTERN =
-  /\b(loker|lowongan|lowongan kerja|hiring|rekrutmen|recruitment|vacancy|vacancies|job opening|job|posisi|dibutuhkan|we are hiring|mencari kandidat|cari kandidat|butuh karyawan|membuka lowongan|buka lowongan|rekrut|merekrut|karier|karir)\b/i;
+  /\b(loker|lowongan|lowongan kerja|hiring|rekrutmen|recruitment|vocancy|vacancy|vacancies|job opening|job|posisi|dibutuhkan|we are hiring|we'?re hiring|open recruitment|mencari kandidat|cari kandidat|butuh karyawan|butuh freelancer|membuka lowongan|buka lowongan|rekrut|merekrut|karier|karir|looking for freelancer|need freelancer|cari freelancer)\b/i;
 
 const OFFERING_GOAL_PATTERN =
-  /\b(jual jasa|menawarkan jasa|menyediakan jasa|offering service|offers? service|promosi|penyedia jasa|jasa saya|open for work|open commission|open for project|open for hire|open order|menerima order|terima order|menerima proyek|terima proyek|menerima pekerjaan|terima pekerjaan)\b/i;
+  /\b(jual jasa|menawarkan jasa|menyediakan jasa|pembuatan website|jasa pembuatan|web development services|website development services|offering service|offers? service|promosi|penyedia jasa|jasa saya|open for work|open commission|open for project|open for hire|open order|open project|menerima order|terima order|menerima proyek|terima proyek|menerima pekerjaan|terima pekerjaan|menerima project|siap mengerjakan|available for freelance|hire me)\b/i;
 
 const DISCUSSION_GOAL_PATTERN =
-  /\b(diskusi|diskursus|opini|pendapat|bahas|membahas|trend|tren|berita|news|info tentang|apa itu|how to|tips|tanya|bertanya|sharing|berbagi|pengalaman|review|ulasan|perbandingan|versus)\b/i;
+  /\b(diskusi|diskursus|opini|pendapat|bahas|membahas|trend|tren|berita|news|info tentang|apa itu|how to|tips|tanya|bertanya|tanya dong|sharing|berbagi|pengalaman|review|ulasan|perbandingan|versus|worth it|mending|saran|recommend|curhat)\b/i;
 
 const JOB_POSTING_PATTERN =
-  /\b(?:hiring|now hiring|we are hiring|job opening|open position|open role|lowongan|loker|vacancy|vacancies|recruitment|rekrutmen|dibutuhkan|dicari|kirim cv|send (?:your )?cv|apply now|apply via|join our team)\b/i;
+  /\b(?:hiring|now hiring|we are hiring|we'?re hiring|job opening|open position|open role|lowongan|loker|vacancy|vacancies|recruitment|rekrutmen|dibutuhkan|dicari|kirim cv|send (?:your )?cv|apply now|apply via|join our team)\b/i;
 
 const OFFERING_SERVICE_PATTERN =
-  /\b(?:open for (?:work|project|projects|commission)|open commission|hire me|dm me for|saya (?:buka )?jasa|kami (?:buka )?jasa|menyediakan jasa|menerima jasa|terima jasa|we build (?:websites|web apps|apps)|i build (?:websites|web apps|apps)|freelance (?:web|website|developer|designer) available)\b/i;
+  /\b(?:open for (?:work|project|projects|commission)|open commission|open project|hire me|dm me for|saya (?:buka )?jasa|kami (?:buka )?jasa|menyediakan jasa|menerima jasa|terima jasa|menerima (?:proyek|project|order)|we build (?:websites|web apps|apps)|i build (?:websites|web apps|apps)|freelance (?:web|website|developer|designer) available|available for (?:freelance|projects))\b/i;
 
 const NEEDS_SERVICE_PATTERN =
-  /\b(?:butuh|membutuhkan|need|needs|looking for|cari|mencari|want|ingin|pengen|who can help|anyone know|recommend(?:ation|ations)?|rekomendasi|butuh bantuan)\b/i;
+  /\b(?:butuh|membutuhkan|need|needs|we need|i need|looking for(?: a| an)?|cari|mencari|want|ingin|pengen|pingin|who can help|anyone know|recommend(?:ation|ations)?|rekomendasi|butuh bantuan|butuh freelancer|need freelancer|mencari jasa|help me build|bantu buat|butuh orang|cari orang|minta rekomendasi)\b/i;
 
 const DISCOURSE_PATTERN =
   /^(?:diskusi|apakah|menurut|pendapat|opini|hot take|bahas|membahas|info tentang)\b/i;
@@ -193,9 +193,12 @@ const WEBSITE_TERMS = [
   "web site",
   "situs",
   "situs web",
+  "situs online",
   "webapp",
   "web app",
   "aplikasi",
+  "aplikasi mobile",
+  "mobile app",
   "sistem",
   "aplikasi web",
   "web application",
@@ -207,14 +210,32 @@ const WEBSITE_TERMS = [
   "toko online",
   "toko daring",
   "olshop",
+  "marketplace",
   "ecommerce",
   "e-commerce",
   "company profile",
   "profil perusahaan",
+  "website perusahaan",
+  "company website",
+  "web perusahaan",
+  "web profil",
   "wordpress",
   "shopify",
   "web design",
   "desain web",
+  "web development",
+  "pengembangan web",
+  "pembuatan website",
+  "jasa pembuatan website",
+  "jasa website",
+  "bikin website",
+  "bikinin website",
+  "buat website",
+  "platform",
+  "dashboard",
+  "booking",
+  "reservasi",
+  "payment gateway",
 ];
 
 const DEVELOPER_TERMS = [
@@ -234,6 +255,17 @@ const DEVELOPER_TERMS = [
   "full-stack",
   "software engineer",
   "software developer",
+  "software house",
+  "mobile developer",
+  "app developer",
+  "react developer",
+  "nextjs developer",
+  "laravel developer",
+  "agensi web",
+  "web agency",
+  "digital agency",
+  "freelancer web",
+  "web freelancer",
   "website",
   "situs",
   "web app",
@@ -248,12 +280,26 @@ const TOPIC_SYNONYMS: Record<string, string[]> = {
   design: ["desain"],
   situs: ["site", "website"],
   site: ["situs", "website"],
-  website: ["situs"],
+  website: ["situs", "web"],
+  web: ["website", "situs"],
   toko: ["store", "shop"],
   store: ["toko"],
   shop: ["toko"],
-  aplikasi: ["application"],
+  usaha: ["business", "umkm"],
+  bisnis: ["business"],
+  business: ["bisnis", "usaha"],
+  perusahaan: ["company"],
+  company: ["perusahaan"],
+  produk: ["product"],
+  product: ["produk"],
+  layanan: ["service", "services"],
+  service: ["layanan", "jasa"],
+  services: ["layanan", "jasa"],
+  aplikasi: ["application", "app"],
+  app: ["aplikasi"],
   application: ["aplikasi"],
+  sistem: ["system"],
+  system: ["sistem"],
   pengembang: ["developer"],
   developer: ["pengembang"],
   pemrogram: ["programmer"],
@@ -262,26 +308,58 @@ const TOPIC_SYNONYMS: Record<string, string[]> = {
   marketing: ["pemasaran"],
   konten: ["content"],
   content: ["konten"],
-  foto: ["photo", "fotografi"],
+  iklan: ["ads", "advertising"],
+  review: ["ulasan"],
+  ulasan: ["review"],
+  harga: ["price", "pricing"],
+  price: ["harga"],
+  foto: ["photo", "fotografi", "photography"],
   photo: ["foto"],
+  fotografi: ["photography"],
   kafe: ["cafe", "coffee shop"],
   cafe: ["kafe"],
   restoran: ["restaurant"],
   restaurant: ["restoran"],
+  kue: ["cake", "bakery"],
+  bakery: ["kue", "toko kue"],
+  kuliner: ["culinary", "food"],
+  makanan: ["food"],
+  minuman: ["drink", "beverage"],
   pernikahan: ["wedding"],
   wedding: ["pernikahan"],
   fashion: ["fesyen"],
   fesyen: ["fashion"],
+  baju: ["clothing", "apparel"],
+  sepatu: ["shoes"],
+  mebel: ["furniture"],
   properti: ["property"],
   property: ["properti"],
+  rumah: ["house", "home"],
   pendidikan: ["education"],
   education: ["pendidikan"],
+  kursus: ["course"],
+  sekolah: ["school"],
+  kampus: ["campus", "university"],
   kesehatan: ["health"],
   health: ["kesehatan"],
-  kuliner: ["culinary"],
+  klinik: ["clinic"],
+  dokter: ["doctor"],
+  apotek: ["pharmacy"],
+  bengkel: ["workshop"],
+  laundry: ["laundry"],
+  katering: ["catering"],
   wisata: ["travel", "tourism"],
   travel: ["wisata"],
   tourism: ["wisata"],
+  hotel: ["penginapan"],
+  acara: ["event"],
+  event: ["acara"],
+  undangan: ["invitation"],
+  invitation: ["undangan"],
+  grafis: ["graphics"],
+  logo: ["logo", "branding"],
+  video: ["video"],
+  musik: ["music"],
 };
 
 /** Directional Indonesian-to-English topic words for natural English queries. */
@@ -315,6 +393,43 @@ const INDONESIAN_TOPIC_TO_ENGLISH: Record<string, string> = {
   musik: "music",
   acara: "event",
   undangan: "invitation",
+  kue: "cake",
+  bakery: "bakery",
+  kuliner: "culinary",
+  makanan: "food",
+  minuman: "beverage",
+  baju: "clothing",
+  sepatu: "shoes",
+  mebel: "furniture",
+  rumah: "house",
+  apartemen: "apartment",
+  tanah: "land",
+  perusahaan: "company",
+  karyawan: "employee",
+  kandidat: "candidate",
+  lowongan: "job vacancy",
+  loker: "job vacancy",
+  jasa: "services",
+  proyek: "project",
+  pekerjaan: "job",
+  penginapan: "hotel",
+  perjalanan: "travel",
+  tiket: "ticket",
+  kendaraan: "vehicle",
+  mobil: "car",
+  motor: "motorcycle",
+  elektronik: "electronics",
+  gadget: "gadget",
+  game: "game",
+  edukasi: "education",
+  pelatihan: "training",
+  komunitas: "community",
+  organisasi: "organization",
+  sponsor: "sponsor",
+  donasi: "donation",
+  laporan: "report",
+  analitik: "analytics",
+  otomatisasi: "automation",
 };
 
 const TOPIC_ENGLISH_PHRASES: Record<string, string> = {
@@ -322,9 +437,20 @@ const TOPIC_ENGLISH_PHRASES: Record<string, string> = {
   "desain grafis": "graphic design",
   "desain web": "web design",
   "aplikasi web": "web application",
+  "aplikasi mobile": "mobile app",
   "toko online": "online store",
   "situs web": "website",
+  "situs online": "online site",
   "profil perusahaan": "company profile",
+  "jasa website": "website services",
+  "jasa pembuatan website": "website development services",
+  "pembuatan website": "website development",
+  "pengembang web": "web developer",
+  "agensi web": "web agency",
+  "jasa desain": "design services",
+  "toko kue": "bakery",
+  "rumah makan": "restaurant",
+  "social media": "social media",
 };
 
 function englishTopicVariant(topic: string): string {
@@ -346,10 +472,10 @@ function englishTopicVariant(topic: string): string {
 }
 
 const INDONESIAN_QUERY_MARKER =
-  /\b(butuh|membutuhkan|jasa|bikin|bikinin|buat|pembuatan|cari|mencari|lowongan|loker|dibutuhkan|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|karyawan|kandidat|proyek|pekerjaan|kue|warung|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring|e-commerce)\b/i;
+  /\b(butuh|membutuhkan|perlu|jasa|bikin|bikinin|buat|buatin|pembuatan|cari|mencari|carikan|lowongan|loker|dibutuhkan|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|rekomendasiin|karyawan|kandidat|proyek|pekerjaan|kue|warung|umkm|ukm|usaha|bisnis|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring|e-commerce|online|murah|cepat|profesional|terpercaya|berkualitas|siap|bantu|tolong|minta|ingin|mau|pengen|pingin|sedang|lagi|orang|para|bisa|tidak|belum|sudah|dari|dan|atau|di|ke|saya|aku|kami|kita|adalah|untuk|dengan|kalau|jika|biar|supaya)\b/i;
 
 const INDONESIAN_GOAL_MARKER =
-  /\b(saya|aku|kami|kita|ingin|mau|pengen|pingin|cari|mencari|butuh|membutuhkan|yang|untuk|dengan|aplikasi|desain|pembuatan|jasa|bisnis|usaha|pelanggan|klien|lowongan|loker|dibutuhkan|toko|situs|buat|bikin|dan|atau|dari|ke|di|para|orang|sedang|lagi|kue|warung|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|masakan|laman|olshop)\b/i;
+  /\b(saya|aku|kami|kita|ingin|mau|pengen|pingin|cari|mencari|butuh|membutuhkan|perlu|yang|untuk|dengan|aplikasi|desain|pembuatan|jasa|bisnis|usaha|pelanggan|klien|lowongan|loker|dibutuhkan|toko|situs|buat|bikin|dan|atau|dari|ke|di|para|orang|sedang|lagi|kue|warung|umkm|ukm|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|masakan|laman|olshop|online|murah|cepat|profesional|terpercaya|berkualitas|rekomendasi|sarankan|saran|minta|tolong|bantu|bisa|tidak|belum|sudah|kalau|jika|biar|supaya|karyawan|kandidat|proyek|pekerjaan|perusahaan|layanan|produk|usaha|bisnis)\b/i;
 
 export function hasIndonesianQuery(query: string): boolean {
   return INDONESIAN_QUERY_MARKER.test(query);
@@ -408,7 +534,30 @@ function cleanQueries(
 }
 
 function userTopicKeywords(keywords: readonly string[] | undefined): string[] {
-  return cleanKeywords(keywords ?? [], 5);
+  return cleanKeywords(keywords ?? [], 10);
+}
+
+function rotateListDeterministically<T>(
+  items: readonly T[],
+  rotationSeed: number | undefined,
+  salt = 0,
+): T[] {
+  if (items.length <= 1) return [...items];
+  if (rotationSeed === undefined || !Number.isFinite(rotationSeed)) {
+    return [...items];
+  }
+  const seed = Math.trunc(rotationSeed) + salt;
+  const shift = ((seed % items.length) + items.length) % items.length;
+  if (shift === 0) return [...items];
+  return [...items.slice(shift), ...items.slice(0, shift)];
+}
+
+/** Rotates a final query list deterministically for seeded scheduled runs. */
+export function rotateQueriesDeterministically(
+  queries: readonly string[],
+  rotationSeed: number | undefined,
+): string[] {
+  return rotateListDeterministically(queries, rotationSeed, 0);
 }
 
 function extractGenericTopic(
@@ -441,17 +590,20 @@ function selectCandidateQueries(
     language: SearchPostLanguage;
     maxQueries: number;
     preferIndonesian: boolean;
+    rotationSeed?: number;
   },
 ): string[] {
-  const { language, maxQueries, preferIndonesian } = options;
-  if (language === "id") return pair.id;
-  if (language === "en") return pair.en;
-  if (maxQueries <= 1) return preferIndonesian ? pair.id : pair.en;
+  const { language, maxQueries, preferIndonesian, rotationSeed } = options;
+  const id = rotateListDeterministically(pair.id, rotationSeed, 0);
+  const en = rotateListDeterministically(pair.en, rotationSeed, 1);
+  if (language === "id") return id.slice(0, maxQueries);
+  if (language === "en") return en.slice(0, maxQueries);
+  if (maxQueries <= 1) return preferIndonesian ? id.slice(0, 1) : en.slice(0, 1);
   const result: string[] = [];
-  const max = Math.max(pair.id.length, pair.en.length);
+  const max = Math.max(id.length, en.length);
   for (let index = 0; index < max && result.length < maxQueries; index += 1) {
-    const first = preferIndonesian ? pair.id[index] : pair.en[index];
-    const second = preferIndonesian ? pair.en[index] : pair.id[index];
+    const first = preferIndonesian ? id[index] : en[index];
+    const second = preferIndonesian ? en[index] : id[index];
     if (first) result.push(first);
     if (result.length < maxQueries && second) result.push(second);
   }
@@ -468,6 +620,7 @@ export function planSearchWithRules(input: {
   keywords?: readonly string[];
   maxQueries: number;
   language?: SearchPostLanguage;
+  rotationSeed?: number;
 }): SearchPlan {
   const maxQueries = Math.max(1, Math.floor(input.maxQueries));
   const language = input.language ?? "all";
@@ -534,6 +687,13 @@ export function planSearchWithRules(input: {
           "dibutuhkan web developer",
           "lowongan website",
           "loker website",
+          "butuh web developer",
+          "dicari web developer",
+          "lowongan pembuatan website",
+          "lowongan frontend developer",
+          "lowongan fullstack developer",
+          "cari kandidat web developer",
+          "open recruitment web developer",
         ],
         en: [
           "hiring web developer",
@@ -541,6 +701,13 @@ export function planSearchWithRules(input: {
           "website developer needed",
           "web developer job",
           "need a web developer",
+          "we are hiring web developer",
+          "looking for web developer",
+          "web developer wanted",
+          "frontend developer job",
+          "fullstack developer needed",
+          "remote web developer job",
+          "open web developer position",
         ],
       };
     } else if (genericTopic) {
@@ -549,11 +716,19 @@ export function planSearchWithRules(input: {
           `lowongan ${genericTopic}`,
           `loker ${genericTopic}`,
           `dibutuhkan ${genericTopic}`,
+          `butuh ${genericTopic}`,
+          `dicari ${genericTopic}`,
+          `cari kandidat ${genericTopic}`,
+          `lowongan kerja ${genericTopic}`,
         ],
         en: [
           `hiring ${englishGenericTopic}`,
           `we are hiring ${englishGenericTopic}`,
           `${englishGenericTopic} job`,
+          `${englishGenericTopic} hiring`,
+          `looking for ${englishGenericTopic}`,
+          `${englishGenericTopic} wanted`,
+          `${englishGenericTopic} position`,
         ],
       };
     } else {
@@ -571,6 +746,13 @@ export function planSearchWithRules(input: {
           "jasa bikin website",
           "bikin website",
           "open jasa website",
+          "terima jasa website",
+          "jasa web design",
+          "jasa landing page",
+          "jasa toko online",
+          "jasa develop website",
+          "website development services",
+          "pembuatan website",
         ],
         en: [
           "web design services",
@@ -578,6 +760,13 @@ export function planSearchWithRules(input: {
           "open for website projects",
           "freelance web developer",
           "hire me web developer",
+          "website development services",
+          "custom website builder",
+          "open commission website",
+          "landing page designer",
+          "ecommerce store developer",
+          "ecommerce website services",
+          "website designer available",
         ],
       };
     } else if (genericTopic) {
@@ -587,12 +776,20 @@ export function planSearchWithRules(input: {
           `terima jasa ${genericTopic}`,
           `open jasa ${genericTopic}`,
           `jasa pembuatan ${genericTopic}`,
+          `jasa ${genericTopic} murah`,
+          `bikin ${genericTopic}`,
+          `pembuatan ${genericTopic}`,
+          `layanan ${genericTopic}`,
         ],
         en: [
           `open for ${englishGenericTopic}`,
           `${englishGenericTopic} services`,
           `freelance ${englishGenericTopic}`,
           `hire me ${englishGenericTopic}`,
+          `${englishGenericTopic} designer`,
+          `${englishGenericTopic} services available`,
+          `do you need ${englishGenericTopic}`,
+          `${englishGenericTopic} commission open`,
         ],
       };
     } else {
@@ -614,11 +811,17 @@ export function planSearchWithRules(input: {
           `diskusi ${genericTopic}`,
           `bahas ${genericTopic}`,
           `rekomendasi ${genericTopic}`,
+          `tanya ${genericTopic}`,
+          `pengalaman ${genericTopic}`,
+          `tips ${genericTopic}`,
         ],
         en: [
           `${englishGenericTopic} discussion`,
           `recommendations for ${englishGenericTopic}`,
           `${englishGenericTopic} opinions`,
+          `tips for ${englishGenericTopic}`,
+          `${englishGenericTopic} experience`,
+          `anyone recommend ${englishGenericTopic}`,
         ],
       };
     } else {
@@ -637,6 +840,13 @@ export function planSearchWithRules(input: {
           "e-commerce",
           "jasa bikin website",
           "jasa website",
+          "butuh website",
+          "cari jasa website",
+          "buat website",
+          "jasa pembuatan website",
+          "website toko online",
+          "butuh jasa website",
+          "cari web developer",
         ],
         en: [
           "need a website",
@@ -644,6 +854,13 @@ export function planSearchWithRules(input: {
           "looking for web developer",
           "need a web developer",
           "web developer",
+          "website developer needed",
+          "need website for business",
+          "looking for website developer",
+          "custom website needed",
+          "build a website",
+          "need a landing page",
+          "looking for web designer",
         ],
       };
     } else if (hasDeveloperTopic) {
@@ -654,6 +871,11 @@ export function planSearchWithRules(input: {
           "jasa web developer",
           "cari developer website",
           "butuh developer aplikasi",
+          "butuh programmer",
+          "cari programmer website",
+          "jasa pembuatan aplikasi",
+          "butuh frontend developer",
+          "cari fullstack developer",
         ],
         en: [
           "looking for web developer",
@@ -661,6 +883,11 @@ export function planSearchWithRules(input: {
           "need a website",
           "need a web app",
           "web developer",
+          "hire web developer",
+          "looking for website developer",
+          "need a programmer",
+          "frontend developer needed",
+          "fullstack developer needed",
         ],
       };
     } else if (genericTopic) {
@@ -670,11 +897,20 @@ export function planSearchWithRules(input: {
           `cari ${genericTopic}`,
           `jasa ${genericTopic}`,
           `jasa pembuatan ${genericTopic}`,
+          `butuh jasa ${genericTopic}`,
+          `cari jasa ${genericTopic}`,
+          `rekomendasi ${genericTopic}`,
+          `bikin ${genericTopic}`,
         ],
         en: [
           `need ${englishGenericTopic}`,
           `looking for ${englishGenericTopic}`,
           `${englishGenericTopic} services`,
+          `need a ${englishGenericTopic}`,
+          `hire ${englishGenericTopic}`,
+          `${englishGenericTopic} needed`,
+          `${englishGenericTopic} recommendation`,
+          `anyone know ${englishGenericTopic}`,
         ],
       };
     } else {
@@ -699,6 +935,7 @@ export function planSearchWithRules(input: {
     language,
     maxQueries,
     preferIndonesian: isLikelyIndonesianGoal(goal),
+    rotationSeed: input.rotationSeed,
   });
   const queries = cleanQueries(candidates, maxQueries, keywords);
   if (queries.length === 0) {

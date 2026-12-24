@@ -135,6 +135,31 @@ describe("search validation", () => {
     );
   });
 
+  it("accepts and trims an opaque pagination cursor", () => {
+    const parsed = searchSchema.parse({
+      keywords: ["website"],
+      source: "demo",
+      cursor: " 150 ",
+    });
+    assert.equal(parsed.cursor, "150");
+    assert.equal(
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "demo",
+        cursor: "   ",
+      }).cursor,
+      undefined,
+    );
+    assert.equal(
+      searchSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        cursor: "x".repeat(501),
+      }).success,
+      false,
+    );
+  });
+
   it("rejects unknown filter keys as unsupported filters", () => {
     const parsed = searchSchema.safeParse({
       keywords: ["website"],

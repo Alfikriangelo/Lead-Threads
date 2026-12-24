@@ -47,11 +47,15 @@ hardening, and the fail-closed third-party connector adapter).
   and topic signals. Generated queries and include/exclude criteria mix
   Indonesian and English phrasings even when the goal is written in one
   language, so Indonesian posts are not drowned out by English-only queries.
-  An optional post language filter limits results to Indonesian, English, or
-  all languages; when Indonesian or English is selected, the planner returns
-  queries in that language. Natural buyer phrasings for website and web app
-  requests (for example "bikinin website", "webapp", "jasa bikin website",
-  "need a website", "need a web app") are included so live Threads search finds
+  Plans now produce up to 10 query variations (default `SEARCH_MAX_KEYWORDS`
+  is 10), with a larger query pool in the rules planner so hourly runs can
+  rotate through fresh phrasings. An optional post language filter limits
+  results to Indonesian, English, or all languages; when Indonesian or English
+  is selected, the planner returns queries in that language. Natural buyer and
+  hiring phrasings for website, web app, mobile app, e-commerce, design, and
+  general service requests (for example "bikinin website", "webapp", "jasa
+  bikin website", "butuh website", "need a website", "need a web app",
+  "aplikasi mobile", "mobile app") are included so live Threads search finds
   those posts rather than only noise.
   Optional topic keywords keep the search focused. If the AI planner is
   unavailable or returns invalid output, a deterministic rules planner with the
@@ -67,9 +71,11 @@ hardening, and the fail-closed third-party connector adapter).
   category or multiple selected categories, partial-result and per-post AI
   failure states, source diagnostics, and saved search history including
   empty, partial, failed, and rate-limited runs. A search fetches a larger
-  connector candidate pool (up to 100) before filtering previously seen and
-  learned-suppressed posts, so limits up to 50 still return up to 50 fresh
-  matches when enough exist.
+  connector candidate pool (up to 300, three times the requested limit) before
+  filtering previously seen and learned-suppressed posts, so limits up to 50
+  still return up to 50 fresh matches when enough exist. Sources with cursor
+  pagination expose a Load more results button that fetches the next page
+  without skipping unconsumed fresh candidates.
 - **Lead management.** Save leads from search results or manual import,
   statuses (New, Qualified, Contacted, Converted, Not Interested), notes,
   filters including source, pagination, lead deletion, and re-analysis of a
@@ -92,7 +98,11 @@ hardening, and the fail-closed third-party connector adapter).
   auto-send of replies to matching leads. The same saved goal sentence is used
   for every hourly search, and auto-send only targets posts found by scheduled
   searches for that current goal (or keyword set when no goal is set), so
-  changing the goal never sends to older-goal posts. Relevant analyzed posts are
+  changing the goal never sends to older-goal posts. Each hourly scheduled run
+  rotates the planner query choices deterministically using the current hour as
+  a seed, so repeated runs explore fresh phrasings while still using the same
+  saved goal sentence. Scheduled goal searches keep strict plan filtering so
+  auto-send only sees matching posts. Relevant analyzed posts are
   saved as leads automatically, and auto-send publishes from the connected
   Threads account to their post owners only for eligible live posts, up to the
   configured per-run cap. The last run timestamp, status, fetched/replied
@@ -222,13 +232,13 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
 | `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.8-27b` | Comma-separated fallback models tried in order when the primary model is rate-limited or fails; set empty to disable model fallback |
 | `AI_REQUEST_TIMEOUT_MS` | `30000` | Per-request AI timeout in milliseconds, clamped from 1000 to 120000 |
-| `AI_ANALYSIS_CAP_PER_SEARCH` | `10` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
+| `AI_ANALYSIS_CAP_PER_SEARCH` | `25` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
 | `AI_REQUESTS_PER_MIN` | `10` | Client-side AI request budget per minute, clamped from 1 to 120 |
 | `AI_TOKEN_BUDGET_PER_MIN` | `7000` | Client-side estimated token budget per minute, clamped from 500 to 200000 |
 | `AI_MIN_REQUEST_INTERVAL_MS` | `6000` | Minimum delay between AI requests in milliseconds, clamped from 0 to 60000 |
 | `AI_RETRY_BASE_DELAY_MS` | `500` | Base delay for 429 exponential backoff in milliseconds, clamped from 0 to 10000 |
 | `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When AI inference fails (rate limit, provider error, timeout, or invalid response), fall back to the labeled local heuristic so every post keeps a relevant/not-relevant classification. Set `false` to return errors so failed analyses stay retryable |
-| `SEARCH_MAX_KEYWORDS` | `5` | Maximum keywords per search, clamped from 1 to 20 |
+| `SEARCH_MAX_KEYWORDS` | `10` | Maximum keywords and generated goal queries per search, clamped from 1 to 20 |
 | `SEARCH_MAX_RESULTS` | `50` | Maximum result limit per search, clamped from 1 to 100 |
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
 | `THREADS_APP_ID`, `THREADS_APP_SECRET` | empty | Optional Meta Threads API OAuth app credentials; used only when `THREADS_META_API_ENABLED=true` and all credentials are present |
@@ -388,8 +398,9 @@ calibration against a manually reviewed evaluation set.
 
 - `POST /api/search` accepts a natural-language `goal`, `keywords[]` (or the
   legacy `keyword`), `source`, `limit`, `analyze`, optional `language`
-  (`"all"` default, `"id"` for Indonesian, or `"en"` for English), and
-  optional `dateFrom`, `dateTo`, `category`, `analysisStatus`. At least one of
+  (`"all"` default, `"id"` for Indonesian, or `"en"` for English), optional
+  `cursor` for cursor pagination, and optional `dateFrom`, `dateTo`,
+  `category`, `analysisStatus`. At least one of
   `goal` or keywords is required. Unknown filter keys return 422
   `UNSUPPORTED_FILTER`.
 - Post language filtering uses a deterministic Indonesian/English marker
@@ -398,10 +409,18 @@ calibration against a manually reviewed evaluation set.
   fetch extra candidates locally before trimming to `limit`, and posts without
   enough language signals are excluded when a specific language is selected.
   The selected language is stored in `search_history.parameters` and shown in
-  search results and history.
+  search results and history. The live Ckelepel connector enables package query
+  expansion (`expand: true`) and tries strict matching first, then falls back
+  to loose matching (`strict: false`) only when strict results are too few to
+  fill the requested page; both batches are merged before dedupe and slicing,
+  and AI relevance filtering still runs afterward.
 - Goal searches always run AI analysis. The planner receives the goal and any
-  topic keywords and returns up to `SEARCH_MAX_KEYWORDS` connector queries and
-  match criteria (author intents, include/exclude keywords, relevance).
+  topic keywords and returns up to `SEARCH_MAX_KEYWORDS` (default 10) connector
+  queries and match criteria (author intents, include/exclude keywords,
+  relevance), including bilingual Indonesian and English synonyms for services,
+  apps, commerce, design, and hiring. Scheduled runs pass a deterministic hourly
+  rotation seed so the planner varies its query choices; manual searches stay
+  deterministic.
   Groq is used when configured; invalid output, provider errors, or a missing
   key fall back to the deterministic rules planner. Both planners mix
   Indonesian and English query phrasings and include bilingual synonyms even
@@ -419,10 +438,17 @@ calibration against a manually reviewed evaluation set.
   before `post_intent` existed infer it from category and content. Pending and
   failed analyses stay visible while processing and can be retried; skipped
   posts never satisfy an active goal plan. Goal criteria combine with the
-  category and relevance filters.
+  category and relevance filters. Manual goal searches keep all analyzed posts
+  visible for review (looser goal filtering), while scheduled goal searches
+  apply the plan criteria strictly so auto-send only targets matching posts.
 - When only keywords are given, no planner runs and behavior is unchanged.
 - Default limit is `min(20, SEARCH_MAX_RESULTS)`; requests above
-  `SEARCH_MAX_RESULTS` fail validation.
+  `SEARCH_MAX_RESULTS` fail validation. Connector candidate fetches are capped
+  at 300 posts. When a source supports pagination, the response includes
+  `nextCursor` and `hasMore`; passing that cursor back returns the next fresh
+  page while advancing from consumed candidates rather than the full fetched
+  batch. Sources without pagination reject a cursor with 422
+  `UNSUPPORTED_FILTER`.
 - Posts returned by a search are marked as seen for that user and source and
   are never returned again by later searches, even after the history entry is
   deleted. Duplicate connector results in one batch are also collapsed before
@@ -447,8 +473,11 @@ calibration against a manually reviewed evaluation set.
   page no longer leaves past searches stuck on `Analyzing...`. Legacy queued
   rows with no pending results (or with analysis disabled) are finalized to
   their real `completed`/`empty` status on the next pass.
-- Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 10). Posts
-  past the cap are returned as `skipped` with `ANALYSIS_LIMIT`.
+- Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 25). Before
+  queuing, candidates are prioritized by prefilter lead signal, matching plan
+  intents, include/exclude keywords, and engagement so the cap covers the most
+  promising posts first. Posts past the cap are returned as `skipped` with
+  `ANALYSIS_LIMIT`.
 - Successful analyses are reused per post and never overwritten by re-runs.
   Failed posts keep the stored post with `analysis: null`, a safe
   `analysisError` and `analysisErrorCode`, and the search status becomes
@@ -631,14 +660,18 @@ Important caveats before activation:
   no `LICENSE` file. Confirm license terms with the copyright holder before
   redistributing it or enabling live collection.
 - Only the verified export `searchThreads` in `src/index.js` is used, with
-  `{ limit, expand: false, strict: true }`. The adapter validates keywords,
-  limit, and date-range format, rejects cursor pagination or unknown options,
-  maps only normalized fields, rejects malformed records safely, deduplicates,
-  enforces a timeout, and never emits SQLite writes, cookies, tokens, proxies,
-  or credentials. Because the package has no native date filter, the adapter
-  fetches extra candidates when `dateFrom`/`dateTo` are set, filters normalized
-  posts by inclusive WIB publish date (posts without a usable timestamp are
-  excluded), and then applies the requested limit.
+  `{ limit, expand: true, strict: true }` first and a
+  `{ limit, expand: true, strict: false }` fallback when strict results are too
+  few to fill the requested page. The adapter validates keywords, limit, and
+  date-range format, supports numeric offset cursors up to the 300-candidate
+  cap, rejects unknown options, maps only normalized fields, rejects malformed
+  records safely, deduplicates strict and loose batches before slicing, enforces
+  a timeout, and never emits SQLite writes, cookies, tokens, proxies, or
+  credentials. Because the package has no native date or language filter, the
+  adapter fetches extra candidates when needed, filters normalized posts by
+  inclusive WIB publish date (posts without a usable timestamp are excluded)
+  and selected post language, and then applies the cursor offset and requested
+  limit.
 - The gate is fail-closed. `getCkelepelGate()` opens only when
   `THREADS_CKELEPEL_ENABLED=true`, `THREADS_CKELEPEL_AUTHORIZATION_STATUS=approved`,
   and `THREADS_CKELEPEL_REVIEW_REFERENCE` is non-empty. Otherwise the status is
@@ -747,7 +780,10 @@ gate fail-closed behavior and no-loader/package invocation, Ckelepel response
 normalization, malformed record diagnostics, deduplication, timeouts, demo
 store ownership and deletion, stored search history results, search
 orchestration partial failures, candidate-pool backfill up to the 50-result
-limit, goal planning and fallback, goal criteria matching, feedback learning,
+limit and 300-candidate pool, strict-first/loose-fallback connector behavior,
+numeric cursor pagination, goal planning with query rotation and expanded
+bilingual synonyms, goal criteria matching, analysis prioritization, feedback
+learning,
 hourly scheduler search/lead/auto-send behavior, schedule validation and cron
 authentication, and API error-code mapping. Live Supabase,
 Groq, and Threads smoke checks remain environment-dependent and require

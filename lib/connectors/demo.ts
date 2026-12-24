@@ -30,7 +30,7 @@ export class DemoConnector extends AuthorizedDataConnector {
   readonly capabilities: ConnectorCapabilities = {
     multiKeyword: true,
     dateFilters: true,
-    pagination: false,
+    pagination: true,
     requiresAccount: false,
     isLive: false,
     testData: true,
@@ -57,7 +57,19 @@ export class DemoConnector extends AuthorizedDataConnector {
       return { posts: [], hasMore: false };
     }
     const retrievedAt = new Date().toISOString();
-    const limit = Math.max(1, Math.min(input.limit || 20, 100));
+    let offset = 0;
+    if (input.cursor) {
+      const parsed = Number(input.cursor);
+      if (
+        !/^\d+$/.test(input.cursor.trim()) ||
+        !Number.isSafeInteger(parsed) ||
+        parsed < 0
+      ) {
+        return { posts: [], hasMore: false, note: "Invalid cursor." };
+      }
+      offset = parsed;
+    }
+    const limit = Math.max(1, Math.min(input.limit || 20, 300));
     const matched = DEMO_POSTS.filter((post) => {
       if (!input.keywords.some((keyword) => matchesKeyword(post, keyword))) {
         return false;
@@ -77,10 +89,12 @@ export class DemoConnector extends AuthorizedDataConnector {
         (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""),
       );
 
-    const posts = matched.slice(0, limit);
+    const posts = matched.slice(offset, offset + limit);
+    const hasMore = matched.length > offset + posts.length;
     return {
       posts,
-      hasMore: matched.length > posts.length,
+      hasMore,
+      ...(hasMore ? { nextCursor: String(offset + posts.length) } : {}),
       note: "Sample dataset for exploring the workspace. No live Threads data is used.",
     };
   }

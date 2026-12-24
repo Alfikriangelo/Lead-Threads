@@ -48,6 +48,7 @@ export async function POST(request: Request) {
       status: outcome.status,
       items: outcome.items,
       hasMore: outcome.hasMore,
+      nextCursor: outcome.nextCursor,
       note: outcome.note,
       diagnostics: outcome.diagnostics,
       history: outcome.history,

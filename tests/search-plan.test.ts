@@ -211,6 +211,72 @@ describe("goal search planner", () => {
     assert.equal(plan.queries.length, 3);
   });
 
+  it("generates an expanded query pool and caps default goal plans at ten variations", () => {
+    const plan = planSearchWithRules({
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 10,
+    });
+    assert.equal(plan.queries.length, 10);
+    assert.equal(new Set(plan.queries).size, 10);
+    assert.ok(plan.queries.some(hasIndonesianQuery));
+    assert.ok(plan.queries.some((query) => !hasIndonesianQuery(query)));
+    assert.ok(plan.queries.includes("need a website"));
+    assert.ok(plan.queries.includes("bikinin website"));
+  });
+
+  it("rotates scheduled query choices deterministically by hour seed", () => {
+    const base = {
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 10,
+    };
+    const first = planSearchWithRules({ ...base, rotationSeed: 100 });
+    const repeat = planSearchWithRules({ ...base, rotationSeed: 100 });
+    const next = planSearchWithRules({ ...base, rotationSeed: 101 });
+    assert.deepEqual(first.queries, repeat.queries);
+    assert.notDeepEqual(first.queries, next.queries);
+    assert.equal(first.queries.length, 10);
+    assert.equal(next.queries.length, 10);
+    assert.ok(first.queries.some(hasIndonesianQuery));
+    assert.ok(first.queries.some((query) => !hasIndonesianQuery(query)));
+
+    const indonesianA = planSearchWithRules({
+      goal: "saya ingin mencari orang yang butuh website",
+      maxQueries: 5,
+      language: "id",
+      rotationSeed: 10,
+    });
+    const indonesianB = planSearchWithRules({
+      goal: "saya ingin mencari orang yang butuh website",
+      maxQueries: 5,
+      language: "id",
+      rotationSeed: 11,
+    });
+    assert.ok(indonesianA.queries.every(hasIndonesianQuery));
+    assert.ok(indonesianB.queries.every(hasIndonesianQuery));
+    assert.notDeepEqual(indonesianA.queries, indonesianB.queries);
+  });
+
+  it("covers expanded Indonesian and English intent and topic synonyms", () => {
+    const websitePlan = planSearchWithRules({
+      goal: "cari pemilik toko kue yang butuh aplikasi mobile dan website",
+      maxQueries: 10,
+    });
+    assert.ok(websitePlan.criteria.includeKeywords.includes("aplikasi mobile"));
+    assert.ok(websitePlan.criteria.includeKeywords.includes("mobile app"));
+    assert.ok(websitePlan.queries.some((query) => /website/i.test(query)));
+    assert.ok(websitePlan.queries.some((query) => !hasIndonesianQuery(query)));
+
+    const topicPlan = planSearchWithRules({
+      goal: "cari pemilik yang butuh jasa desain",
+      keywords: ["toko kue"],
+      maxQueries: 10,
+    });
+    assert.ok(topicPlan.criteria.includeKeywords.includes("toko kue"));
+    assert.ok(topicPlan.criteria.includeKeywords.includes("cake"));
+    assert.ok(topicPlan.criteria.includeKeywords.includes("bakery"));
+    assert.ok(topicPlan.criteria.includeKeywords.includes("store"));
+  });
+
   it("normalizes and caps AI planner output", () => {
     const plan = normalizeRawSearchPlan(
       {
@@ -499,6 +565,52 @@ describe("AI planner with Groq fallback", () => {
     assert.equal(plan.queries.length, 4);
     assert.deepEqual(plan.criteria.intents, ["needs_service"]);
     assert.deepEqual(plan.criteria.includeKeywords, ["logo", "desain"]);
+  });
+
+  it("accepts up to ten AI-planned query variations", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    const queries = [
+      "need a website",
+      "looking for web developer",
+      "need a web app",
+      "website developer needed",
+      "need website for business",
+      "bikinin website",
+      "butuh website",
+      "jasa bikin website",
+      "jasa pembuatan website",
+      "buat website",
+    ];
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Buyers who need a website.",
+                  queries,
+                  criteria: {
+                    intents: ["needs_service"],
+                    include_keywords: ["website"],
+                    exclude_keywords: [],
+                    relevant_only: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    const plan = await planSearch(
+      { goal: "saya ingin mencari customer yang butuh website", maxQueries: 10 },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(plan.source, "ai");
+    assert.equal(plan.queries.length, 10);
+    assert.ok(plan.queries.some(hasIndonesianQuery));
+    assert.ok(plan.queries.some((query) => !hasIndonesianQuery(query)));
   });
 
   it("balances English-only Groq plans with Indonesian queries and criteria", async () => {

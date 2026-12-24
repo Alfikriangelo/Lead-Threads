@@ -309,6 +309,10 @@ export type SearchParameters = {
   dateTo?: string;
   category?: LeadCategory;
   analysisStatus?: AnalysisStatusFilter;
+  /** Opaque connector cursor used to request the next page of results. */
+  cursor?: string;
+  /** Cursor for the next page when the source reported more results. */
+  nextCursor?: string | null;
 };
 
 /** Optional post-language filter for search and goal planning. */

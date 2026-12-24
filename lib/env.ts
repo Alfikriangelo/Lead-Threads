@@ -187,12 +187,12 @@ function readPositiveInt(name: string, fallback: number, min: number, max: numbe
   return Math.min(max, Math.max(min, parsed));
 }
 
-export const DEFAULT_SEARCH_MAX_KEYWORDS = 5;
+export const DEFAULT_SEARCH_MAX_KEYWORDS = 10;
 export const DEFAULT_SEARCH_MAX_RESULTS = 50;
 /** Hard upper bound for a single connector candidate pool fetch. */
-export const MAX_SEARCH_CANDIDATE_LIMIT = 100;
+export const MAX_SEARCH_CANDIDATE_LIMIT = 300;
 export const DEFAULT_AI_REQUEST_TIMEOUT_MS = 30_000;
-export const DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH = 10;
+export const DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH = 25;
 export const DEFAULT_AI_TOKEN_BUDGET_PER_MIN = 7_000;
 export const DEFAULT_AI_REQUESTS_PER_MIN = 10;
 export const DEFAULT_AI_MIN_REQUEST_INTERVAL_MS = 6_000;
@@ -226,7 +226,7 @@ export function getSearchCandidateLimit(requestedLimit: number): number {
     : 1;
   return Math.min(
     MAX_SEARCH_CANDIDATE_LIMIT,
-    Math.max(safeLimit, safeLimit * 2),
+    Math.max(safeLimit, safeLimit * 3),
   );
 }
 

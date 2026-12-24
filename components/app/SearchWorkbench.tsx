@@ -59,6 +59,7 @@ type SearchResponse = {
   status: SearchStatus;
   items: SearchResultItem[];
   hasMore: boolean;
+  nextCursor?: string | null;
   note: string | null;
   diagnostics?: ConnectorDiagnostic[];
   history: SearchHistoryRecord;
@@ -112,7 +113,7 @@ export default function SearchWorkbench({
   sources,
   maxKeywords,
   maxResults,
-  aiAnalysisCap = 10,
+  aiAnalysisCap = 25,
 }: {
   initialKeyword: string;
   initialGoal: string;
@@ -704,6 +705,7 @@ export default function SearchWorkbench({
           initialHistory={outcome.history}
           initialItems={outcome.items}
           hasMore={outcome.hasMore}
+          nextCursor={outcome.nextCursor ?? outcome.history.parameters.nextCursor ?? null}
           note={outcome.note}
           diagnostics={outcome.diagnostics ?? []}
           analyze={outcome.history.parameters.analyze !== false}

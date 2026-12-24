@@ -59,6 +59,18 @@ type ProcessResponse = {
   done: boolean;
 };
 
+type SearchResponse = {
+  searchId: string;
+  source: SearchHistoryRecord["dataSource"];
+  status: SearchStatus;
+  items: SearchResultItem[];
+  hasMore: boolean;
+  nextCursor?: string | null;
+  note: string | null;
+  diagnostics?: ConnectorDiagnostic[];
+  history: SearchHistoryRecord;
+};
+
 export function itemAnalysisStatus(item: SearchResultItem): AnalysisStatus {
   return (
     item.analysisStatus ??
@@ -109,11 +121,12 @@ function isRetryableHistory(status: SearchStatus): boolean {
 export default function SearchResultsSection({
   initialHistory,
   initialItems,
-  hasMore = false,
-  note = null,
-  diagnostics = [],
+  hasMore: initialHasMore = false,
+  nextCursor: initialNextCursor = null,
+  note: initialNote = null,
+  diagnostics: initialDiagnostics = [],
   analyze = true,
-  aiAnalysisCap = 10,
+  aiAnalysisCap = 25,
   title = "Results",
   description = null,
   card = false,
@@ -121,6 +134,7 @@ export default function SearchResultsSection({
   initialHistory: SearchHistoryRecord;
   initialItems: SearchResultItem[];
   hasMore?: boolean;
+  nextCursor?: string | null;
   note?: string | null;
   diagnostics?: ConnectorDiagnostic[];
   analyze?: boolean;
@@ -134,12 +148,22 @@ export default function SearchResultsSection({
   const categoryFilterId = useId();
   const [history, setHistory] = useState(initialHistory);
   const [items, setItems] = useState(initialItems);
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [nextCursor, setNextCursor] = useState<string | null>(
+    initialNextCursor ?? initialHistory.parameters.nextCursor ?? null,
+  );
+  const [note, setNote] = useState<string | null>(initialNote);
+  const [diagnostics, setDiagnostics] = useState<ConnectorDiagnostic[]>(
+    initialDiagnostics,
+  );
   const [selectedCategories, setSelectedCategories] = useState<LeadCategory[]>(
     [],
   );
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [pollKey, setPollKey] = useState(0);
   const categoryCounts = countSearchResultCategories(items);
   const visibleItems = filterSearchResultsByCategories(
@@ -274,6 +298,52 @@ export default function SearchResultsSection({
     setPollKey((value) => value + 1);
   }
 
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    const params = history.parameters;
+    const payload: Record<string, unknown> = {
+      source: history.dataSource,
+      limit: params.limit ?? 20,
+      analyze: params.analyze !== false,
+      language: params.language ?? "all",
+      cursor: nextCursor,
+    };
+    if (params.goal) payload.goal = params.goal;
+    if (params.keywords && params.keywords.length > 0) {
+      payload.keywords = params.keywords;
+    }
+    if (params.dateFrom) payload.dateFrom = params.dateFrom;
+    if (params.dateTo) payload.dateTo = params.dateTo;
+    if (params.category) payload.category = params.category;
+    if (params.analysisStatus && params.analysisStatus !== "all") {
+      payload.analysisStatus = params.analysisStatus;
+    }
+    const result = await apiRequest<SearchResponse>("/api/search", {
+      method: "POST",
+      json: payload,
+    });
+    setLoadingMore(false);
+    if (!result.ok) {
+      setLoadMoreError(result.error.message);
+      return;
+    }
+    setHistory(result.data.history);
+    setItems(result.data.items);
+    setHasMore(Boolean(result.data.hasMore));
+    setNextCursor(
+      result.data.nextCursor ??
+        result.data.history.parameters.nextCursor ??
+        null,
+    );
+    setNote(result.data.note ?? null);
+    setDiagnostics(result.data.diagnostics ?? []);
+    setSelectedCategories([]);
+    setPollKey((value) => value + 1);
+    router.refresh();
+  }
+
   const limit = history.parameters.limit;
 
   return (
@@ -334,7 +404,9 @@ export default function SearchResultsSection({
         <p className="mt-1 text-xs leading-relaxed text-muted">
           {note}
           {hasMore
-            ? `${note ? " " : ""}More matching posts are available than the ${limit ?? "requested"} requested. Increase the result limit to see more.`
+            ? nextCursor
+              ? `${note ? " " : ""}More matching posts are available. Use Load more to fetch the next page.`
+              : `${note ? " " : ""}More matching posts are available than the ${limit ?? "requested"} requested. Increase the result limit to see more.`
             : ""}
         </p>
       ) : null}
@@ -542,6 +614,24 @@ export default function SearchResultsSection({
           ))}
         </ul>
       )}
+
+      {nextCursor && history.dataSource !== "manual" ? (
+        <div className="mt-4">
+          <button
+            type="button"
+            className={buttonSmall}
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+          >
+            {loadingMore ? "Loading more..." : "Load more results"}
+          </button>
+          {loadMoreError ? (
+            <p role="alert" className="mt-2 text-xs text-danger">
+              {loadMoreError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

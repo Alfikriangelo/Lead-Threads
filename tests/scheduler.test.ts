@@ -196,7 +196,7 @@ describe("hourly search scheduler", () => {
     assert.equal(first.schedulesFailed, 0);
     assert.equal(first.totalFetched, 3);
     assert.equal(first.totalReplied, 2);
-    assert.deepEqual(connector.requestedLimits, [6]);
+    assert.deepEqual(connector.requestedLimits, [9]);
     assert.equal(fetchCalls, 4);
 
     const history = await store.listSearchHistory(userId, 10, 0);
@@ -267,7 +267,7 @@ describe("hourly search scheduler", () => {
     assert.equal(third.totalReplied, 0);
     assert.equal(third.schedulesSucceeded, 1);
     assert.equal(fetchCalls, 6);
-    assert.deepEqual(connector.requestedLimits, [6, 6, 6]);
+    assert.deepEqual(connector.requestedLimits, [9, 9, 9]);
     const histories = await store.listSearchHistory(userId, 10, 0);
     assert.equal(histories.length, 3);
     assert.ok(histories.every((item) => item.parameters.schedule === true));
@@ -438,5 +438,10 @@ describe("hourly search scheduler", () => {
     assert.equal(historiesAfterRepeat.length, 3);
     assert.equal(historiesAfterRepeat[0].parameters.goal, newGoal);
     assert.equal(historiesAfterRepeat[0].parameters.schedule, true);
+    assert.notDeepEqual(
+      historiesAfterRepeat[0].parameters.plan?.queries,
+      historiesAfterRepeat[1].parameters.plan?.queries,
+      "hourly scheduled goal searches rotate query variations deterministically",
+    );
   });
 });

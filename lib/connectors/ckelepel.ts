@@ -283,7 +283,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
   readonly capabilities: ConnectorCapabilities = {
     multiKeyword: true,
     dateFilters: true,
-    pagination: false,
+    pagination: true,
     requiresAccount: false,
     isLive: true,
     testData: false,
@@ -407,11 +407,25 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         "The connector result limit is invalid.",
       );
     }
-    if (input.cursor) {
-      throw new ConnectorError(
-        "unsupported",
-        "The live Threads connector does not support cursor pagination.",
-      );
+    let cursorOffset = 0;
+    if (input.cursor !== undefined) {
+      if (
+        typeof input.cursor !== "string" ||
+        !/^\d+$/.test(input.cursor.trim()) ||
+        !Number.isSafeInteger(Number(input.cursor.trim()))
+      ) {
+        throw new ConnectorError(
+          "invalid_request",
+          "The connector cursor is invalid.",
+        );
+      }
+      cursorOffset = Number(input.cursor.trim());
+      if (cursorOffset < 0 || cursorOffset >= MAX_SEARCH_CANDIDATE_LIMIT) {
+        throw new ConnectorError(
+          "invalid_request",
+          "The connector cursor is out of range.",
+        );
+      }
     }
     if (
       (input.dateFrom && !isValidIsoDate(input.dateFrom)) ||
@@ -454,45 +468,80 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     );
     // The package has no server-side date or language filter, so fetch extra
     // candidates and filter them locally before applying the limit.
-    const fetchLimit =
+    const localFilterExtra =
       hasDateFilter || hasLanguageFilter
-        ? Math.min(100, Math.max(input.limit, input.limit * 3))
+        ? Math.max(input.limit, input.limit * 3)
         : input.limit;
-    let raw: unknown;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      raw = await Promise.race([
-        Promise.resolve().then(() =>
-          searchThreads(keywords, {
-            limit: fetchLimit,
-            expand: false,
-            strict: true,
+    const fetchLimit = Math.min(
+      MAX_SEARCH_CANDIDATE_LIMIT,
+      Math.max(cursorOffset + input.limit, cursorOffset + localFilterExtra),
+    );
+    const deadlineAt = Date.now() + this.timeoutMs;
+
+    const invokeSearch = async (strict: boolean): Promise<unknown> => {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        throw new ConnectorError(
+          "timeout",
+          "The third-party Threads connector took too long to respond.",
+        );
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          Promise.resolve().then(() =>
+            searchThreads(keywords, {
+              limit: fetchLimit,
+              expand: true,
+              strict,
+            }),
+          ),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(
+                new ConnectorError(
+                  "timeout",
+                  "The third-party Threads connector took too long to respond.",
+                ),
+              );
+            }, remainingMs);
           }),
-        ),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(
-              new ConnectorError(
-                "timeout",
-                "The third-party Threads connector took too long to respond.",
-              ),
-            );
-          }, this.timeoutMs);
-        }),
-      ]);
-    } catch (error) {
-      if (error instanceof ConnectorError) throw error;
-      throw new ConnectorError(
-        "provider_error",
-        "The third-party Threads connector could not complete the search.",
-      );
-    } finally {
-      if (timer) clearTimeout(timer);
+        ]);
+      } catch (error) {
+        if (error instanceof ConnectorError) throw error;
+        throw new ConnectorError(
+          "provider_error",
+          "The third-party Threads connector could not complete the search.",
+        );
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    const filterPosts = (posts: ConnectorPost[]): ConnectorPost[] =>
+      dedupeConnectorPosts(posts)
+        .posts.filter((post) =>
+          isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo),
+        )
+        .filter((post) => matchesPostLanguage(post.content, input.language));
+
+    // Strict matching protects precision, but when strict results are too few
+    // to fill the requested page, fall back to the package's looser matcher
+    // and merge both batches before dedupe/filtering. AI relevance filtering
+    // still runs afterwards in the search service.
+    const strictRaw = await invokeSearch(true);
+    const strictNormalized = normalizeCkelepelResults(strictRaw, retrievedAt);
+    const diagnostics = [...strictNormalized.diagnostics];
+    const strictFilteredCount = filterPosts(strictNormalized.posts).length;
+    const combinedPosts = [...strictNormalized.posts];
+    if (strictFilteredCount < cursorOffset + input.limit) {
+      const looseRaw = await invokeSearch(false);
+      const looseNormalized = normalizeCkelepelResults(looseRaw, retrievedAt);
+      diagnostics.push(...looseNormalized.diagnostics);
+      combinedPosts.push(...looseNormalized.posts);
     }
 
-    const normalized = normalizeCkelepelResults(raw, retrievedAt);
-    const deduped = dedupeConnectorPosts(normalized.posts);
-    const diagnostics = [...normalized.diagnostics];
+    const deduped = dedupeConnectorPosts(combinedPosts);
     if (deduped.duplicates > 0) {
       diagnostics.push({
         code: "duplicate_record",
@@ -505,10 +554,17 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     const languageFiltered = dateFiltered.filter((post) =>
       matchesPostLanguage(post.content, input.language),
     );
-    const posts = languageFiltered.slice(0, input.limit);
+    const posts = languageFiltered.slice(
+      cursorOffset,
+      cursorOffset + input.limit,
+    );
+    const hasMore = languageFiltered.length > cursorOffset + posts.length;
     return {
       posts,
-      hasMore: languageFiltered.length > posts.length,
+      hasMore,
+      ...(hasMore
+        ? { nextCursor: String(cursorOffset + posts.length) }
+        : {}),
       diagnostics: diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
       note:
         posts.length === 0

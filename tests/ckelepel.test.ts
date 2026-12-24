@@ -211,7 +211,11 @@ describe("Ckelepel connector gating", () => {
     );
     await expectCode(
       { keywords: ["website"], limit: 10, cursor: "abc" },
-      "unsupported",
+      "invalid_request",
+    );
+    await expectCode(
+      { keywords: ["website"], limit: 10, cursor: "300" },
+      "invalid_request",
     );
     assert.equal(loaderCalls, 0);
   });
@@ -264,13 +268,15 @@ describe("Ckelepel connector gating", () => {
     });
     assert.deepEqual(calls[0], {
       query: ["website"],
-      options: { limit: 3, expand: false, strict: true },
+      options: { limit: 3, expand: true, strict: true },
     });
+    assert.equal(calls.length, 1, "enough strict results must skip loose fallback");
     assert.deepEqual(
       indonesian.posts.map((post) => post.externalPostId),
       ["id-1"],
     );
     assert.equal(indonesian.hasMore, true);
+    assert.equal(indonesian.nextCursor, "1");
 
     const english = await connector.search({
       keywords: ["website"],
@@ -279,7 +285,11 @@ describe("Ckelepel connector gating", () => {
     });
     assert.deepEqual(calls[1], {
       query: ["website"],
-      options: { limit: 15, expand: false, strict: true },
+      options: { limit: 15, expand: true, strict: true },
+    });
+    assert.deepEqual(calls[2], {
+      query: ["website"],
+      options: { limit: 15, expand: true, strict: false },
     });
     assert.deepEqual(
       english.posts.map((post) => post.externalPostId),
@@ -337,7 +347,11 @@ describe("Ckelepel connector gating", () => {
     assert.deepEqual(calls, [
       {
         query: ["website"],
-        options: { limit: 15, expand: false, strict: true },
+        options: { limit: 15, expand: true, strict: true },
+      },
+      {
+        query: ["website"],
+        options: { limit: 15, expand: true, strict: false },
       },
     ]);
     assert.deepEqual(
@@ -347,7 +361,7 @@ describe("Ckelepel connector gating", () => {
     assert.equal(result.hasMore, false);
   });
 
-  it("calls only the verified searchThreads export with strict options", async () => {
+  it("calls only the verified searchThreads export with expansion and strict-first fallback", async () => {
     const calls: Array<{ query: unknown; options: unknown }> = [];
     const loader: CkelepelLoader = async () => ({
       searchThreads: async (query, options) => {
@@ -376,7 +390,11 @@ describe("Ckelepel connector gating", () => {
     assert.deepEqual(calls, [
       {
         query: ["website", "web app"],
-        options: { limit: 5, expand: false, strict: true },
+        options: { limit: 5, expand: true, strict: true },
+      },
+      {
+        query: ["website", "web app"],
+        options: { limit: 5, expand: true, strict: false },
       },
     ]);
     assert.equal(result.posts.length, 1);
@@ -386,6 +404,104 @@ describe("Ckelepel connector gating", () => {
     assert.equal(result.posts[0].permalink, null);
     assert.equal(result.posts[0].retrievedAt, "2026-12-23T10:00:00.000Z");
     assert.ok(result.posts[0].retrievedAt.endsWith("Z"));
+  });
+
+  it("paginates with numeric cursors and avoids loose fallback when strict results suffice", async () => {
+    const calls: Array<{ query: unknown; options: unknown }> = [];
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      loader: async () => ({
+        searchThreads: async (query, options) => {
+          calls.push({ query, options });
+          return {
+            status: "ok",
+            results: Array.from({ length: 6 }, (_, index) => ({
+              id: `page-${index + 1}`,
+              caption: `Need a website for shop ${index + 1}`,
+            })),
+          };
+        },
+      }),
+    });
+
+    const first = await connector.search({ keywords: ["website"], limit: 2 });
+    assert.deepEqual(
+      first.posts.map((post) => post.externalPostId),
+      ["page-1", "page-2"],
+    );
+    assert.equal(first.hasMore, true);
+    assert.equal(first.nextCursor, "2");
+
+    const second = await connector.search({
+      keywords: ["website"],
+      limit: 2,
+      cursor: "2",
+    });
+    assert.deepEqual(
+      second.posts.map((post) => post.externalPostId),
+      ["page-3", "page-4"],
+    );
+    assert.equal(second.nextCursor, "4");
+
+    const third = await connector.search({
+      keywords: ["website"],
+      limit: 2,
+      cursor: "4",
+    });
+    assert.deepEqual(
+      third.posts.map((post) => post.externalPostId),
+      ["page-5", "page-6"],
+    );
+    assert.equal(third.hasMore, false);
+    assert.equal(third.nextCursor, undefined);
+    assert.equal(calls.length, 3);
+    assert.ok(
+      calls.every(
+        (call) =>
+          (call.options as { strict?: boolean }).strict === true,
+      ),
+    );
+  });
+
+  it("merges strict and loose results before dedupe and slicing", async () => {
+    const calls: Array<{ strict?: boolean }> = [];
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      loader: async () => ({
+        searchThreads: async (_query, options) => {
+          calls.push(options as { strict?: boolean });
+          if (options?.strict !== false) {
+            return {
+              status: "ok",
+              results: [{ id: "strict-1", caption: "Need a website" }],
+            };
+          }
+          return {
+            status: "ok",
+            results: [
+              { id: "strict-1", caption: "Need a website" },
+              { id: "loose-1", caption: "Website designer recommendation" },
+            ],
+          };
+        },
+      }),
+    });
+
+    const result = await connector.search({
+      keywords: ["website"],
+      limit: 5,
+    });
+    assert.deepEqual(calls, [
+      { limit: 5, expand: true, strict: true },
+      { limit: 5, expand: true, strict: false },
+    ]);
+    assert.deepEqual(
+      result.posts.map((post) => post.externalPostId),
+      ["strict-1", "loose-1"],
+    );
+    assert.ok(
+      result.diagnostics?.some((item) => item.code === "duplicate_record"),
+    );
   });
 });
 

@@ -3,9 +3,17 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { ConnectorError } from "@/lib/connectors/types";
+import {
+  AuthorizedDataConnector,
+  ConnectorError,
+  emptyConnectorStatus,
+  type ConnectorPost,
+  type ConnectorSearchInput,
+  type ConnectorSearchResult,
+  type ConnectorStatus,
+} from "@/lib/connectors/types";
 import { detectPostLanguage } from "@/lib/post-language";
-import { hasIndonesianQuery } from "@/lib/search-plan";
+import { hasIndonesianQuery, matchesSearchItemCriteria } from "@/lib/search-plan";
 import {
   processNextSearchAnalysisBatch,
   processSearchAnalysisBatch,
@@ -15,6 +23,7 @@ import {
 } from "@/lib/services/search";
 import { saveLeadForUser } from "@/lib/services/leads";
 import { getStore } from "@/lib/store";
+import { DemoStore } from "@/lib/store/demo-store";
 import { getWibDateString } from "@/lib/search-date-range";
 import { searchSchema } from "@/lib/validation";
 
@@ -122,6 +131,66 @@ async function withAiEnv(
       else process.env[key] = value;
     }
   }
+}
+
+class FixedPostsConnector extends AuthorizedDataConnector {
+  readonly source = "demo" as const;
+  readonly capabilities = {
+    multiKeyword: true,
+    dateFilters: true,
+    pagination: false,
+    requiresAccount: false,
+    isLive: false,
+    testData: true,
+  };
+
+  constructor(private readonly posts: ConnectorPost[]) {
+    super();
+  }
+
+  isConfigured(): boolean {
+    return true;
+  }
+
+  getStatus(): ConnectorStatus {
+    return emptyConnectorStatus(this.source, {
+      label: "Fixed posts test",
+      kind: "mock",
+      state: "available",
+      available: true,
+      message: "Fixed posts test",
+      testData: true,
+    });
+  }
+
+  async search(input: ConnectorSearchInput): Promise<ConnectorSearchResult> {
+    return {
+      posts: this.posts.slice(0, input.limit),
+      hasMore: this.posts.length > input.limit,
+    };
+  }
+}
+
+function fixedPosts(): ConnectorPost[] {
+  const base = Date.parse("2026-12-25T09:00:00.000Z");
+  return [
+    {
+      externalPostId: "fixed-job",
+      authorIdentifier: "recruiter",
+      content: "Lowongan web developer, kirim CV sekarang.",
+      permalink: null,
+      publishedAt: new Date(base).toISOString(),
+      retrievedAt: "2026-12-25T09:30:00.000Z",
+    },
+    {
+      externalPostId: "fixed-buyer",
+      authorIdentifier: "bakery_owner",
+      content: "Butuh jasa pembuatan website untuk toko kue saya.",
+      permalink: null,
+      publishedAt: new Date(base - 60_000).toISOString(),
+      retrievedAt: "2026-12-25T09:30:00.000Z",
+    },
+  ];
 }
 
 describe("search orchestration", () => {
@@ -234,7 +303,7 @@ describe("search orchestration", () => {
     );
   });
 
-  it("plans a goal search, stores the plan, and filters results to the goal", async () => {
+  it("plans a goal search and stores the plan while keeping manual results visible", async () => {
     const input = searchSchema.parse({
       goal: "saya ingin mencari customer yang butuh website",
       source: "demo",
@@ -265,11 +334,93 @@ describe("search orchestration", () => {
     assert.ok(summary);
     assert.equal(summary.history.status, "completed");
     assert.ok(summary.items.length > 0);
+    assert.equal(summary.items.length, outcome.items.length);
     for (const item of summary.items) {
       assert.equal(item.analysisStatus, "completed");
-      assert.equal(item.analysis?.postIntent, "needs_service");
       assert.equal(item.analysis?.promptVersion, "v2.6");
     }
+    const plan = outcome.history.parameters.plan;
+    assert.ok(plan);
+    assert.ok(
+      summary.items.some((item) =>
+        matchesSearchItemCriteria(item, plan.criteria),
+      ),
+    );
+    assert.ok(
+      summary.items.some(
+        (item) => !matchesSearchItemCriteria(item, plan.criteria),
+      ),
+      "manual goal searches keep analyzed non-matching posts visible",
+    );
+  });
+
+  it("filters scheduled goal results strictly while manual goal searches keep all analyzed posts", async () => {
+    const store = new DemoStore();
+    const connector = new FixedPostsConnector(fixedPosts());
+    const input = searchSchema.parse({
+      goal: "saya ingin mencari customer yang butuh website",
+      source: "demo",
+      limit: 10,
+    });
+
+    const manual = await runSearch("goal-manual-user", input, {
+      store,
+      connector,
+    });
+    const manualSummary = await runSearchAnalysis(
+      "goal-manual-user",
+      manual.history.id,
+      { store },
+    );
+    assert.ok(manualSummary);
+    assert.deepEqual(
+      manualSummary.items.map((item) => item.post.externalPostId).sort(),
+      ["fixed-buyer", "fixed-job"],
+      "manual goal search keeps analyzed posts visible for review",
+    );
+
+    const scheduled = await runSearch("goal-scheduled-user", input, {
+      store,
+      connector,
+      scheduled: true,
+    });
+    const scheduledSummary = await runSearchAnalysis(
+      "goal-scheduled-user",
+      scheduled.history.id,
+      { store },
+    );
+    assert.ok(scheduledSummary);
+    assert.deepEqual(
+      scheduledSummary.items.map((item) => item.post.externalPostId),
+      ["fixed-buyer"],
+      "scheduled goal search stays strictly filtered so auto-send only sees matching posts",
+    );
+  });
+
+  it("prioritizes promising candidates when the analysis cap is smaller than the result page", async () => {
+    await withAiEnv({ cap: "1" }, async () => {
+      const store = new DemoStore();
+      const connector = new FixedPostsConnector(fixedPosts());
+      const outcome = await runSearch(
+        "goal-priority-user",
+        searchSchema.parse({
+          goal: "saya ingin mencari customer yang butuh website",
+          source: "demo",
+          limit: 2,
+        }),
+        { store, connector },
+      );
+      assert.equal(outcome.items.length, 2);
+      const byId = new Map(
+        outcome.items.map((item) => [item.post.externalPostId, item]),
+      );
+      assert.equal(byId.get("fixed-buyer")?.analysisStatus, "pending");
+      assert.equal(byId.get("fixed-job")?.analysisStatus, "skipped");
+      assert.equal(
+        byId.get("fixed-job")?.analysisErrorCode,
+        "ANALYSIS_LIMIT",
+      );
+    });
   });
 
   it("applies the selected post language to planning and results", async () => {
@@ -299,8 +450,11 @@ describe("search orchestration", () => {
     assert.ok(summary.items.length > 0);
     for (const item of summary.items) {
       assert.equal(item.analysisStatus, "completed");
-      assert.equal(item.analysis?.postIntent, "needs_service");
+      assert.equal(detectPostLanguage(item.post.content), "id");
     }
+    assert.ok(
+      summary.items.some((item) => item.analysis?.postIntent === "needs_service"),
+    );
   });
 
   it("filters keyword search results by the selected post language", async () => {

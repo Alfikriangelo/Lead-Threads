@@ -7,6 +7,7 @@ import {
   balancePlanLanguages,
   normalizeRawSearchPlan,
   planSearchWithRules,
+  rotateQueriesDeterministically,
 } from "@/lib/search-plan";
 import { AiError } from "./errors";
 import { planSearchWithGroq, type GroqDeps } from "./groq";
@@ -17,6 +18,8 @@ export type PlanSearchInput = {
   keywords?: readonly string[];
   maxQueries: number;
   language?: SearchPostLanguage;
+  /** Deterministic seed used by scheduled runs to rotate query choices. */
+  rotationSeed?: number;
 };
 
 /**
@@ -76,8 +79,18 @@ export async function planSearch(
       ),
       rulesPlan,
     );
+    const rotatedPlan =
+      input.rotationSeed === undefined
+        ? balancedPlan
+        : {
+            ...balancedPlan,
+            queries: rotateQueriesDeterministically(
+              balancedPlan.queries,
+              input.rotationSeed,
+            ),
+          };
     recordMetric("search_plan_ai_total");
-    return balancedPlan;
+    return rotatedPlan;
   } catch (error) {
     recordMetric("search_plan_fallback_total");
     if (error instanceof AiError) {
