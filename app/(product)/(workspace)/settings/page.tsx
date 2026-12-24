@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { signOutAction } from "@/app/actions/auth";
 import DeleteWorkspaceDataButton from "@/components/app/DeleteWorkspaceDataButton";
+import RetrainLearningButton from "@/components/app/RetrainLearningButton";
 import SettingsProfileForm from "@/components/app/SettingsProfileForm";
 import SettingsScheduleForm, {
   type ScheduleFormValues,
@@ -88,11 +89,15 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const store = await getStore();
   const params = await searchParams;
 
-  const [connection, dataSources, schedule] = await Promise.all([
-    store.getConnection(user.id, "threads"),
-    listDataSourcesForUser(user.id),
-    store.getSearchSchedule(user.id),
-  ]);
+  const [connection, dataSources, schedule, learningProfile] =
+    await Promise.all([
+      store.getConnection(user.id, "threads"),
+      listDataSourcesForUser(user.id),
+      store.getSearchSchedule(user.id),
+      // Settings must still render if the learning profile table has not been
+      // migrated yet; the Retrain button surfaces the safe error instead.
+      store.getUserLearningProfile(user.id).catch(() => null),
+    ]);
   const threadsConfigured = isThreadsConfigured();
   const otherSources = dataSources.filter(
     (source) => source.source !== "threads",
@@ -458,6 +463,62 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               AI providers in the Privacy Policy
               <IconArrowRight className="h-3.5 w-3.5" />
             </Link>
+          </section>
+
+          <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-learning-title">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="settings-learning-title" className={sectionTitleClass}>
+                Feedback learning
+              </h2>
+              <span
+                className={learningProfile ? pillConnected : pillNeutral}
+              >
+                {learningProfile ? "Profile active" : "Not trained yet"}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
+              Relevant and Not relevant feedback is saved immediately, but the
+              learned profile normally rebuilds on the hourly schedule. Use
+              Retrain now to rebuild it from your latest feedback right away so
+              new searches and analyses use it without waiting.
+            </p>
+            <dl className="mt-4 grid gap-3 rounded-[14px] border border-line bg-paper/60 p-3.5 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-xs font-medium text-muted">
+                  Feedback items
+                </dt>
+                <dd className="mt-1 font-medium text-ink">
+                  {learningProfile?.feedbackCount ?? 0}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">
+                  Last trained
+                </dt>
+                <dd className="mt-1 font-medium text-ink">
+                  {learningProfile
+                    ? formatDate(learningProfile.lastLearnedAt)
+                    : "Never"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">Relevant</dt>
+                <dd className="mt-1 font-medium text-ink">
+                  {learningProfile?.relevantCount ?? 0}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">
+                  Not relevant
+                </dt>
+                <dd className="mt-1 font-medium text-ink">
+                  {learningProfile?.irrelevantCount ?? 0}
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-4">
+              <RetrainLearningButton />
+            </div>
           </section>
 
           <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-privacy-title">

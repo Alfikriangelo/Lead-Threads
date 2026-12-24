@@ -87,6 +87,11 @@ hardening, and the fail-closed third-party connector adapter).
   integration is enabled and a Threads account is connected with
   `threads_content_publish`, you can explicitly confirm Send to publish a
   reply from that account, or turn on auto-send in the hourly scheduler.
+- **Feedback learning.** Relevant and Not relevant feedback updates the
+  user's learned preference profile on the hourly schedule, gated by a
+  feedback fingerprint. Settings shows the active profile counts and last
+  trained time, and Retrain now rebuilds the profile immediately so new
+  searches and analyses use fresh feedback without waiting for the schedule.
 - **Search History page.** Browse all search history records, review keywords,
   source, parameters, status, and error codes, delete one history record
   without touching leads or stored posts, and paginate older records.
@@ -108,8 +113,9 @@ hardening, and the fail-closed third-party connector adapter).
   configured per-run cap. The last run timestamp, status, fetched/replied
   counts, and safe notes appear in Settings.
 - **Settings.** Profile, data sources with live connector statuses and
-  disconnect controls, hourly automation, AI provider status, privacy links,
-  self-service workspace data deletion, and account deletion instructions.
+  disconnect controls, hourly automation, AI provider status, feedback
+  learning with a Retrain now button, privacy links, self-service workspace
+  data deletion, and account deletion instructions.
 - **Consistent API envelopes.** Success responses use
   `{ "success": true, "data": ... }` and failures use
   `{ "success": false, "error": { "code", "message", "requestId" } }`.
@@ -151,6 +157,7 @@ API routes (all JSON routes use the response envelope above):
   `POST /api/leads/[id]/reply`
 - `PATCH /api/replies/[id]`
 - `POST /api/analysis/[id]/feedback`
+- `POST /api/learning/retrain` (signed-in user rebuilds their learned feedback profile immediately)
 - `POST /api/import`
 - `PATCH /api/profile`
 - `GET/PUT /api/schedule` (per-user hourly automation configuration)
@@ -783,7 +790,7 @@ orchestration partial failures, candidate-pool backfill up to the 50-result
 limit and 300-candidate pool, strict-first/loose-fallback connector behavior,
 numeric cursor pagination, goal planning with query rotation and expanded
 bilingual synonyms, goal criteria matching, analysis prioritization, feedback
-learning,
+learning including manual retraining,
 hourly scheduler search/lead/auto-send behavior, schedule validation and cron
 authentication, and API error-code mapping. Live Supabase,
 Groq, and Threads smoke checks remain environment-dependent and require
