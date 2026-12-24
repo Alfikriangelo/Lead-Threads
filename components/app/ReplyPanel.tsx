@@ -85,10 +85,10 @@ export default function ReplyPanel({
             Reply drafts
           </h2>
           <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-            Draft a helpful reply, then edit and copy it. Drafts are never
-            posted or sent automatically. When direct send is available, the
-            Send button publishes the reply through the Meta Threads API only
-            after you confirm.
+            Draft a helpful reply, then edit and copy it. Replies are not
+            posted automatically unless you turn on hourly auto-send in
+            Settings. When direct send is available, the Send button publishes
+            the reply through the Meta Threads API only after you confirm.
           </p>
           {sendReadiness.reason ? (
             <p className={`${hintClass} mt-2`}>

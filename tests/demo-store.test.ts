@@ -3,7 +3,10 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { sortByPublishedAtDesc } from "@/lib/domain";
+import {
+  sortByPublishedAtDesc,
+  type SearchSchedule,
+} from "@/lib/domain";
 import { emptyLearnedPreferences } from "@/lib/learning";
 import { DemoStore } from "@/lib/store/demo-store";
 import type {
@@ -778,5 +781,105 @@ describe("DemoStore learning profiles and feedback", () => {
     });
     await store.deleteWorkspaceData("fb-j");
     assert.equal(await store.getUserLearningProfile("fb-j"), null);
+  });
+});
+
+function scheduleFor(
+  userId: string,
+  overrides: Partial<SearchSchedule> = {},
+): SearchSchedule {
+  return {
+    userId,
+    enabled: true,
+    goal: "Find website buyers",
+    keywords: ["website"],
+    source: "ckelepel_threads",
+    language: "all",
+    limit: 50,
+    autoReply: true,
+    maxRepliesPerRun: 3,
+    lastRunAt: null,
+    lastRunStatus: null,
+    lastRunError: null,
+    lastFetchedCount: 0,
+    lastRepliedCount: 0,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+describe("DemoStore search schedules", () => {
+  it("saves, updates, and isolates one schedule per user", async () => {
+    const store = new DemoStore();
+    const saved = await store.saveSearchSchedule(scheduleFor("sched-a"));
+    assert.equal(saved.goal, "Find website buyers");
+    assert.equal(saved.limit, 50);
+
+    const updated = await store.saveSearchSchedule(
+      scheduleFor("sched-a", {
+        enabled: false,
+        goal: "Updated goal",
+        keywords: ["web app"],
+        source: "threads",
+        language: "en",
+        autoReply: false,
+        maxRepliesPerRun: 5,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-25T00:00:00.000Z",
+      }),
+    );
+    assert.equal(updated.createdAt, NOW);
+    assert.equal(updated.goal, "Updated goal");
+    assert.equal(updated.enabled, false);
+    assert.deepEqual(updated.keywords, ["web app"]);
+
+    assert.deepEqual(await store.getSearchSchedule("sched-a"), updated);
+    assert.equal(await store.getSearchSchedule("sched-b"), null);
+    assert.equal((await store.listEnabledSearchSchedules()).length, 0);
+
+    await store.saveSearchSchedule(scheduleFor("sched-b"));
+    await store.saveSearchSchedule(scheduleFor("sched-c"));
+    const enabled = await store.listEnabledSearchSchedules();
+    assert.deepEqual(
+      enabled.map((item) => item.userId),
+      ["sched-b", "sched-c"],
+    );
+  });
+
+  it("records the latest run summary and deletes it with workspace data", async () => {
+    const store = new DemoStore();
+    await store.saveSearchSchedule(scheduleFor("sched-run"));
+    await store.saveSearchSchedule(scheduleFor("sched-keep"));
+    assert.equal(
+      await store.updateSearchScheduleRun("missing-user", {
+        lastRunAt: NOW,
+        lastRunStatus: "success",
+        lastRunError: null,
+        lastFetchedCount: 1,
+        lastRepliedCount: 0,
+      }),
+      null,
+    );
+
+    const updated = await store.updateSearchScheduleRun("sched-run", {
+      lastRunAt: NOW,
+      lastRunStatus: "partial",
+      lastRunError: "Auto-reply continues on the next hourly run.",
+      lastFetchedCount: 12,
+      lastRepliedCount: 2,
+    });
+    assert.equal(updated?.lastRunStatus, "partial");
+    assert.equal(updated?.lastRunAt, NOW);
+    assert.equal(updated?.lastFetchedCount, 12);
+    assert.equal(updated?.lastRepliedCount, 2);
+    assert.equal(
+      updated?.lastRunError,
+      "Auto-reply continues on the next hourly run.",
+    );
+
+    await store.deleteWorkspaceData("sched-run");
+    assert.equal(await store.getSearchSchedule("sched-run"), null);
+    assert.ok(await store.getSearchSchedule("sched-keep"));
   });
 });

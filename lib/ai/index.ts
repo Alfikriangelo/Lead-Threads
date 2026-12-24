@@ -136,8 +136,8 @@ export async function analyzePost(
 }
 
 /**
- * Generates a draft reply. It is stored for review only: nothing is ever
- * posted to Threads automatically.
+ * Generates a draft reply. It is stored for review by default; the opt-in
+ * hourly automation schedule can send it when auto-send is enabled.
  */
 export async function generateReply(input: {
   content: string;

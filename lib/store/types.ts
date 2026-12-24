@@ -17,6 +17,8 @@ import type {
   SearchHistoryRecord,
   SearchParameters,
   SearchResultItem,
+  SearchSchedule,
+  SearchScheduleRunStatus,
   SearchStatus,
   User,
   UserLearningProfile,
@@ -120,6 +122,14 @@ export type MarkReplySentInput = {
   content: string;
   sentAt: string;
   remoteReplyId: string;
+};
+
+export type UpdateSearchScheduleRunInput = {
+  lastRunAt: string;
+  lastRunStatus: SearchScheduleRunStatus;
+  lastRunError: string | null;
+  lastFetchedCount: number;
+  lastRepliedCount: number;
 };
 
 /**
@@ -231,6 +241,15 @@ export interface DataStore {
   ): Promise<UserLearningProfile>;
   /** User IDs with at least one feedback-labelled analysis (scheduled learning). */
   listUserIdsWithFeedback(): Promise<string[]>;
+
+  getSearchSchedule(userId: string): Promise<SearchSchedule | null>;
+  saveSearchSchedule(schedule: SearchSchedule): Promise<SearchSchedule>;
+  updateSearchScheduleRun(
+    userId: string,
+    patch: UpdateSearchScheduleRunInput,
+  ): Promise<SearchSchedule | null>;
+  /** Enabled schedules across all users for the hourly cron sweep. */
+  listEnabledSearchSchedules(): Promise<SearchSchedule[]>;
 
   createLead(
     userId: string,

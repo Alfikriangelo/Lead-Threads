@@ -1,6 +1,9 @@
 import "server-only";
 import {
   isPostIntent,
+  isScheduleRunStatus,
+  isSearchPostLanguage,
+  isSearchSource,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
   type ConnectedAccount,
@@ -18,6 +21,7 @@ import {
   type SearchHistoryRecord,
   type SearchParameters,
   type SearchResultItem,
+  type SearchSchedule,
   type SearchStatus,
   type User,
   type UserLearningProfile,
@@ -34,6 +38,7 @@ import type {
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
   UpdateSearchResultStatusInput,
+  UpdateSearchScheduleRunInput,
   UpsertAnalysisInput,
   UpsertPostInput,
 } from "./types";
@@ -183,6 +188,37 @@ function mapLearningProfile(row: Row): UserLearningProfile {
     lastLearnedAt: asString(row.last_learned_at),
     updatedAt: asString(row.updated_at),
     preferences: normalizeLearnedPreferences(row.preferences),
+  };
+}
+
+function mapSearchSchedule(row: Row): SearchSchedule {
+  const keywords = Array.isArray(row.keywords)
+    ? row.keywords.filter((item): item is string => typeof item === "string")
+    : [];
+  const limit = Math.min(100, Math.max(1, Math.floor(asNumber(row.result_limit) || 20)));
+  const maxRepliesPerRun = Math.min(
+    20,
+    Math.max(1, Math.floor(asNumber(row.max_replies_per_run) || 3)),
+  );
+  return {
+    userId: asString(row.user_id),
+    enabled: asBoolean(row.enabled),
+    goal: asString(row.goal),
+    keywords,
+    source: isSearchSource(row.source) ? row.source : "ckelepel_threads",
+    language: isSearchPostLanguage(row.language) ? row.language : "all",
+    limit,
+    autoReply: asBoolean(row.auto_reply),
+    maxRepliesPerRun,
+    lastRunAt: asNullableString(row.last_run_at),
+    lastRunStatus: isScheduleRunStatus(row.last_run_status)
+      ? row.last_run_status
+      : null,
+    lastRunError: asNullableString(row.last_run_error),
+    lastFetchedCount: Math.max(0, asNumber(row.last_fetched_count)),
+    lastRepliedCount: Math.max(0, asNumber(row.last_replied_count)),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
   };
 }
 
@@ -950,6 +986,77 @@ export class SupabaseStore implements DataStore {
     return [...userIds].sort();
   }
 
+  async getSearchSchedule(userId: string): Promise<SearchSchedule | null> {
+    const { data, error } = await this.supabase
+      .from("search_schedules")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load search schedule", error);
+    return data ? mapSearchSchedule(asRow(data)) : null;
+  }
+
+  async saveSearchSchedule(schedule: SearchSchedule): Promise<SearchSchedule> {
+    const timestamp = new Date().toISOString();
+    const { data, error } = await this.supabase
+      .from("search_schedules")
+      .upsert(
+        {
+          user_id: schedule.userId,
+          enabled: schedule.enabled,
+          goal: schedule.goal,
+          keywords: schedule.keywords,
+          source: schedule.source,
+          language: schedule.language,
+          result_limit: schedule.limit,
+          auto_reply: schedule.autoReply,
+          max_replies_per_run: schedule.maxRepliesPerRun,
+          last_run_at: schedule.lastRunAt,
+          last_run_status: schedule.lastRunStatus,
+          last_run_error: schedule.lastRunError,
+          last_fetched_count: schedule.lastFetchedCount,
+          last_replied_count: schedule.lastRepliedCount,
+          created_at: schedule.createdAt || timestamp,
+          updated_at: schedule.updatedAt || timestamp,
+        },
+        { onConflict: "user_id" },
+      )
+      .select("*")
+      .single();
+    if (error) fail("Could not save search schedule", error);
+    return mapSearchSchedule(asRow(data));
+  }
+
+  async updateSearchScheduleRun(
+    userId: string,
+    patch: UpdateSearchScheduleRunInput,
+  ): Promise<SearchSchedule | null> {
+    const { data, error } = await this.supabase
+      .from("search_schedules")
+      .update({
+        last_run_at: patch.lastRunAt,
+        last_run_status: patch.lastRunStatus,
+        last_run_error: patch.lastRunError,
+        last_fetched_count: patch.lastFetchedCount,
+        last_replied_count: patch.lastRepliedCount,
+      })
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not update search schedule", error);
+    return data ? mapSearchSchedule(asRow(data)) : null;
+  }
+
+  async listEnabledSearchSchedules(): Promise<SearchSchedule[]> {
+    const { data, error } = await this.supabase
+      .from("search_schedules")
+      .select("*")
+      .eq("enabled", true)
+      .order("created_at", { ascending: true });
+    if (error) fail("Could not list search schedules", error);
+    return asRows(data).map(mapSearchSchedule);
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -1141,6 +1248,7 @@ export class SupabaseStore implements DataStore {
       { table: "search_history", label: "search history" },
       { table: "connected_accounts", label: "connections" },
       { table: "user_learning_profiles", label: "learned preferences" },
+      { table: "search_schedules", label: "search schedules" },
     ];
     for (const step of steps) {
       const { error } = await this.supabase

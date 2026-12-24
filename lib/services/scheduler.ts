@@ -1,0 +1,563 @@
+import "server-only";
+import type { AuthorizedDataConnector } from "@/lib/connectors";
+import { ConnectorError } from "@/lib/connectors/types";
+import type {
+  SearchHistoryRecord,
+  SearchResultItem,
+  SearchSchedule,
+  SearchScheduleRunStatus,
+} from "@/lib/domain";
+import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
+import { getAdminStore } from "@/lib/store";
+import type { DataStore } from "@/lib/store/types";
+import { searchScheduleSchema, searchSchema } from "@/lib/validation";
+import {
+  generateDraftReplyForLead,
+  getReplySendReadinessForUser,
+  saveLeadForUser,
+  sendReplyForUser,
+} from "./leads";
+import { processSearchAnalysisBatch, runSearch } from "./search";
+
+/** Stay inside the route's 60 second max duration. */
+export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 45_000;
+const MIN_SEARCH_START_BUDGET_MS = 5_000;
+const REPLY_RESERVE_MS = 12_000;
+const RECENT_SCHEDULED_HISTORY_LIMIT = 100;
+const GLOBAL_REPLY_ERROR_CODES = new Set<ConnectorError["code"]>([
+  "rate_limited",
+  "token_expired",
+  "not_connected",
+  "not_authorized",
+  "not_configured",
+  "disabled",
+]);
+
+export type ScheduleRunResult = {
+  userId: string;
+  status: SearchScheduleRunStatus;
+  fetchedCount: number;
+  leadsSavedCount: number;
+  repliedCount: number;
+  analysisPending: boolean;
+  errorMessage?: string;
+};
+
+export type ScheduledSearchSummary = {
+  schedulesChecked: number;
+  schedulesSucceeded: number;
+  schedulesPartial: number;
+  schedulesFailed: number;
+  totalFetched: number;
+  totalReplied: number;
+  results: ScheduleRunResult[];
+};
+
+export type RunScheduleOptions = {
+  store?: DataStore;
+  connector?: AuthorizedDataConnector;
+  now?: () => Date;
+  budgetMs?: number;
+};
+
+export type RunScheduledSearchesOptions = RunScheduleOptions & {
+  schedules?: SearchSchedule[];
+};
+
+type ScheduleContext = {
+  store: DataStore;
+  connector?: AuthorizedDataConnector;
+  now: () => Date;
+  scheduleBudgetMs: number;
+};
+
+function safeErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message.replace(/\s+/g, " ").trim().slice(0, 240);
+  }
+  return fallback;
+}
+
+function joinErrors(errors: string[]): string | null {
+  const unique = [...new Set(errors.map((item) => item.trim()).filter(Boolean))];
+  if (unique.length === 0) return null;
+  return unique.join(" ").slice(0, 320);
+}
+
+function isActiveHistory(history: SearchHistoryRecord): boolean {
+  return (
+    history.completedAt === null ||
+    history.status === "queued" ||
+    history.status === "running"
+  );
+}
+
+function isSendableLeadStatus(status: string): boolean {
+  return status !== "Contacted" && status !== "Converted" && status !== "Not Interested";
+}
+
+async function listScheduledHistories(
+  store: DataStore,
+  userId: string,
+): Promise<SearchHistoryRecord[]> {
+  const history = await store.listSearchHistory(
+    userId,
+    RECENT_SCHEDULED_HISTORY_LIMIT,
+    0,
+  );
+  return history.filter((item) => item.parameters.schedule === true);
+}
+
+async function drainHistoryAnalysis(
+  ctx: ScheduleContext,
+  userId: string,
+  historyId: string,
+  deadlineMs: number,
+): Promise<{ done: boolean; processed: number }> {
+  let processed = 0;
+  let done = false;
+  for (;;) {
+    const remaining = deadlineMs - ctx.now().getTime();
+    if (remaining <= 0) break;
+    const batch = await processSearchAnalysisBatch(userId, historyId, {
+      store: ctx.store,
+      budgetMs: remaining,
+      minItemBudgetMs: 0,
+      leaseMs: 120_000,
+      now: () => ctx.now().getTime(),
+    });
+    if (!batch) {
+      done = true;
+      break;
+    }
+    processed += batch.processed;
+    if (batch.done) {
+      done = true;
+      break;
+    }
+    if (batch.processed === 0) break;
+  }
+  if (!done) {
+    const refreshed = await ctx.store.getSearchHistory(userId, historyId);
+    done = refreshed ? !isActiveHistory(refreshed) : true;
+  }
+  return { done, processed };
+}
+
+function buildScheduleSearchInput(
+  schedule: Pick<
+    SearchSchedule,
+    "goal" | "keywords" | "source" | "language" | "limit"
+  >,
+) {
+  const limits = getSearchLimits();
+  return searchSchema.parse({
+    goal: schedule.goal || undefined,
+    keywords: schedule.keywords,
+    source: schedule.source,
+    limit: Math.min(schedule.limit, limits.maxResults),
+    language: schedule.language,
+    analyze: true,
+  });
+}
+
+async function ensureRelevantLeads(
+  ctx: ScheduleContext,
+  userId: string,
+  histories: SearchHistoryRecord[],
+): Promise<{
+  newLeads: number;
+  errors: string[];
+}> {
+  let newLeads = 0;
+  const errors: string[] = [];
+  for (const history of histories) {
+    let items: SearchResultItem[];
+    try {
+      items = await ctx.store.getSearchHistoryResults(userId, history.id);
+    } catch (error) {
+      errors.push(
+        safeErrorMessage(error, "Could not load scheduled search results."),
+      );
+      continue;
+    }
+    for (const item of items) {
+      if (!item.analysis?.isRelevant) continue;
+      try {
+        const existing = await ctx.store.findLeadByPost(userId, item.post.id);
+        if (existing) continue;
+        await saveLeadForUser(userId, item.post.id, item.analysis.id, {
+          store: ctx.store,
+        });
+        newLeads += 1;
+      } catch (error) {
+        errors.push(safeErrorMessage(error, "Could not save a scheduled lead."));
+      }
+    }
+  }
+  return { newLeads, errors };
+}
+
+async function sendScheduledReplies(
+  ctx: ScheduleContext,
+  schedule: Pick<
+    SearchSchedule,
+    "userId" | "autoReply" | "maxRepliesPerRun"
+  >,
+  histories: SearchHistoryRecord[],
+  deadlineMs: number,
+): Promise<{
+  replied: number;
+  errors: string[];
+  blockedReasons: string[];
+  incomplete: boolean;
+}> {
+  if (!schedule.autoReply) {
+    return { replied: 0, errors: [], blockedReasons: [], incomplete: false };
+  }
+  if (!isThreadsConfigured()) {
+    return {
+      replied: 0,
+      errors: [],
+      blockedReasons: [
+        "Auto-send is enabled but the Meta Threads API is disabled on this deployment, so replies were not sent.",
+      ],
+      incomplete: false,
+    };
+  }
+
+  let replied = 0;
+  const errors: string[] = [];
+  const blockedReasons = new Set<string>();
+  let incomplete = false;
+
+  outer: for (const history of histories) {
+    let items: SearchResultItem[];
+    try {
+      items = await ctx.store.getSearchHistoryResults(schedule.userId, history.id);
+    } catch (error) {
+      errors.push(
+        safeErrorMessage(error, "Could not load scheduled search results."),
+      );
+      continue;
+    }
+    for (const item of items) {
+      if (!item.analysis?.isRelevant) continue;
+      if (replied >= schedule.maxRepliesPerRun) break outer;
+      if (ctx.now().getTime() >= deadlineMs) {
+        incomplete = true;
+        break outer;
+      }
+
+      const lead = await ctx.store.findLeadByPost(schedule.userId, item.post.id);
+      if (!lead) continue;
+      const detail = await ctx.store.getLeadDetail(schedule.userId, lead.id);
+      if (!detail) continue;
+      if (detail.replies.some((reply) => Boolean(reply.sentAt))) continue;
+      if (!isSendableLeadStatus(detail.status)) continue;
+
+      const readiness = await getReplySendReadinessForUser(
+        schedule.userId,
+        item.post,
+        { store: ctx.store },
+      );
+      if (!readiness.ready) {
+        if (readiness.postSendable && readiness.reason) {
+          blockedReasons.add(readiness.reason);
+        }
+        continue;
+      }
+
+      try {
+        const draft =
+          detail.replies.find((reply) => !reply.sentAt) ??
+          (await generateDraftReplyForLead(schedule.userId, lead.id, {
+            store: ctx.store,
+          }));
+        if (ctx.now().getTime() >= deadlineMs) {
+          incomplete = true;
+          break outer;
+        }
+        await sendReplyForUser(
+          schedule.userId,
+          draft.id,
+          draft.generatedContent,
+          { store: ctx.store, now: ctx.now },
+        );
+        replied += 1;
+        try {
+          await ctx.store.updateLead(schedule.userId, lead.id, {
+            status: "Contacted",
+          });
+        } catch {
+          // The reply was already published; a failed status update must not
+          // trigger a duplicate send on the next run.
+        }
+      } catch (error) {
+        errors.push(
+          safeErrorMessage(error, "Could not send an automated reply."),
+        );
+        if (
+          error instanceof ConnectorError &&
+          GLOBAL_REPLY_ERROR_CODES.has(error.code)
+        ) {
+          break outer;
+        }
+      }
+    }
+  }
+
+  return {
+    replied,
+    errors,
+    blockedReasons: [...blockedReasons],
+    incomplete,
+  };
+}
+
+async function runOneSchedule(
+  input: SearchSchedule,
+  ctx: ScheduleContext,
+  budgetMs = ctx.scheduleBudgetMs,
+): Promise<ScheduleRunResult> {
+  const schedule = searchScheduleSchema.parse({
+    enabled: input.enabled,
+    goal: input.goal,
+    keywords: input.keywords,
+    source: input.source,
+    language: input.language,
+    limit: input.limit,
+    autoReply: input.autoReply,
+    maxRepliesPerRun: input.maxRepliesPerRun,
+  });
+  const userId = input.userId;
+  const startedAt = ctx.now();
+  const deadlineMs = startedAt.getTime() + budgetMs;
+  let fetchedCount = 0;
+  let leadsSavedCount = 0;
+  let repliedCount = 0;
+  let analysisPending = false;
+  const errors: string[] = [];
+
+  try {
+    let histories = await listScheduledHistories(ctx.store, userId);
+    const active = histories.find(isActiveHistory);
+
+    if (active) {
+      const analysisDeadline =
+        deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
+      const drained = await drainHistoryAnalysis(
+        ctx,
+        userId,
+        active.id,
+        analysisDeadline,
+      );
+      if (!drained.done) analysisPending = true;
+    }
+
+    if (
+      !analysisPending &&
+      ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS
+    ) {
+      const outcome = await runSearch(userId, buildScheduleSearchInput(schedule), {
+        store: ctx.store,
+        connector: ctx.connector,
+        scheduled: true,
+      });
+      fetchedCount = outcome.items.length;
+      histories = [
+        outcome.history,
+        ...histories.filter((item) => item.id !== outcome.history.id),
+      ];
+      if (outcome.status === "queued" || outcome.status === "running") {
+        const analysisDeadline =
+          deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
+        const drained = await drainHistoryAnalysis(
+          ctx,
+          userId,
+          outcome.history.id,
+          analysisDeadline,
+        );
+        if (!drained.done) analysisPending = true;
+      }
+    }
+
+    histories = await listScheduledHistories(ctx.store, userId);
+    const leadResult = await ensureRelevantLeads(ctx, userId, histories);
+    leadsSavedCount = leadResult.newLeads;
+    errors.push(...leadResult.errors);
+
+    const replyResult = await sendScheduledReplies(
+      ctx,
+      { ...input, ...schedule },
+      histories,
+      deadlineMs,
+    );
+    repliedCount = replyResult.replied;
+    errors.push(...replyResult.errors);
+    if (replyResult.incomplete) {
+      errors.push("Auto-reply continues on the next hourly run.");
+    }
+    if (
+      replyResult.replied === 0 &&
+      replyResult.errors.length === 0 &&
+      replyResult.blockedReasons.length > 0
+    ) {
+      errors.push(replyResult.blockedReasons[0]);
+    }
+    if (analysisPending) {
+      errors.push(
+        "Some analyses are still queued and will continue on the next hourly run.",
+      );
+    }
+
+    const status: SearchScheduleRunStatus =
+      errors.length > 0 ? "partial" : "success";
+    const errorMessage = joinErrors(errors);
+    await ctx.store.updateSearchScheduleRun(userId, {
+      lastRunAt: ctx.now().toISOString(),
+      lastRunStatus: status,
+      lastRunError: errorMessage,
+      lastFetchedCount: fetchedCount,
+      lastRepliedCount: repliedCount,
+    });
+    return {
+      userId,
+      status,
+      fetchedCount,
+      leadsSavedCount,
+      repliedCount,
+      analysisPending,
+      errorMessage: errorMessage ?? undefined,
+    };
+  } catch (error) {
+    const message = safeErrorMessage(error, "Scheduled search failed.");
+    try {
+      await ctx.store.updateSearchScheduleRun(userId, {
+        lastRunAt: ctx.now().toISOString(),
+        lastRunStatus: "failed",
+        lastRunError: message,
+        lastFetchedCount: fetchedCount,
+        lastRepliedCount: repliedCount,
+      });
+    } catch {
+      // Best-effort persistence; the summary below still reports the failure.
+    }
+    return {
+      userId,
+      status: "failed",
+      fetchedCount,
+      leadsSavedCount,
+      repliedCount,
+      analysisPending,
+      errorMessage: message,
+    };
+  }
+}
+
+export async function runSearchSchedule(
+  schedule: SearchSchedule,
+  options: RunScheduleOptions = {},
+): Promise<ScheduleRunResult> {
+  const store = options.store ?? (await getAdminStore());
+  const budgetMs = Math.max(
+    1_000,
+    options.budgetMs ?? DEFAULT_SCHEDULE_RUN_BUDGET_MS,
+  );
+  return runOneSchedule(
+    schedule,
+    {
+      store,
+      connector: options.connector,
+      now: options.now ?? (() => new Date()),
+      scheduleBudgetMs: budgetMs,
+    },
+    budgetMs,
+  );
+}
+
+/**
+ * Hourly automation sweep: each enabled schedule runs its goal/keywords
+ * search, analyzes fresh posts, saves relevant leads, and optionally sends
+ * reply drafts to eligible live Threads posts using the connected account.
+ */
+export async function runScheduledSearches(
+  options: RunScheduledSearchesOptions = {},
+): Promise<ScheduledSearchSummary> {
+  const store = options.store ?? (await getAdminStore());
+  const schedules =
+    options.schedules ?? (await store.listEnabledSearchSchedules());
+  const sweepBudgetMs = Math.max(
+    1_000,
+    options.budgetMs ?? DEFAULT_SCHEDULE_RUN_BUDGET_MS,
+  );
+  const ctx: ScheduleContext = {
+    store,
+    connector: options.connector,
+    now: options.now ?? (() => new Date()),
+    scheduleBudgetMs: sweepBudgetMs,
+  };
+  const sweepDeadlineMs = ctx.now().getTime() + sweepBudgetMs;
+  const results: ScheduleRunResult[] = [];
+  for (const schedule of schedules) {
+    const remainingMs = sweepDeadlineMs - ctx.now().getTime();
+    if (remainingMs < 1_000) {
+      const message =
+        "Skipped because the hourly automation time budget was reached. This schedule will retry on the next hourly run.";
+      try {
+        await store.updateSearchScheduleRun(schedule.userId, {
+          lastRunAt: ctx.now().toISOString(),
+          lastRunStatus: "failed",
+          lastRunError: message,
+          lastFetchedCount: 0,
+          lastRepliedCount: 0,
+        });
+      } catch {
+        // Best-effort persistence; the sweep still reports the skipped run.
+      }
+      results.push({
+        userId: schedule.userId,
+        status: "failed",
+        fetchedCount: 0,
+        leadsSavedCount: 0,
+        repliedCount: 0,
+        analysisPending: false,
+        errorMessage: message,
+      });
+      continue;
+    }
+    try {
+      results.push(
+        await runOneSchedule(
+          schedule,
+          ctx,
+          Math.min(sweepBudgetMs, remainingMs),
+        ),
+      );
+    } catch (error) {
+      results.push({
+        userId: schedule.userId,
+        status: "failed",
+        fetchedCount: 0,
+        leadsSavedCount: 0,
+        repliedCount: 0,
+        analysisPending: false,
+        errorMessage: safeErrorMessage(
+          error,
+          "Scheduled search failed for this user.",
+        ),
+      });
+    }
+  }
+  return {
+    schedulesChecked: schedules.length,
+    schedulesSucceeded: results.filter((item) => item.status === "success")
+      .length,
+    schedulesPartial: results.filter((item) => item.status === "partial")
+      .length,
+    schedulesFailed: results.filter((item) => item.status === "failed").length,
+    totalFetched: results.reduce((sum, item) => sum + item.fetchedCount, 0),
+    totalReplied: results.reduce((sum, item) => sum + item.repliedCount, 0),
+    results,
+  };
+}

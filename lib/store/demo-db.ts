@@ -5,6 +5,9 @@ import path from "node:path";
 import {
   isAnalysisStatus,
   isPostIntent,
+  isScheduleRunStatus,
+  isSearchPostLanguage,
+  isSearchSource,
   type AnalysisStatus,
   type ConnectedAccount,
   type LeadAnalysisRecord,
@@ -12,6 +15,7 @@ import {
   type LeadRecord,
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
+  type SearchSchedule,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -52,6 +56,7 @@ export type DemoDatabase = {
   leads: LeadRecord[];
   replies: ReplySuggestionRecord[];
   learningProfiles: UserLearningProfile[];
+  searchSchedules: SearchSchedule[];
 };
 
 export function emptyDemoDatabase(): DemoDatabase {
@@ -67,6 +72,7 @@ export function emptyDemoDatabase(): DemoDatabase {
     leads: [],
     replies: [],
     learningProfiles: [],
+    searchSchedules: [],
   };
 }
 
@@ -226,6 +232,66 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
             item.userId.length > 0 && item.feedbackFingerprint.length > 0,
         )
     : [];
+  const searchSchedules: SearchSchedule[] = Array.isArray(value.searchSchedules)
+    ? (value.searchSchedules as unknown[])
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === "object",
+        )
+        .map((item) => {
+          const numeric = (raw: unknown, fallback: number, max: number) =>
+            typeof raw === "number" && Number.isFinite(raw)
+              ? Math.min(max, Math.max(0, Math.floor(raw)))
+              : fallback;
+          return {
+            userId: typeof item.userId === "string" ? item.userId : "",
+            enabled: item.enabled === true,
+            goal: typeof item.goal === "string" ? item.goal : "",
+            keywords: Array.isArray(item.keywords)
+              ? item.keywords.filter(
+                  (keyword): keyword is string => typeof keyword === "string",
+                )
+              : [],
+            source: isSearchSource(item.source)
+              ? item.source
+              : "ckelepel_threads",
+            language: isSearchPostLanguage(item.language)
+              ? item.language
+              : "all",
+            limit: Math.max(
+              1,
+              numeric(item.limit, 20, 100),
+            ),
+            autoReply: item.autoReply === true,
+            maxRepliesPerRun: Math.max(
+              1,
+              numeric(item.maxRepliesPerRun, 3, 20),
+            ),
+            lastRunAt:
+              typeof item.lastRunAt === "string" && item.lastRunAt
+                ? item.lastRunAt
+                : null,
+            lastRunStatus: isScheduleRunStatus(item.lastRunStatus)
+              ? item.lastRunStatus
+              : null,
+            lastRunError:
+              typeof item.lastRunError === "string" && item.lastRunError
+                ? item.lastRunError
+                : null,
+            lastFetchedCount: numeric(item.lastFetchedCount, 0, 100),
+            lastRepliedCount: numeric(item.lastRepliedCount, 0, 100),
+            createdAt:
+              typeof item.createdAt === "string" ? item.createdAt : "",
+            updatedAt:
+              typeof item.updatedAt === "string" ? item.updatedAt : "",
+          };
+        })
+        .filter(
+          (item) =>
+            item.userId.length > 0 &&
+            (item.goal.length > 0 || item.keywords.length > 0),
+        )
+    : [];
   return {
     version: 1,
     users: Array.isArray(value.users) ? value.users : [],
@@ -240,6 +306,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     leads: Array.isArray(value.leads) ? value.leads : [],
     replies,
     learningProfiles,
+    searchSchedules,
   };
 }
 

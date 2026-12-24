@@ -15,6 +15,7 @@ import {
   normalizeKeywords,
   safeNextPath,
   saveLeadSchema,
+  searchScheduleSchema,
   searchSchema,
   unsupportedKeysMessage,
 } from "@/lib/validation";
@@ -211,6 +212,94 @@ describe("search validation", () => {
     assert.equal(safeNextPath("//evil.example"), "/dashboard");
     assert.equal(safeNextPath("/api/search"), "/dashboard");
     assert.equal(safeNextPath("/login"), "/dashboard");
+  });
+});
+
+describe("schedule validation", () => {
+  it("accepts goal and keywords with safe defaults", () => {
+    const parsed = searchScheduleSchema.parse({
+      goal: "  Cari customer yang butuh website  ",
+      keywords: [" Website ", "website", "web app"],
+      source: "ckpelel_threads",
+      limit: 50,
+    });
+    assert.equal(parsed.enabled, false);
+    assert.equal(parsed.goal, "Cari customer yang butuh website");
+    assert.deepEqual(parsed.keywords, ["Website", "web app"]);
+    assert.equal(parsed.source, "ckelepel_threads");
+    assert.equal(parsed.language, "all");
+    assert.equal(parsed.limit, 50);
+    assert.equal(parsed.autoReply, false);
+    assert.equal(parsed.maxRepliesPerRun, 3);
+  });
+
+  it("accepts keyword-only schedules and validates reply settings", () => {
+    const parsed = searchScheduleSchema.parse({
+      enabled: true,
+      keywords: ["website"],
+      source: "demo",
+      autoReply: true,
+      maxRepliesPerRun: 20,
+      language: "id",
+    });
+    assert.equal(parsed.enabled, true);
+    assert.equal(parsed.goal, "");
+    assert.equal(parsed.autoReply, true);
+    assert.equal(parsed.maxRepliesPerRun, 20);
+    assert.equal(parsed.language, "id");
+  });
+
+  it("rejects empty schedules, invalid limits, and extra keys", () => {
+    assert.equal(
+      searchScheduleSchema.safeParse({ source: "demo" }).success,
+      false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        goal: "  ",
+        keywords: [],
+        source: "demo",
+      }).success,
+      false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        goal: "hi",
+        source: "demo",
+      }).success,
+      false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        limit: 51,
+      }).success,
+      false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        maxRepliesPerRun: 21,
+      }).success,
+      false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        keywords: ["website"],
+        source: "manual",
+      }).success,
+      false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        cron: "* * * * *",
+      }).success,
+      false,
+    );
   });
 });
 

@@ -189,6 +189,8 @@ function readPositiveInt(name: string, fallback: number, min: number, max: numbe
 
 export const DEFAULT_SEARCH_MAX_KEYWORDS = 5;
 export const DEFAULT_SEARCH_MAX_RESULTS = 50;
+/** Hard upper bound for a single connector candidate pool fetch. */
+export const MAX_SEARCH_CANDIDATE_LIMIT = 100;
 export const DEFAULT_AI_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH = 10;
 export const DEFAULT_AI_TOKEN_BUDGET_PER_MIN = 7_000;
@@ -211,6 +213,21 @@ export function getSearchLimits(): { maxKeywords: number; maxResults: number } {
       100,
     ),
   };
+}
+
+/**
+ * Candidate pool requested from a connector before seen/suppressed filtering.
+ * The final result still honors the caller's limit, but fetching extra
+ * candidates lets fresh posts backfill slots taken by already-seen ones.
+ */
+export function getSearchCandidateLimit(requestedLimit: number): number {
+  const safeLimit = Number.isFinite(requestedLimit)
+    ? Math.max(1, Math.floor(requestedLimit))
+    : 1;
+  return Math.min(
+    MAX_SEARCH_CANDIDATE_LIMIT,
+    Math.max(safeLimit, safeLimit * 2),
+  );
 }
 
 export function getAiRequestTimeoutMs(): number {

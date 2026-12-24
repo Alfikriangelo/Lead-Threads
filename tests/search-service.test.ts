@@ -760,7 +760,8 @@ describe("search orchestration", () => {
         return chatResponse(JSON.stringify(groqAnalysis({ intent })));
       }) as typeof fetch;
       const input = searchSchema.parse({
-        keywords: ["web app"],
+        // Unique sample keyword so the repeated search has no unseen match.
+        keywords: ["physiotherapy"],
         source: "demo",
         limit: 1,
       });

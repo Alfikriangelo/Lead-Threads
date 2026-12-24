@@ -14,6 +14,7 @@ import {
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
   type SearchResultItem,
+  type SearchSchedule,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -29,6 +30,7 @@ import type {
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
   UpdateSearchResultStatusInput,
+  UpdateSearchScheduleRunInput,
   UpsertAnalysisInput,
   UpsertPostInput,
 } from "./types";
@@ -623,6 +625,64 @@ export class DemoStore implements DataStore {
     });
   }
 
+  async getSearchSchedule(userId: string): Promise<SearchSchedule | null> {
+    return withDemoDb((db) => {
+      const schedule = db.searchSchedules.find(
+        (item) => item.userId === userId,
+      );
+      return schedule ? structuredClone(schedule) : null;
+    });
+  }
+
+  async saveSearchSchedule(schedule: SearchSchedule): Promise<SearchSchedule> {
+    return withDemoDb((db) => {
+      const timestamp = now();
+      const index = db.searchSchedules.findIndex(
+        (item) => item.userId === schedule.userId,
+      );
+      const normalized: SearchSchedule = {
+        ...schedule,
+        keywords: [...schedule.keywords],
+        updatedAt: schedule.updatedAt || timestamp,
+        createdAt:
+          index >= 0
+            ? db.searchSchedules[index].createdAt || schedule.createdAt
+            : schedule.createdAt || timestamp,
+      };
+      if (index >= 0) db.searchSchedules[index] = normalized;
+      else db.searchSchedules.push(normalized);
+      return structuredClone(normalized);
+    });
+  }
+
+  async updateSearchScheduleRun(
+    userId: string,
+    patch: UpdateSearchScheduleRunInput,
+  ): Promise<SearchSchedule | null> {
+    return withDemoDb((db) => {
+      const schedule = db.searchSchedules.find(
+        (item) => item.userId === userId,
+      );
+      if (!schedule) return null;
+      schedule.lastRunAt = patch.lastRunAt;
+      schedule.lastRunStatus = patch.lastRunStatus;
+      schedule.lastRunError = patch.lastRunError;
+      schedule.lastFetchedCount = patch.lastFetchedCount;
+      schedule.lastRepliedCount = patch.lastRepliedCount;
+      schedule.updatedAt = now();
+      return structuredClone(schedule);
+    });
+  }
+
+  async listEnabledSearchSchedules(): Promise<SearchSchedule[]> {
+    return withDemoDb((db) =>
+      db.searchSchedules
+        .filter((item) => item.enabled)
+        .map((item) => structuredClone(item))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    );
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -824,6 +884,9 @@ export class DemoStore implements DataStore {
       db.analyses = db.analyses.filter((item) => item.userId !== userId);
       db.posts = db.posts.filter((item) => item.userId !== userId);
       db.learningProfiles = db.learningProfiles.filter(
+        (item) => item.userId !== userId,
+      );
+      db.searchSchedules = db.searchSchedules.filter(
         (item) => item.userId !== userId,
       );
     });

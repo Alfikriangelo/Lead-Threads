@@ -31,7 +31,7 @@ export async function getAdminStore(): Promise<DataStore> {
     if (!client) {
       throw new ApiError(
         "ADMIN_NOT_CONFIGURED",
-        "Scheduled learning requires SUPABASE_SECRET_KEY on the server.",
+        "Scheduled jobs require SUPABASE_SECRET_KEY on the server.",
         503,
       );
     }

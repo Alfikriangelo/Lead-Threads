@@ -267,9 +267,10 @@ export default function PolicyContent() {
                   <li>
                     <strong>Application data.</strong> We store the content you
                     create or that the app generates for you: search keywords
-                    and search history, account settings, lead statuses, AI
-                    classification output, lead scores, reply drafts, feedback
-                    on analyses, and notes.
+                    and search history, account settings, hourly automation
+                    schedule settings and run summaries, lead statuses, AI
+                    classification output, lead scores, reply drafts and sent
+                    reply records, feedback on analyses, and notes.
                   </li>
                   <li>
                     <strong>Technical data.</strong> Like most online services,
@@ -324,12 +325,14 @@ export default function PolicyContent() {
                   </li>
                   <li>
                     Generate internal lead scores and draft replies for you to
-                    review. Draft replies are suggestions only and are never
-                    posted or sent automatically. You review and edit them, and
-                    you can copy a draft yourself. You can also send a draft as
-                    a reply through the Meta Threads API only when that optional
-                    integration is enabled, your Threads account is connected
-                    with publish permission, and you explicitly confirm Send.
+                    review. Replies are not posted automatically unless you turn
+                    on the optional hourly auto-send in Settings, which
+                    publishes replies from your connected Threads account to
+                    matching posts. You can also review and edit drafts, copy a
+                    draft yourself, or send a draft as a reply through the Meta
+                    Threads API only when that optional integration is enabled,
+                    your Threads account is connected with publish permission,
+                    and you explicitly confirm Send.
                   </li>
                   <li>
                     Remember which analyses you marked as relevant or not
@@ -376,8 +379,9 @@ export default function PolicyContent() {
                         deployment or the Threads API if an operator enables it,
                         and, only if you connect a Threads account on a
                         deployment that enables it, authenticating your Threads
-                        account and publishing a reply to Threads only when you
-                        explicitly confirm Send in a reply draft.
+                        account and publishing a reply to Threads when you
+                        explicitly confirm Send in a reply draft or when you turn
+                        on the optional hourly auto-send in Settings.
                       </p>
                       <p>
                         <strong>Information involved.</strong> Public post
@@ -385,10 +389,10 @@ export default function PolicyContent() {
                         searches, the requests needed to access Threads, and,
                         only if you connect a Threads account on a deployment
                         that enables it, your account identifier, username,
-                        granted permissions, and access tokens. If you
-                        explicitly send a reply draft, we also send the reply
-                        text and target post ID to Meta and receive the
-                        published reply ID.
+                        granted permissions, and access tokens. When you send a
+                        reply draft or hourly auto-send publishes a reply, we
+                        also send the reply text and target post ID to Meta and
+                        receive the published reply ID.
                       </p>
                       <p>
                         <strong>Handling.</strong> Meta processes this
@@ -617,6 +621,7 @@ export default function PolicyContent() {
                     <dt>Search history and settings</dt>
                     <dd>
                       Search keywords, filters, result counts, and status,
+                      hourly automation goal, keywords, and last-run summary,
                       together with your profile name and workspace settings,
                       are kept while your account is active until you delete
                       them. You can delete an individual search history entry on
@@ -646,9 +651,9 @@ export default function PolicyContent() {
                   You can delete all workspace data yourself at any time in
                   Settings using &ldquo;Delete workspace data&rdquo;. This
                   immediately removes your saved leads, notes, reply drafts,
-                  search history, analyses, imported posts, and any optional
-                  Threads connection from active systems, while your login stays
-                  active. You can also delete individual search history entries
+                  hourly automation schedule, search history, analyses,
+                  imported posts, learning profile, and any optional Threads
+                  connection from active systems, while your login stays active. You can also delete individual search history entries
                   on the Search History page, or delete a lead with its notes
                   and reply drafts while its stored post and analysis remain. If
                   the optional Threads account connection is enabled and you

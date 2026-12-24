@@ -24,7 +24,7 @@ import {
 import { getThreadsConfig, isThreadsConfigured } from "@/lib/env";
 import { calibrateAnalysisWithLearning } from "@/lib/learning";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
-import { getStore } from "@/lib/store";
+import { getStore, type DataStore } from "@/lib/store";
 import type {
   ImportInput,
   LeadListQuery,
@@ -80,8 +80,9 @@ export async function saveLeadForUser(
   userId: string,
   postId: string,
   analysisId?: string,
+  options: { store?: DataStore } = {},
 ): Promise<LeadRecord> {
-  const store = await getStore();
+  const store = options.store ?? (await getStore());
   const post = await store.getPost(userId, postId);
   if (!post) {
     throw new ApiError(
@@ -236,8 +237,9 @@ export async function importManualLead(
 export async function generateDraftReplyForLead(
   userId: string,
   leadId: string,
+  options: { store?: DataStore } = {},
 ): Promise<ReplySuggestionRecord> {
-  const store = await getStore();
+  const store = options.store ?? (await getStore());
   const lead = await store.getLeadDetail(userId, leadId);
   if (!lead) {
     throw new ApiError("NOT_FOUND", "Lead not found.", 404);
@@ -274,6 +276,7 @@ function isConnectionExpired(connection: ConnectedAccount): boolean {
 export async function getReplySendReadinessForUser(
   userId: string,
   post: Pick<PostRecord, "source" | "externalPostId" | "permalink">,
+  options: { store?: DataStore } = {},
 ): Promise<ReplySendReadiness> {
   if (!isThreadsReplyTarget(post)) {
     return {
@@ -302,7 +305,7 @@ export async function getReplySendReadinessForUser(
         "Direct send is disabled on this deployment. Copy the reply and post it yourself, or ask the operator to enable the Meta Threads API.",
     };
   }
-  const store = await getStore();
+  const store = options.store ?? (await getStore());
   const connection = await store.getConnection(userId, "threads");
   if (!connection || connection.connectionStatus === "disconnected") {
     return {
@@ -331,8 +334,9 @@ export async function sendReplyForUser(
   userId: string,
   replyId: string,
   content: string,
+  options: { store?: DataStore; now?: () => Date } = {},
 ): Promise<ReplySuggestionRecord> {
-  const store = await getStore();
+  const store = options.store ?? (await getStore());
   const reply = await store.getReply(userId, replyId);
   if (!reply) {
     throw new ApiError("NOT_FOUND", "Reply draft not found.", 404);
@@ -426,7 +430,7 @@ export async function sendReplyForUser(
   });
   const sent = await store.markReplySent(userId, reply.id, {
     content: text,
-    sentAt: new Date().toISOString(),
+    sentAt: (options.now?.() ?? new Date()).toISOString(),
     remoteReplyId,
   });
   if (!sent) {

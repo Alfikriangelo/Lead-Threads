@@ -221,6 +221,78 @@ export const searchSchema = z
 
 export type SearchInput = z.output<typeof searchSchema>;
 
+const scheduleGoalSchema = z
+  .string()
+  .trim()
+  .max(300, "Keep your goal under 300 characters.")
+  .optional()
+  .default("")
+  .refine((value) => value.length === 0 || value.length >= 3, {
+    message: "Describe your goal in at least 3 characters.",
+  });
+
+export const searchScheduleSchema = z
+  .object({
+    enabled: z.boolean().optional().default(false),
+    goal: scheduleGoalSchema,
+    keywords: z.array(keywordSchema).optional().default([]),
+    source: searchSourceSchema,
+    language: z.enum(SEARCH_POST_LANGUAGES).optional().default("all"),
+    limit: z.coerce
+      .number()
+      .int("Limit must be a whole number.")
+      .min(1, "Limit must be at least 1.")
+      .optional(),
+    autoReply: z.boolean().optional().default(false),
+    maxRepliesPerRun: z.coerce
+      .number()
+      .int("Replies per run must be a whole number.")
+      .min(1, "Send at least 1 reply per run.")
+      .max(20, "Send at most 20 replies per run.")
+      .optional()
+      .default(3),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    const limits = getSearchLimits();
+    const keywords = normalizeKeywords(data.keywords);
+    if (data.goal.length === 0 && keywords.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["goal"],
+        message: "Describe your goal or enter at least one keyword.",
+      });
+    }
+    if (keywords.length > limits.maxKeywords) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["keywords"],
+        message: `Use at most ${limits.maxKeywords} keywords per schedule.`,
+      });
+    }
+    const limit = data.limit ?? Math.min(20, limits.maxResults);
+    if (limit > limits.maxResults) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["limit"],
+        message: `Limit must be ${limits.maxResults} or fewer.`,
+      });
+    }
+  })
+  .transform((data) => {
+    const limits = getSearchLimits();
+    return {
+      ...data,
+      keywords: normalizeKeywords(data.keywords),
+      limit: Math.min(
+        data.limit ?? Math.min(20, limits.maxResults),
+        limits.maxResults,
+      ),
+    };
+  });
+
+export type ScheduleInput = z.output<typeof searchScheduleSchema>;
+
 /** True when a validation failure is an extra/unsupported field. */
 export function hasUnsupportedKeys(error: z.ZodError): boolean {
   return error.issues.some(

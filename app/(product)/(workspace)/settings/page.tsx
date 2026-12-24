@@ -3,6 +3,10 @@ import Link from "next/link";
 import { signOutAction } from "@/app/actions/auth";
 import DeleteWorkspaceDataButton from "@/components/app/DeleteWorkspaceDataButton";
 import SettingsProfileForm from "@/components/app/SettingsProfileForm";
+import SettingsScheduleForm, {
+  type ScheduleFormValues,
+  type ScheduleSourceOption,
+} from "@/components/app/SettingsScheduleForm";
 import ThreadsDisconnectButton from "@/components/app/ThreadsDisconnectButton";
 import { ConnectorStateBadge, TestDataBadge } from "@/components/app/Badges";
 import {
@@ -28,7 +32,8 @@ import {
 } from "@/components/app/ui";
 import { getAiProviderInfo } from "@/lib/ai";
 import { requireUser } from "@/lib/auth";
-import { isDemoMode, isThreadsConfigured } from "@/lib/env";
+import type { SearchSource } from "@/lib/domain";
+import { getSearchLimits, isDemoMode, isThreadsConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
 import { CONTACT_EMAIL, privacyMailto } from "@/lib/site";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
@@ -83,9 +88,10 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const store = await getStore();
   const params = await searchParams;
 
-  const [connection, dataSources] = await Promise.all([
+  const [connection, dataSources, schedule] = await Promise.all([
     store.getConnection(user.id, "threads"),
     listDataSourcesForUser(user.id),
+    store.getSearchSchedule(user.id),
   ]);
   const threadsConfigured = isThreadsConfigured();
   const otherSources = dataSources.filter(
@@ -93,13 +99,52 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   );
   const provider = getAiProviderInfo();
   const demoMode = isDemoMode();
+  const searchLimits = getSearchLimits();
+
+  const scheduleSources: ScheduleSourceOption[] = dataSources
+    .filter((source) => source.source !== "manual")
+    .map((source) => ({
+      source: source.source as SearchSource,
+      label: source.label,
+      state: source.state,
+      available: source.available,
+    }));
+  const defaultScheduleSource: SearchSource =
+    scheduleSources.find(
+      (source) => source.source === "ckelepel_threads" && source.available,
+    )?.source ??
+    scheduleSources.find(
+      (source) => source.source === "threads" && source.state === "connected",
+    )?.source ??
+    scheduleSources.find((source) => source.source === "demo")?.source ??
+    "demo";
+  const initialSchedule: ScheduleFormValues = {
+    enabled: schedule?.enabled ?? false,
+    goal: schedule?.goal ?? "",
+    keywords: schedule?.keywords ?? [],
+    source: schedule?.source ?? defaultScheduleSource,
+    language: schedule?.language ?? "all",
+    limit: Math.min(
+      schedule?.limit ?? Math.min(20, searchLimits.maxResults),
+      searchLimits.maxResults,
+    ),
+    autoReply: schedule?.autoReply ?? false,
+    maxRepliesPerRun: schedule?.maxRepliesPerRun ?? 3,
+  };
+  const threadsConnected = connection?.connectionStatus === "connected";
+  const threadsExpired = connection?.connectionStatus === "expired";
+  const autoReplyAvailable = threadsConfigured && threadsConnected;
+  const autoReplyUnavailableReason = !threadsConfigured
+    ? "Auto-send is disabled on this deployment because the Meta Threads API is not enabled. The hourly search still runs and saves leads, but replies stay unsent."
+    : threadsExpired
+      ? "Your Threads connection is expired. Reconnect Threads above to enable auto-send."
+      : !threadsConnected
+        ? "Connect your Threads account above to enable auto-send. Until then, the hourly search still runs and saves leads."
+        : null;
 
   const threadsKey =
     typeof params.threads === "string" ? params.threads : undefined;
   const notice = threadsKey ? THREADS_NOTICES[threadsKey] : undefined;
-
-  const threadsConnected = connection?.connectionStatus === "connected";
-  const threadsExpired = connection?.connectionStatus === "expired";
 
   return (
     <div>
@@ -313,6 +358,45 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               History.
             </p>
           </section>
+
+          <section
+            className={`${cardClass} ${cardPad}`}
+            aria-labelledby="settings-schedule-title"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="settings-schedule-title" className={sectionTitleClass}>
+                Hourly automation
+              </h2>
+              <span
+                className={
+                  initialSchedule.enabled ? pillConnected : pillNeutral
+                }
+              >
+                {initialSchedule.enabled ? "Enabled" : "Paused"}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
+              Configure a search that runs every hour with your goal and
+              keywords, analyzes fresh matching posts, and saves relevant leads
+              automatically. Turn on auto-send to publish replies from your
+              connected Threads account during the same hourly run.
+            </p>
+            <SettingsScheduleForm
+              initial={initialSchedule}
+              saved={{
+                lastRunAt: schedule?.lastRunAt ?? null,
+                lastRunStatus: schedule?.lastRunStatus ?? null,
+                lastRunError: schedule?.lastRunError ?? null,
+                lastFetchedCount: schedule?.lastFetchedCount ?? 0,
+                lastRepliedCount: schedule?.lastRepliedCount ?? 0,
+              }}
+              sources={scheduleSources}
+              maxKeywords={searchLimits.maxKeywords}
+              maxResults={searchLimits.maxResults}
+              autoReplyAvailable={autoReplyAvailable}
+              autoReplyUnavailableReason={autoReplyUnavailableReason}
+            />
+          </section>
         </div>
 
         <div className="min-w-0 space-y-6">
@@ -358,11 +442,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               <li className="flex gap-2">
                 <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                 <span>
-                  Reply drafts are suggestions only. They are never posted or
-                  sent to Threads automatically. You can copy a draft, or use
-                  Send when the optional Meta Threads API connection is ready
-                  and confirm the reply before it is published from your
-                  connected account.
+                  Reply drafts are suggestions only and are not sent unless you
+                  confirm Send on a lead page or turn on auto-send in Hourly
+                  automation. Manual sending requires the optional Meta Threads
+                  API connection and a confirmed reply before it is published
+                  from your connected account.
                 </span>
               </li>
             </ul>
@@ -396,10 +480,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               </p>
               <p className="mt-1.5 text-xs leading-relaxed text-body">
                 This removes your saved leads, notes, reply drafts, search
-                history, analyses, imported posts, and Threads connection right
-                away, so you do not need to wait for a request. Your login stays
-                active and you can start fresh at any time. Individual search
-                history entries can also be deleted from Search History.
+                history, analyses, imported posts, hourly automation schedule,
+                and Threads connection right away, so you do not need to wait
+                for a request. Your login stays active and you can start fresh
+                at any time. Individual search history entries can also be
+                deleted from Search History.
               </p>
               <div className="mt-3">
                 <DeleteWorkspaceDataButton />

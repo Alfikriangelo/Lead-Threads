@@ -1,4 +1,4 @@
-name: Scheduled Learning
+name: Hourly Automation
 
 on:
   schedule:
@@ -6,10 +6,14 @@ on:
   workflow_dispatch:
 
 jobs:
-  learn:
+  automate:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Vercel learning cron
+      - name: Trigger scheduled learning
         run: |
           curl -X POST https://lead-threads.vercel.app/api/cron/learn \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+      - name: Trigger hourly search schedule
+        run: |
+          curl -X POST https://lead-threads.vercel.app/api/cron/schedule \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

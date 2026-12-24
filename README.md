@@ -66,27 +66,37 @@ hardening, and the fail-closed third-party connector adapter).
   and relevance filters, a result-view AI category filter that supports any
   category or multiple selected categories, partial-result and per-post AI
   failure states, source diagnostics, and saved search history including
-  empty, partial, failed, and rate-limited runs.
+  empty, partial, failed, and rate-limited runs. A search fetches a larger
+  connector candidate pool (up to 100) before filtering previously seen and
+  learned-suppressed posts, so limits up to 50 still return up to 50 fresh
+  matches when enough exist.
 - **Lead management.** Save leads from search results or manual import,
   statuses (New, Qualified, Contacted, Converted, Not Interested), notes,
   filters including source, pagination, lead deletion, and re-analysis of a
   saved lead.
 - **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Every
-  draft includes the portfolio link `https://alfikriportfolio.vercel.app/` and
-  stays within the 500-character Threads reply limit. Drafts are never posted
-  or sent to Threads automatically; when the optional Meta Threads API
+  draft includes the portfolio link `https://alfikriportfolio.vercel.app/`
+  exactly once and stays within the 500-character Threads reply limit. Drafts
+  are not sent automatically by default. When the optional Meta Threads API
   integration is enabled and a Threads account is connected with
   `threads_content_publish`, you can explicitly confirm Send to publish a
-  reply from that account.
+  reply from that account, or turn on auto-send in the hourly scheduler.
 - **Search History page.** Browse all search history records, review keywords,
   source, parameters, status, and error codes, delete one history record
   without touching leads or stored posts, and paginate older records.
 - **Dashboard.** Lead stats, distributions by status, priority, and category,
   recent leads, recent searches linked to Search History, quick search, and
   live data-source statuses.
+- **Hourly automation.** Configure a per-user hourly search in Settings with a
+  goal and/or keywords, source, post language, result limit, and optional
+  auto-send of replies to matching leads. Relevant analyzed posts are saved as
+  leads automatically, and auto-send publishes from the connected Threads
+  account only for eligible live posts, up to the configured per-run cap. The
+  last run timestamp, status, fetched/replied counts, and safe notes appear in
+  Settings.
 - **Settings.** Profile, data sources with live connector statuses and
-  disconnect controls, AI provider status, privacy links, self-service
-  workspace data deletion, and account deletion instructions.
+  disconnect controls, hourly automation, AI provider status, privacy links,
+  self-service workspace data deletion, and account deletion instructions.
 - **Consistent API envelopes.** Success responses use
   `{ "success": true, "data": ... }` and failures use
   `{ "success": false, "error": { "code", "message", "requestId" } }`.
@@ -113,7 +123,7 @@ Product pages (all require a signed-in session except auth pages):
 | `/history` | Full search history with pagination and per-entry delete |
 | `/leads` | Saved lead list with filters, source filter, and pagination |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
-| `/settings` | Profile, data sources, AI status, privacy and deletion, session |
+| `/settings` | Profile, data sources, hourly automation, AI status, privacy and deletion, session |
 
 API routes (all JSON routes use the response envelope above):
 
@@ -130,6 +140,8 @@ API routes (all JSON routes use the response envelope above):
 - `POST /api/analysis/[id]/feedback`
 - `POST /api/import`
 - `PATCH /api/profile`
+- `GET/PUT /api/schedule` (per-user hourly automation configuration)
+- `GET/POST /api/cron/learn`, `GET/POST /api/cron/schedule` (cron-secret protected)
 - `DELETE /api/workspace/data`
 - `GET /api/data-sources`, `POST /api/data-sources/[source]/disconnect`
 - Compatible alias `POST /api/connections/threads/disconnect`
@@ -200,7 +212,8 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | --- | --- | --- |
 | `NEXT_PUBLIC_SITE_URL` | `https://threadsleadfinder.com` | `metadataBase`, canonical URLs, Open Graph, JSON-LD, `robots.txt`, `sitemap.xml`, default OAuth redirect |
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | empty | Enables Supabase auth and database mode; `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are accepted as aliases |
-| `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks); never exposed to the browser |
+| `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks, and scheduled jobs across users); never exposed to the browser |
+| `CRON_SECRET` | empty | Shared secret for `/api/cron/learn` and `/api/cron/schedule`; GitHub Actions sends it as `Authorization: Bearer <CRON_SECRET>` every hour |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
 | `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
@@ -249,6 +262,10 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261224000004_reply_send_tracking.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261224000005_analysis_queue_leases.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261224000006_feedback_learning.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261225000001_search_schedules.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -276,11 +293,15 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    seventh migration adds `search_history_results.lease_expires_at` for the
    lease-based analysis queue (requeueing rows stuck in `running`) and
    `posts.seen_in_search_at` so posts returned by a search are never shown
-   again in later searches for the same user. Preserve all migrations; do not
-   replace them. Existing deployments must apply the third, fourth, fifth,
-   sixth, and seventh migrations before using search history details, per-post
-   analysis states, goal filtering, reply send tracking, and cross-search
-   result deduplication.
+   again in later searches for the same user. The eighth migration adds
+   `lead_analysis.feedback_updated_at` and the `user_learning_profiles` table
+   with RLS. The ninth migration adds `search_schedules` for the per-user
+   hourly automation configuration and last-run summary, with RLS and an
+   `updated_at` trigger. Preserve all migrations; do not replace them.
+   Existing deployments must apply the third through ninth migrations before
+   using search history details, per-post analysis states, goal filtering,
+   reply send tracking, cross-search result deduplication, feedback learning,
+   and hourly automation.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
    `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
    confirmation and recovery links through `/api/auth/confirm`.
@@ -479,10 +500,54 @@ profile (`lib/learning.ts`) from all labelled feedback:
 A SHA-256 feedback fingerprint (sorted `analysisId:feedback` pairs) gates each
 learning run: when nothing changed since the last stored profile for that user,
 the run is skipped. Supabase mode requires `SUPABASE_SECRET_KEY` (service role)
-for the cron endpoint and `CRON_SECRET` to authorize scheduled cron calls
-(sent as `Authorization: Bearer <CRON_SECRET>` by GitHub Actions). See
+for the cron endpoints and `CRON_SECRET` to authorize scheduled cron calls
+(sent as `Authorization: Bearer <CRON_SECRET>` by GitHub Actions). Vercel
+Hobby only permits daily cron, so the hourly cadence runs through
+`.github/workflows/learn.yml` (cron `0 * * * *`), which calls both
+`/api/cron/learn` and `/api/cron/schedule`. See
 `supabase/migrations/20261224000006_feedback_learning.sql` for the
 `feedback_updated_at` column and `user_learning_profiles` table with RLS.
+
+### Hourly automation scheduler
+
+Each user can configure one hourly schedule from Settings or
+`GET/PUT /api/schedule`: enabled toggle, natural-language goal and/or keywords,
+source (`demo`, `threads`, or `ckelepel_threads`), post language, result limit
+(up to `SEARCH_MAX_RESULTS`, default 50), auto-send toggle, and maximum
+auto-sent replies per run (1 to 20, default 3). Settings are stored in
+`search_schedules` (`supabase/migrations/20261225000001_search_schedules.sql`).
+When no goal or keyword is set, validation rejects the schedule.
+
+The hourly job (`POST /api/cron/schedule`, authorized with `CRON_SECRET`)
+iterates enabled schedules:
+
+- **Search and analyze.** It runs the schedule's goal/keywords search with the
+  same goal planner, candidate pool, seen-post deduplication, and learned
+  suppression as manual searches, marks the search history with
+  `parameters.schedule = true`, then drains the queued analysis in bounded
+  batches. If the previous scheduled analysis is still queued, the next hourly
+  run drains it before starting a new search. The whole sweep stays inside a
+  45-second budget (under the route's 60-second limit); schedules that run out
+  of budget are recorded as failed and retried on the next hour.
+- **Save relevant leads.** Every analyzed relevant post in scheduled search
+  history is saved as a lead if it is not already saved.
+- **Optional auto-send.** With auto-send on, the job drafts and publishes
+  replies through the connected Threads account for eligible live posts only,
+  up to `maxRepliesPerRun` per run. It skips posts that already have a sent
+  reply and leads marked `Contacted`, `Converted`, or `Not Interested`, checks
+  the same send readiness as manual Send (`THREADS_META_API_ENABLED=true`,
+  credentials, `TOKEN_ENCRYPTION_KEY`, connected unexpired account with
+  `threads_content_publish`, numeric Threads post ID, and for ckelepel posts a
+  resolvable permalink), then marks sent leads `Contacted`. Auto-send is off
+  by default. If Meta sending is unavailable, leads are still saved and the
+  run is marked `partial` with a safe note.
+- **Run summary.** Each run stores `last_run_at`, `last_run_status`
+  (`success`, `partial`, or `failed`), `last_run_error`, `last_fetched_count`,
+  and `last_replied_count`, shown in Settings.
+
+Auto-send cannot be used with sample data or manual imports, and unreachable
+posts are skipped. If a run runs out of time while sending, the remaining
+eligible leads are retried on the next hourly run.
 
 ### Threads setup
 
@@ -537,8 +602,9 @@ creates a text container with `POST /v1.0/:userId/threads` (`media_type=TEXT`,
 stores `sent_at` and `remote_reply_id` on the draft. Sends are rate limited, require explicit
 confirmation in the UI, and a draft that was already sent is rejected with
 `REPLY_ALREADY_SENT`. A `403` or Meta error code `10`/`200` is mapped to
-`SOURCE_NOT_AUTHORIZED` with a reconnect message. Drafts are never sent
-automatically.
+`SOURCE_NOT_AUTHORIZED` with a reconnect message. Manual sends always require
+explicit confirmation; the only automatic path is the opt-in hourly scheduler
+auto-send described above.
 
 ### Live Threads connector: ckelepel-threads
 
@@ -673,8 +739,10 @@ controls, Groq retry/timeout behavior with injected dependencies, connector
 gate fail-closed behavior and no-loader/package invocation, Ckelepel response
 normalization, malformed record diagnostics, deduplication, timeouts, demo
 store ownership and deletion, stored search history results, search
-orchestration partial failures, goal planning and fallback, goal criteria
-matching, and API error-code mapping. Live Supabase,
+orchestration partial failures, candidate-pool backfill up to the 50-result
+limit, goal planning and fallback, goal criteria matching, feedback learning,
+hourly scheduler search/lead/auto-send behavior, schedule validation and cron
+authentication, and API error-code mapping. Live Supabase,
 Groq, and Threads smoke checks remain environment-dependent and require
 credentials and the latest migrations.
 
@@ -782,8 +850,15 @@ credentials and the latest migrations.
   and deleting a lead does not delete its stored post or analysis.
 - The sixth migration `20261224000004_reply_send_tracking.sql` must be applied
   to the live project before sending replies, because the store reads and writes
-  `reply_suggestions.sent_at` and `remote_reply_id`.
-- Reply drafts are never sent automatically. Copying works always; the Send
-  button needs the optional Meta Threads API enabled, a connected Threads
-  account with `threads_content_publish`, and a live Threads post with a
-  numeric ID. Demo and manual posts must be replied to by hand.
+  `reply_suggestions.sent_at` and `remote_reply_id`. The eighth migration
+  `20261224000006_feedback_learning.sql` must be applied before scheduled
+  learning and the ninth `20261225000001_search_schedules.sql` before hourly
+  automation.
+- Replies are never sent automatically unless the user enables auto-send in
+  the hourly scheduler. Manual Send needs the optional Meta Threads API
+  enabled, a connected Threads account with `threads_content_publish`, and a
+  live Threads post with a numeric ID. Demo and manual posts must be replied
+  to by hand. The hourly scheduler runs through GitHub Actions (not Vercel
+  cron) and needs `CRON_SECRET` plus, in Supabase mode, `SUPABASE_SECRET_KEY`.
+  The ninth migration `20261225000001_search_schedules.sql` must be applied
+  before using hourly automation.

@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, afterEach, before, describe, it } from "node:test";
+import {
+  AuthorizedDataConnector,
+  emptyConnectorStatus,
+  type ConnectorPost,
+  type ConnectorSearchInput,
+  type ConnectorSearchResult,
+  type ConnectorStatus,
+} from "@/lib/connectors/types";
+import { encryptSecret } from "@/lib/crypto";
+import type { DataSource, SearchSchedule } from "@/lib/domain";
+import { runScheduledSearches } from "@/lib/services/scheduler";
+import { DemoStore } from "@/lib/store/demo-store";
+import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
+
+const tempDir = path.join(
+  os.tmpdir(),
+  `threads-lead-finder-scheduler-${process.pid}-${Date.now()}`,
+);
+const dbFile = path.join(tempDir, "demo-db.json");
+const ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+const ENV_KEYS = [
+  "THREADS_META_API_ENABLED",
+  "THREADS_APP_ID",
+  "THREADS_APP_SECRET",
+  "TOKEN_ENCRYPTION_KEY",
+] as const;
+const originalFetch = globalThis.fetch;
+
+before(async () => {
+  process.env.APP_MODE = "demo";
+  process.env.DEMO_DATA_FILE = dbFile;
+  process.env.GROQ_API_KEY = " ";
+  process.env.AI_ANALYSIS_CAP_PER_SEARCH = "25";
+  process.env.AI_REQUESTS_PER_MIN = "120";
+  process.env.AI_TOKEN_BUDGET_PER_MIN = "200000";
+  process.env.AI_MIN_REQUEST_INTERVAL_MS = "0";
+  process.env.AI_RETRY_BASE_DELAY_MS = "0";
+  process.env.GROQ_FALLBACK_MODELS = "";
+  await fs.rm(tempDir, { recursive: true, force: true });
+});
+
+after(async () => {
+  globalThis.fetch = originalFetch;
+  for (const key of ENV_KEYS) delete process.env[key];
+  await fs.rm(tempDir, { recursive: true, force: true });
+});
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  for (const key of ENV_KEYS) delete process.env[key];
+});
+
+function setMetaEnv(): void {
+  process.env.THREADS_META_API_ENABLED = "true";
+  process.env.THREADS_APP_ID = "app-id";
+  process.env.THREADS_APP_SECRET = "app-secret";
+  process.env.TOKEN_ENCRYPTION_KEY = ENCRYPTION_KEY;
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function connectorPosts(count: number): ConnectorPost[] {
+  const base = Date.parse("2026-12-25T09:00:00.000Z");
+  return Array.from({ length: count }, (_, index) => ({
+    externalPostId: String(1000 + index),
+    authorIdentifier: `buyer_${index}`,
+    content: "Butuh jasa pembuatan website untuk toko kue saya.",
+    permalink: null,
+    publishedAt: new Date(base - index * 60_000).toISOString(),
+    retrievedAt: "2026-12-25T09:30:00.000Z",
+  }));
+}
+
+class PoolConnector extends AuthorizedDataConnector {
+  readonly source: DataSource;
+  readonly capabilities = {
+    multiKeyword: true,
+    dateFilters: true,
+    pagination: false,
+    requiresAccount: true,
+    isLive: true,
+    testData: false,
+  };
+  readonly requestedLimits: number[] = [];
+
+  constructor(
+    private readonly posts: ConnectorPost[],
+    source: DataSource = "threads",
+  ) {
+    super();
+    this.source = source;
+  }
+
+  isConfigured(): boolean {
+    return true;
+  }
+
+  getStatus(): ConnectorStatus {
+    return emptyConnectorStatus(this.source, {
+      label: "Test connector",
+      kind: "authorized_api",
+      state: "connected",
+      available: true,
+      message: "Test connector",
+    });
+  }
+
+  async search(input: ConnectorSearchInput): Promise<ConnectorSearchResult> {
+    this.requestedLimits.push(input.limit);
+    return {
+      posts: this.posts.slice(0, input.limit),
+      hasMore: this.posts.length > input.limit,
+    };
+  }
+}
+
+async function seedConnection(store: DemoStore, userId: string): Promise<void> {
+  await store.saveConnection({
+    userId,
+    provider: "threads",
+    providerUserId: "threads-user-1",
+    username: "owner_threads",
+    accessTokenEncrypted: encryptSecret("access-token-123", ENCRYPTION_KEY),
+    tokenExpiresAt: "2027-01-01T00:00:00.000Z",
+  });
+}
+
+function scheduleFor(
+  userId: string,
+  overrides: Partial<SearchSchedule> = {},
+): SearchSchedule {
+  return {
+    userId,
+    enabled: true,
+    goal: "",
+    keywords: ["website"],
+    source: "threads",
+    language: "all",
+    limit: 3,
+    autoReply: true,
+    maxRepliesPerRun: 2,
+    lastRunAt: null,
+    lastRunStatus: null,
+    lastRunError: null,
+    lastFetchedCount: 0,
+    lastRepliedCount: 0,
+    createdAt: "2026-12-25T00:00:00.000Z",
+    updatedAt: "2026-12-25T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("hourly search scheduler", () => {
+  it("searches, analyzes, saves leads, and auto-sends up to the per-run cap", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-send-user";
+    await seedConnection(store, userId);
+    await store.saveSearchSchedule(scheduleFor(userId));
+    const connector = new PoolConnector(connectorPosts(3), "threads");
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input, init) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.endsWith("/threads")) {
+        assert.equal(init?.method, "POST");
+      }
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    let currentTime = "2026-12-25T10:00:00.000Z";
+    const first = await runScheduledSearches({
+      store,
+      connector,
+      now: () => new Date(currentTime),
+      budgetMs: 30_000,
+    });
+
+    assert.equal(first.schedulesChecked, 1);
+    assert.equal(first.schedulesSucceeded, 1);
+    assert.equal(first.schedulesPartial, 0);
+    assert.equal(first.schedulesFailed, 0);
+    assert.equal(first.totalFetched, 3);
+    assert.equal(first.totalReplied, 2);
+    assert.deepEqual(connector.requestedLimits, [6]);
+    assert.equal(fetchCalls, 4);
+
+    const history = await store.listSearchHistory(userId, 10, 0);
+    assert.equal(history.length, 1);
+    const firstHistory = history[0];
+    assert.ok(firstHistory);
+    assert.equal(firstHistory.parameters.schedule, true);
+    assert.equal(firstHistory.parameters.keywords?.join(","), "website");
+
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 3);
+    let contacted = 0;
+    let sentReplies = 0;
+    for (const lead of leads) {
+      const detail = await store.getLeadDetail(userId, lead.id);
+      assert.ok(detail);
+      if (detail.status === "Contacted") contacted += 1;
+      for (const reply of detail.replies) {
+        if (!reply.sentAt) continue;
+        sentReplies += 1;
+        assert.equal(reply.sentAt, currentTime);
+        assert.ok(reply.remoteReplyId);
+        assert.ok(reply.generatedContent.length <= THREADS_REPLY_MAX_CHARS);
+        assert.equal(
+          reply.generatedContent.split(PORTFOLIO_URL).length - 1,
+          1,
+        );
+        assert.match(reply.generatedContent, /demo gratis/i);
+      }
+    }
+    assert.equal(contacted, 2);
+    assert.equal(sentReplies, 2);
+
+    const schedule = await store.getSearchSchedule(userId);
+    assert.equal(schedule?.lastRunStatus, "success");
+    assert.equal(schedule?.lastFetchedCount, 3);
+    assert.equal(schedule?.lastRepliedCount, 2);
+    assert.equal(schedule?.lastRunAt, currentTime);
+
+    // Next hour: the same posts are skipped as already seen, and the third
+    // eligible lead is sent without double-sending the first two.
+    currentTime = "2026-12-25T11:00:00.000Z";
+    const second = await runScheduledSearches({
+      store,
+      connector,
+      now: () => new Date(currentTime),
+      budgetMs: 30_000,
+    });
+    assert.equal(second.totalFetched, 0);
+    assert.equal(second.totalReplied, 1);
+    assert.equal(second.results[0].repliedCount, 1);
+    assert.equal(fetchCalls, 6);
+
+    const contactsAfterSecond = (await store.listLeads(userId)).filter(
+      (lead) => lead.status === "Contacted",
+    );
+    assert.equal(contactsAfterSecond.length, 3);
+
+    // Third hour: nothing left to send, so no Meta API calls happen.
+    currentTime = "2026-12-25T12:00:00.000Z";
+    const third = await runScheduledSearches({
+      store,
+      connector,
+      now: () => new Date(currentTime),
+      budgetMs: 30_000,
+    });
+    assert.equal(third.totalFetched, 0);
+    assert.equal(third.totalReplied, 0);
+    assert.equal(third.schedulesSucceeded, 1);
+    assert.equal(fetchCalls, 6);
+    assert.deepEqual(connector.requestedLimits, [6, 6, 6]);
+    const histories = await store.listSearchHistory(userId, 10, 0);
+    assert.equal(histories.length, 3);
+    assert.ok(histories.every((item) => item.parameters.schedule === true));
+  });
+
+  it("still saves leads and marks the run partial when auto-send is unavailable", async () => {
+    const store = new DemoStore();
+    const userId = "sched-no-meta-user";
+    await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        source: "ckelepel_threads",
+        limit: 1,
+        keywords: ["website"],
+        autoReply: true,
+        maxRepliesPerRun: 3,
+      }),
+    );
+    const [post] = connectorPosts(1);
+    const connector = new PoolConnector(
+      [
+        {
+          ...post,
+          permalink: "https://www.threads.com/@owner/post/DhUIr2iFmP0",
+        },
+      ],
+      "ckelepel_threads",
+    );
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return jsonResponse({ id: "unexpected" });
+    }) as typeof fetch;
+
+    const summary = await runScheduledSearches({
+      store,
+      connector,
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      budgetMs: 30_000,
+    });
+
+    assert.equal(summary.totalFetched, 1);
+    assert.equal(summary.totalReplied, 0);
+    assert.equal(summary.schedulesPartial, 1);
+    assert.equal(fetchCalls, 0);
+
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].status, "New");
+    const schedule = await store.getSearchSchedule(userId);
+    assert.equal(schedule?.lastRunStatus, "partial");
+    assert.match(schedule?.lastRunError ?? "", /Meta Threads API is disabled/i);
+
+    // Manual mode still allows the saved lead to be drafted later.
+    const detail = await store.getLeadDetail(userId, leads[0].id);
+    assert.ok(detail);
+    assert.equal(detail.replies.length, 0);
+  });
+});

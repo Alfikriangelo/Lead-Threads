@@ -19,10 +19,10 @@ export const PORTFOLIO_URL = "https://alfikriportfolio.vercel.app/";
 export const THREADS_REPLY_MAX_CHARS = 500;
 
 export const POLICY_EFFECTIVE_DATE = "2026-12-22";
-export const POLICY_LAST_UPDATED = "2026-12-24";
-export const POLICY_VERSION = "1.3";
+export const POLICY_LAST_UPDATED = "2026-12-25";
+export const POLICY_VERSION = "1.4";
 
-export const POLICY_LAST_UPDATED_LABEL = "24 December 2026";
+export const POLICY_LAST_UPDATED_LABEL = "25 December 2026";
 export const POLICY_EFFECTIVE_DATE_LABEL = "22 December 2026";
 
 export const privacyMailto = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(

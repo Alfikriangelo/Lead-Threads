@@ -2,6 +2,7 @@ import "server-only";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import {
+  MAX_SEARCH_CANDIDATE_LIMIT,
   getCkelepelGate,
   getSearchLimits,
   type CkelepelGate,
@@ -399,7 +400,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     if (
       !Number.isInteger(input.limit) ||
       input.limit < 1 ||
-      input.limit > Math.min(100, limits.maxResults)
+      input.limit > MAX_SEARCH_CANDIDATE_LIMIT
     ) {
       throw new ConnectorError(
         "invalid_request",

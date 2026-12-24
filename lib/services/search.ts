@@ -1,7 +1,11 @@
 import "server-only";
 import { AiError, AI_PROMPT_VERSION, analyzePost, planSearch } from "@/lib/ai";
 import { prefilterNonRelevant } from "@/lib/ai/heuristic";
-import { ConnectorError, getConnector } from "@/lib/connectors";
+import {
+  ConnectorError,
+  getConnector,
+  type AuthorizedDataConnector,
+} from "@/lib/connectors";
 import type { ConnectorDiagnostic } from "@/lib/connectors/types";
 import { decryptSecret } from "@/lib/crypto";
 import {
@@ -23,6 +27,7 @@ import {
 import {
   getAiAnalysisCapPerSearch,
   getAiRequestTimeoutMs,
+  getSearchCandidateLimit,
   getSearchLimits,
   getThreadsConfig,
   isThreadsConfigured,
@@ -77,6 +82,8 @@ export type ProcessSearchAnalysisOptions = {
   leaseMs?: number;
   /** Injectable clock for tests. */
   now?: () => number;
+  /** Storage override for trusted scheduled jobs. */
+  store?: DataStore;
 };
 
 export type SearchAnalysisBatchResult = SearchAnalysisSummary & {
@@ -304,7 +311,7 @@ export async function processSearchAnalysisBatch(
   historyId: string,
   options: ProcessSearchAnalysisOptions = {},
 ): Promise<SearchAnalysisBatchResult | null> {
-  const store = await getStore();
+  const store = options.store ?? (await getStore());
   const history = await store.getSearchHistory(userId, historyId);
   if (!history) return null;
 
@@ -575,9 +582,9 @@ export async function processNextSearchAnalysisBatch(
 export async function runSearchAnalysis(
   userId: string,
   historyId: string,
-  options: { retry?: boolean } = {},
+  options: { retry?: boolean; store?: DataStore } = {},
 ): Promise<SearchAnalysisSummary | null> {
-  const store = await getStore();
+  const store = options.store ?? (await getStore());
   const history = await store.getSearchHistory(userId, historyId);
   if (!history) return null;
   if (options.retry === true && history.parameters.analyze !== false) {
@@ -588,6 +595,7 @@ export async function runSearchAnalysis(
       budgetMs: 30 * 60_000,
       minItemBudgetMs: 0,
       leaseMs: 10 * 60_000,
+      store,
     });
     if (!batch) return null;
     if (batch.done || batch.processed === 0) {
@@ -598,7 +606,7 @@ export async function runSearchAnalysis(
       };
     }
   }
-  const last = await processSearchAnalysisBatch(userId, historyId);
+  const last = await processSearchAnalysisBatch(userId, historyId, { store });
   if (!last) return null;
   return { history: last.history, items: last.items, metrics: last.metrics };
 }
@@ -686,12 +694,22 @@ export async function requestSearchAnalysisRetry(
  * posts and ordered history results quickly, then queues AI analysis. Posts
  * that already have a successful analysis are reused without calling AI.
  */
+export type RunSearchOptions = {
+  /** Storage override for trusted scheduled jobs and tests. */
+  store?: DataStore;
+  /** Connector override for tests and scheduled runs. */
+  connector?: AuthorizedDataConnector;
+  /** Marks the search as created by the hourly automation schedule. */
+  scheduled?: boolean;
+};
+
 export async function runSearch(
   userId: string,
   input: SearchInput,
+  options: RunSearchOptions = {},
 ): Promise<SearchOutcome> {
-  const store = await getStore();
-  const connector = getConnector(input.source);
+  const store = options.store ?? (await getStore());
+  const connector = options.connector ?? getConnector(input.source);
 
   const parameters: SearchParameters = {
     keywords: input.keywords,
@@ -699,6 +717,7 @@ export async function runSearch(
     analyze: input.analyze,
     language: input.language,
   };
+  if (options.scheduled) parameters.schedule = true;
   if (input.goal) parameters.goal = input.goal;
   if (input.dateFrom) parameters.dateFrom = input.dateFrom;
   if (input.dateTo) parameters.dateTo = input.dateTo;
@@ -827,11 +846,14 @@ export async function runSearch(
     if (plan.source === "rules") recordMetric("search_plan_rules_used_total");
   }
 
+  // Fetch a larger candidate pool than the requested result limit so seen and
+  // learned-suppressed posts can be skipped without leaving the search short.
+  const candidateLimit = getSearchCandidateLimit(input.limit);
   let connectorResult;
   try {
     connectorResult = await connector.search({
       keywords: effectiveKeywords,
-      limit: input.limit,
+      limit: candidateLimit,
       dateFrom: input.dateFrom,
       dateTo: input.dateTo,
       language: input.language,
@@ -883,6 +905,10 @@ export async function runSearch(
       partitionSuppressedPosts(freshSourcePosts, learningProfile?.preferences);
     const skippedSuppressedCount = suppressedSourcePosts.length;
     const sourcePosts = allowedSourcePosts.slice(0, input.limit);
+    // Fresh allowed candidates beyond the requested limit, or more raw
+    // candidates available from the connector, mean the user can request more.
+    const hasMore =
+      allowedSourcePosts.length > input.limit || connectorResult.hasMore;
     const retrievedFallback = new Date().toISOString();
     const analysisCap = getAiAnalysisCapPerSearch();
     const entries: SearchResultItem[] = [];
@@ -1009,7 +1035,7 @@ export async function runSearch(
         source: input.source,
         status,
         items: results,
-        hasMore: connectorResult.hasMore,
+        hasMore,
         note,
         diagnostics: connectorResult.diagnostics ?? [],
         metrics: summarizeSearchAnalysis(results),
@@ -1039,7 +1065,7 @@ export async function runSearch(
       source: input.source,
       status: "queued",
       items,
-      hasMore: connectorResult.hasMore,
+      hasMore,
       note,
       diagnostics: connectorResult.diagnostics ?? [],
       metrics: summarizeSearchAnalysis(items),

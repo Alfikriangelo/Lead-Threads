@@ -177,6 +177,41 @@ export type UserLearningProfile = {
   preferences: LearnedPreferences;
 };
 
+export const SCHEDULE_RUN_STATUSES = ["success", "partial", "failed"] as const;
+export type SearchScheduleRunStatus = (typeof SCHEDULE_RUN_STATUSES)[number];
+
+export function isScheduleRunStatus(
+  value: unknown,
+): value is SearchScheduleRunStatus {
+  return (
+    typeof value === "string" &&
+    (SCHEDULE_RUN_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Per-user hourly automation: fetch fresh posts for a goal/keywords, analyze
+ * them, and optionally send reply drafts automatically to eligible live posts.
+ */
+export type SearchSchedule = {
+  userId: string;
+  enabled: boolean;
+  goal: string;
+  keywords: string[];
+  source: SearchSource;
+  language: SearchPostLanguage;
+  limit: number;
+  autoReply: boolean;
+  maxRepliesPerRun: number;
+  lastRunAt: string | null;
+  lastRunStatus: SearchScheduleRunStatus | null;
+  lastRunError: string | null;
+  lastFetchedCount: number;
+  lastRepliedCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AnalysisStatusFilter = "all" | "relevant" | "not_relevant";
 
 /** Universal author intent stored with every AI analysis, independent of the goal. */
@@ -268,6 +303,8 @@ export type SearchParameters = {
   analyze?: boolean;
   /** Post language filter; omitted means all languages. */
   language?: SearchPostLanguage;
+  /** True when the search was created by the hourly automation schedule. */
+  schedule?: boolean;
   dateFrom?: string;
   dateTo?: string;
   category?: LeadCategory;
