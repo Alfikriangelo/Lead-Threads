@@ -257,13 +257,17 @@ function detectTopics(text: string): string[] {
   return Array.from(new Set(topics)).slice(0, 6);
 }
 
-export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
-  const text = input.content
+function normalizeText(content: string): string {
+  return content
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2014\u2013]/g, " - ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
+  const text = normalizeText(input.content);
   const detection = detectCategory(text);
   const category = detection.category;
   const isRelevant =
@@ -376,6 +380,38 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
     explanation,
     suggestedReply: isRelevant ? generateHeuristicReply({ category, input }) : null,
   };
+}
+
+/**
+ * Conservative local pre-filter used before calling the AI provider. Returns a
+ * heuristic analysis for posts that are clearly not website-development leads
+ * so they can be classified as relevant/not relevant without spending provider
+ * quota; returns null when the post deserves AI analysis.
+ */
+export function prefilterNonRelevant(input: AnalyzeInput): AiAnalysis | null {
+  const text = normalizeText(input.content);
+  const analysis = analyzeHeuristic(input);
+  if (analysis.isRelevant) return null;
+
+  // Clear negative, job, self-promotion, and general-discussion posts are
+  // classified locally. Discussion posts are non-leads by the scoring policy.
+  if (NEGATIVE_NEED.test(text)) return analysis;
+  if (JOB_POSTING_PATTERN.test(text)) return analysis;
+  if (OFFERING_SERVICE_PATTERN.test(text)) return analysis;
+  if (analysis.postIntent === "discussion") return analysis;
+
+  const hasBusinessOrWebSignal =
+    BUSINESS_TERMS.test(text) ||
+    WEBSITE_TERM.test(text) ||
+    ECOMMERCE.test(text) ||
+    WEB_APP.test(text) ||
+    DEVELOPER_TERM.test(text) ||
+    DEVELOPER_NEED.test(text);
+  if (!hasBusinessOrWebSignal) return analysis;
+
+  // With a business/web signal but no clear request, keep the ambiguous post
+  // for the provider; only classify posts with no relevant signal locally.
+  return null;
 }
 
 const REPLY_TEMPLATES: Record<LeadCategory, string> = {

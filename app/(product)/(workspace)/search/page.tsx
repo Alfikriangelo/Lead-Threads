@@ -15,7 +15,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import { isSearchPostLanguage } from "@/lib/domain";
 import { getSourceConnector } from "@/lib/connectors";
-import { getSearchLimits } from "@/lib/env";
+import { getAiAnalysisCapPerSearch, getSearchLimits } from "@/lib/env";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
 import { getStore } from "@/lib/store";
 
@@ -57,6 +57,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
       capabilities: getSourceConnector(item.source).capabilities,
     }));
   const limits = getSearchLimits();
+  const aiAnalysisCap = getAiAnalysisCapPerSearch();
 
   return (
     <div>
@@ -80,6 +81,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
             sources={sources}
             maxKeywords={limits.maxKeywords}
             maxResults={limits.maxResults}
+            aiAnalysisCap={aiAnalysisCap}
           />
 
           <section
@@ -129,8 +131,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               </li>
               <li>
                 The result limit controls how many posts a source returns. AI
-                analysis runs on up to 25 posts per search; extra posts are
-                still returned without analysis.
+                analysis runs on up to {aiAnalysisCap} posts per search; extra
+                posts are still returned without analysis.
               </li>
               <li>
                 Use the post language filter to keep only Indonesian or only

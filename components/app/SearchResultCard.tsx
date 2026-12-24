@@ -34,7 +34,7 @@ import {
 export default function SearchResultCard({
   item,
   analyze = true,
-  aiAnalysisCap = 25,
+  aiAnalysisCap = 10,
 }: {
   item: SearchResultItem;
   analyze?: boolean;
@@ -45,17 +45,23 @@ export default function SearchResultCard({
   const analysisStatus =
     item.analysisStatus ??
     (analysis ? "completed" : item.analysisError ? "failed" : "pending");
+  const canSave =
+    Boolean(analysis) ||
+    analysisStatus === "failed" ||
+    analysisStatus === "skipped";
   const [leadId, setLeadId] = useState<string | null>(item.leadId);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   async function saveLead() {
-    if (saving || !analysis || leadId) return;
+    if (saving || !canSave || leadId) return;
     setSaveError(null);
     setSaving(true);
     const result = await apiRequest<{ lead: { id: string } }>("/api/leads", {
       method: "POST",
-      json: { postId: post.id, analysisId: analysis.id },
+      json: analysis
+        ? { postId: post.id, analysisId: analysis.id }
+        : { postId: post.id },
     });
     setSaving(false);
     if (!result.ok) {
@@ -171,7 +177,8 @@ export default function SearchResultCard({
                 ? ` Attempts: ${item.analysisAttempts}.`
                 : ""}{" "}
               Use Retry failed above to process only failed or pending posts
-              again.
+              again, or save it as a lead with a local relevant/not-relevant
+              classification.
             </span>
           ) : item.analysisError ? (
             <span>
@@ -225,13 +232,13 @@ export default function SearchResultCard({
               <IconExternal className="h-3.5 w-3.5" />
             </a>
           ) : null}
-          {analysis && leadId ? (
+          {leadId ? (
             <Link href={`/leads/${leadId}`} className={buttonSmall}>
               <IconCheck className="h-3.5 w-3.5 text-positive" />
               Saved to leads
               <IconArrowRight className="h-3.5 w-3.5" />
             </Link>
-          ) : analysis ? (
+          ) : canSave ? (
             <button
               type="button"
               className={buttonSmallPrimary}

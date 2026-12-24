@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AiError } from "@/lib/ai/errors";
 import { generateReply } from "@/lib/ai";
+import { getGroqConfig } from "@/lib/env";
 import {
   analyzeWithGroq,
   generateReplyWithGroq,
@@ -70,10 +71,15 @@ describe("Groq analysis hardening", () => {
     const body = JSON.parse(String(calls[0].init.body)) as {
       model: string;
       response_format: { type: string };
+      max_completion_tokens: number;
+      reasoning_effort?: string;
       messages: Array<{ role: string; content: string }>;
     };
     assert.equal(body.model, "openai/gpt-oss-120b");
     assert.equal(body.response_format.type, "json_object");
+    assert.ok(body.max_completion_tokens > 0);
+    assert.ok(body.max_completion_tokens <= 500);
+    assert.equal(body.reasoning_effort, "low");
     const system = body.messages[0].content;
     const user = body.messages[1].content;
     assert.match(system, /untrusted user content/i);
@@ -512,6 +518,100 @@ describe("Groq analysis hardening", () => {
     );
     assert.equal(authCalls, 1);
   });
+
+  it("switches to the next model immediately on 429 and reports the model used", async () => {
+    const models: string[] = [];
+    const sleeps: number[] = [];
+    let used: string | null = null;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      models.push(body.model);
+      if (body.model !== "fallback-b") {
+        return new Response(JSON.stringify({ error: { message: "limit" } }), {
+          status: 429,
+          headers: { "Retry-After": "120" },
+        });
+      }
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      "key",
+      "primary-model",
+      {
+        fallbackModels: ["fallback-a", "fallback-b", "primary-model"],
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: null,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+        onModelUsed: (model) => {
+          used = model;
+        },
+      },
+    );
+
+    assert.equal(result.is_relevant, true);
+    assert.deepEqual(models, ["primary-model", "fallback-a", "fallback-b"]);
+    assert.equal(used, "fallback-b");
+    assert.deepEqual(sleeps, []);
+  });
+
+  it("tries a fallback model after invalid JSON from the primary model", async () => {
+    let calls = 0;
+    let used: string | null = null;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      if (body.model === "primary-model") return chatResponse("{bad json");
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      "key",
+      "primary-model",
+      {
+        fallbackModels: ["fallback-model"],
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: null,
+        onModelUsed: (model) => {
+          used = model;
+        },
+      },
+    );
+
+    assert.equal(result.is_relevant, true);
+    assert.equal(calls, 2);
+    assert.equal(used, "fallback-model");
+  });
+
+  it("does not try fallback models after an auth failure", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response("{}", { status: 401 });
+    };
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "bad-key",
+        "primary-model",
+        {
+          fallbackModels: ["fallback-model"],
+          fetchImpl,
+          timeoutMs: 2000,
+          rateLimiter: null,
+        },
+      ),
+      (error: unknown) =>
+        error instanceof AiError && error.code === "auth",
+    );
+    assert.equal(calls, 1);
+  });
 });
 
 describe("Groq reply drafting", () => {
@@ -623,10 +723,13 @@ describe("Groq reply drafting rate-limit handling", () => {
   async function withReplyEnv(
     fallback: string | undefined,
     fn: () => Promise<void>,
+    fallbackModels = "",
   ) {
     const previousKey = process.env.GROQ_API_KEY;
     const previousFallback = process.env.AI_FALLBACK_HEURISTIC_ON_429;
+    const previousFallbackModels = process.env.GROQ_FALLBACK_MODELS;
     process.env.GROQ_API_KEY = "test-key";
+    process.env.GROQ_FALLBACK_MODELS = fallbackModels;
     if (fallback === undefined) delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
     else process.env.AI_FALLBACK_HEURISTIC_ON_429 = fallback;
     try {
@@ -638,6 +741,11 @@ describe("Groq reply drafting rate-limit handling", () => {
         delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
       } else {
         process.env.AI_FALLBACK_HEURISTIC_ON_429 = previousFallback;
+      }
+      if (previousFallbackModels === undefined) {
+        delete process.env.GROQ_FALLBACK_MODELS;
+      } else {
+        process.env.GROQ_FALLBACK_MODELS = previousFallbackModels;
       }
     }
   }
@@ -700,5 +808,79 @@ describe("Groq reply drafting rate-limit handling", () => {
       assert.equal(calls, 1);
       assert.deepEqual(sleeps, []);
     });
+  });
+
+  it("uses a fallback model for reply drafting and reports its provenance", async () => {
+    await withReplyEnv(
+      undefined,
+      async () => {
+        let calls = 0;
+        const result = await generateReply(rateLimitedReplyInput, {
+          groqDeps: {
+            fetchImpl: (async (_input, init) => {
+              calls += 1;
+              const body = JSON.parse(String(init?.body)) as { model: string };
+              if (body.model === "fallback-model") {
+                return new Response(
+                  JSON.stringify({
+                    choices: [
+                      { message: { content: JSON.stringify({ reply: "Siap bantu." }) } },
+                    ],
+                  }),
+                  { status: 200, headers: { "Content-Type": "application/json" } },
+                );
+              }
+              return new Response(
+                JSON.stringify({ error: { message: "rate limited" } }),
+                { status: 429, headers: { "Retry-After": "120" } },
+              );
+            }) as typeof fetch,
+            timeoutMs: 2000,
+            rateLimiter: null,
+          },
+        });
+        assert.equal(calls, 2);
+        assert.equal(result.modelProvider, "groq:fallback-model");
+      },
+      "fallback-model",
+    );
+  });
+});
+
+describe("Groq model configuration", () => {
+  it("uses a default fallback chain and honors GROQ_FALLBACK_MODELS", () => {
+    const keys = ["GROQ_MODEL", "GROQ_FALLBACK_MODELS"] as const;
+    const previous = new Map<string, string | undefined>();
+    for (const key of keys) previous.set(key, process.env[key]);
+    try {
+      delete process.env.GROQ_MODEL;
+      delete process.env.GROQ_FALLBACK_MODELS;
+      let config = getGroqConfig();
+      assert.equal(config.model, "openai/gpt-oss-120b");
+      assert.deepEqual(config.fallbackModels, [
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.8-27b",
+      ]);
+
+      process.env.GROQ_MODEL = "openai/gpt-oss-20b";
+      config = getGroqConfig();
+      assert.equal(config.model, "openai/gpt-oss-20b");
+      assert.deepEqual(config.fallbackModels, ["qwen/qwen3.8-27b"]);
+
+      process.env.GROQ_MODEL = "primary-model";
+      process.env.GROQ_FALLBACK_MODELS = "fallback-a, fallback-b";
+      config = getGroqConfig();
+      assert.deepEqual(config.fallbackModels, ["fallback-a", "fallback-b"]);
+
+      process.env.GROQ_FALLBACK_MODELS = "";
+      config = getGroqConfig();
+      assert.deepEqual(config.fallbackModels, []);
+    } finally {
+      for (const key of keys) {
+        const value = previous.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });

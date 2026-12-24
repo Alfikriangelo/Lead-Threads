@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { analyzePost, generateReply } from "@/lib/ai";
+import { AI_PROMPT_VERSION, analyzePost, generateReply } from "@/lib/ai";
+import { analyzeHeuristic } from "@/lib/ai/heuristic";
 import { ApiError } from "@/lib/api";
 import {
   canResolveCkelepelThreadsReplyTarget,
@@ -28,6 +29,7 @@ import type {
   LeadListQuery,
   UpdateLeadInput,
 } from "@/lib/validation";
+import { savePostAnalysis } from "./analysis";
 
 export type LeadListResult = {
   items: LeadListItem[];
@@ -76,19 +78,46 @@ export async function getLeadForUser(
 export async function saveLeadForUser(
   userId: string,
   postId: string,
-  analysisId: string,
+  analysisId?: string,
 ): Promise<LeadRecord> {
   const store = await getStore();
   const post = await store.getPost(userId, postId);
-  const analysis = await store.getAnalysis(userId, analysisId);
-  if (!post || !analysis || analysis.postId !== postId) {
+  if (!post) {
     throw new ApiError(
       "NOT_FOUND",
-      "That post or analysis could not be found. Run the search again.",
+      "That post could not be found. Run the search again.",
       404,
     );
   }
-  return store.createLead(userId, postId, analysisId);
+
+  let analysis: LeadAnalysisRecord | null = null;
+  if (analysisId) {
+    analysis = await store.getAnalysis(userId, analysisId);
+    if (!analysis || analysis.postId !== postId) {
+      throw new ApiError(
+        "NOT_FOUND",
+        "That post or analysis could not be found. Run the search again.",
+        404,
+      );
+    }
+  } else {
+    analysis = await store.getAnalysisByPost(userId, postId);
+    if (!analysis) {
+      // Failed or skipped posts stay saveable: attach a deterministic local
+      // relevant/not-relevant classification before creating the lead.
+      const heuristic = analyzeHeuristic({
+        content: post.content,
+        authorIdentifier: post.authorIdentifier,
+        publishedAt: post.publishedAt,
+      });
+      analysis = await savePostAnalysis(store, userId, postId, heuristic, {
+        modelProvider: "demo-heuristic",
+        modelName: "heuristic",
+        promptVersion: AI_PROMPT_VERSION,
+      });
+    }
+  }
+  return store.createLead(userId, postId, analysis.id);
 }
 
 export async function updateLeadForUser(
@@ -136,24 +165,7 @@ export async function analyzeLeadForUser(
     authorIdentifier: lead.post.authorIdentifier,
     publishedAt: lead.post.publishedAt,
   });
-  return store.upsertAnalysis({
-    userId,
-    postId: lead.postId,
-    isRelevant: analysis.isRelevant,
-    classification: analysis.classification,
-    postIntent: analysis.postIntent,
-    topics: analysis.topics,
-    intent: analysis.intent,
-    businessContext: analysis.businessContext,
-    requirements: analysis.requirements,
-    intentScore: analysis.intentScore,
-    relevanceScore: analysis.relevanceScore,
-    specificityScore: analysis.specificityScore,
-    opportunityScore: analysis.opportunityScore,
-    score: analysis.score,
-    priority: analysis.priority,
-    explanation: analysis.explanation,
-    suggestedReply: analysis.suggestedReply,
+  return savePostAnalysis(store, userId, lead.postId, analysis, {
     modelProvider,
     modelName,
     promptVersion,
@@ -191,28 +203,17 @@ export async function importManualLead(
     publishedAt: post.publishedAt,
   });
 
-  const savedAnalysis = await store.upsertAnalysis({
+  const savedAnalysis = await savePostAnalysis(
+    store,
     userId,
-    postId: post.id,
-    isRelevant: analysis.isRelevant,
-    classification: analysis.classification,
-    postIntent: analysis.postIntent,
-    topics: analysis.topics,
-    intent: analysis.intent,
-    businessContext: analysis.businessContext,
-    requirements: analysis.requirements,
-    intentScore: analysis.intentScore,
-    relevanceScore: analysis.relevanceScore,
-    specificityScore: analysis.specificityScore,
-    opportunityScore: analysis.opportunityScore,
-    score: analysis.score,
-    priority: analysis.priority,
-    explanation: analysis.explanation,
-    suggestedReply: analysis.suggestedReply,
-    modelProvider,
-    modelName,
-    promptVersion,
-  });
+    post.id,
+    analysis,
+    {
+      modelProvider,
+      modelName,
+      promptVersion,
+    },
+  );
 
   const lead = await store.createLead(userId, post.id, savedAnalysis.id);
   return { leadId: lead.id, postId: post.id, analysisId: savedAnalysis.id };

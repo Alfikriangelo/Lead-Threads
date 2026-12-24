@@ -202,14 +202,15 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks); never exposed to the browser |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
 | `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
-| `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model used for analysis and drafting |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
+| `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.8-27b` | Comma-separated fallback models tried in order when the primary model is rate-limited or fails; set empty to disable model fallback |
 | `AI_REQUEST_TIMEOUT_MS` | `30000` | Per-request AI timeout in milliseconds, clamped from 1000 to 120000 |
-| `AI_ANALYSIS_CAP_PER_SEARCH` | `25` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
-| `AI_REQUESTS_PER_MIN` | `15` | Client-side AI request budget per minute, clamped from 1 to 120 |
-| `AI_TOKEN_BUDGET_PER_MIN` | `6000` | Client-side estimated token budget per minute, clamped from 500 to 200000 |
-| `AI_MIN_REQUEST_INTERVAL_MS` | `1500` | Minimum delay between AI requests in milliseconds, clamped from 0 to 60000 |
+| `AI_ANALYSIS_CAP_PER_SEARCH` | `10` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
+| `AI_REQUESTS_PER_MIN` | `10` | Client-side AI request budget per minute, clamped from 1 to 120 |
+| `AI_TOKEN_BUDGET_PER_MIN` | `7000` | Client-side estimated token budget per minute, clamped from 500 to 200000 |
+| `AI_MIN_REQUEST_INTERVAL_MS` | `6000` | Minimum delay between AI requests in milliseconds, clamped from 0 to 60000 |
 | `AI_RETRY_BASE_DELAY_MS` | `500` | Base delay for 429 exponential backoff in milliseconds, clamped from 0 to 10000 |
-| `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When Groq returns 429, fall back to the labeled local heuristic; reply drafts fail over immediately, analyses after bounded retries. Set `false` to return errors so failed analyses stay retryable |
+| `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When AI inference fails (rate limit, provider error, timeout, or invalid response), fall back to the labeled local heuristic so every post keeps a relevant/not-relevant classification. Set `false` to return errors so failed analyses stay retryable |
 | `SEARCH_MAX_KEYWORDS` | `5` | Maximum keywords per search, clamped from 1 to 20 |
 | `SEARCH_MAX_RESULTS` | `50` | Maximum result limit per search, clamped from 1 to 100 |
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
@@ -293,12 +294,15 @@ running live smoke tests; the runtime expects those columns.
 
 ### Groq setup
 
-Create an API key at Groq and set `GROQ_API_KEY` (optionally `GROQ_MODEL`).
-Requests go to `https://api.groq.com/openai/v1/chat/completions` with JSON mode
-and Zod-validated output. Without a key, the app uses the deterministic local
-analyzer and labels results `demo-heuristic`; with a key, results are labeled
-`groq:<model>`. Public post text and any text pasted for manual import are sent
-for analysis and reply drafting only.
+Create an API key at Groq and set `GROQ_API_KEY` (optionally `GROQ_MODEL` and
+`GROQ_FALLBACK_MODELS`). Requests go to
+`https://api.groq.com/openai/v1/chat/completions` with JSON mode and
+Zod-validated output. When the primary model is rate-limited or errors, the
+request fails over to the next configured fallback model right away instead of
+waiting through that model's rate-limit window; successful analyses store the
+actual model as `groq:<model>`. Without a key, the app uses the deterministic
+local analyzer and labels results `demo-heuristic`. Public post text and any
+text pasted for manual import are sent for analysis and reply drafting only.
 
 AI hardening details:
 
@@ -317,15 +321,25 @@ AI hardening details:
   payloads. Provider errors shown to users include only the safe HTTP status.
 - Every AI request passes through a shared client-side limiter with configurable
   concurrency, pacing, requests-per-minute, and estimated-token-per-minute
-  budgets. Completion budgets stay small and post text sent to the model is
-  truncated to 2000 characters per request.
-- If Groq keeps returning 429 after bounded retries and
-  `AI_FALLBACK_HEURISTIC_ON_429` is enabled (default), the post is analyzed by
-  the deterministic local heuristic and explicitly labeled `demo-heuristic`.
-  Disable the fallback to keep a failed `partial` state with a retry action.
-  Interactive reply drafting also falls back to the labeled local heuristic on
-  429, but fails over immediately without sleeping through long `Retry-After`
-  windows so the draft button does not hang.
+  budgets, defaulted for the Groq free tier. Completion budgets stay small
+  (500 tokens for analysis, 600 for planning, 800 for replies), `gpt-oss`
+  models receive `reasoning_effort: "low"`, the analysis prompt is compact, and
+  post text sent to the model is truncated to 1000 characters per request.
+- Posts that the deterministic heuristic can clearly classify as not relevant
+  (explicit negative needs, job postings, service offers, general discussion,
+  or posts with no business/web signal) are classified locally before any
+  provider call, and the AI planner is skipped in favor of the rules planner
+  when the shared limiter is nearly saturated, preserving quota for post
+  analysis.
+- If Groq fails after model fallback and bounded retries (rate limit, provider
+  error, timeout, or invalid response) and `AI_FALLBACK_HEURISTIC_ON_429` is
+  enabled (default), the post is analyzed by the deterministic local heuristic
+  and explicitly labeled `demo-heuristic` so it still receives a
+  relevant/not-relevant classification. Disable the fallback to keep a failed
+  `partial` state with a retry action. Interactive reply drafting also falls
+  back to the labeled local heuristic, failing over immediately without
+  sleeping through long `Retry-After` windows so the draft button does not
+  hang.
 - Prompts ask for compact, evidence-only JSON and never include secrets or raw
   provider payloads; observability counters record only safe event counts.
 
@@ -402,7 +416,7 @@ calibration against a manually reviewed evaluation set.
   (`pending`, `running`, `completed`, `failed`, `skipped`) with attempts and
   safe error codes, and the UI backs off adaptively while showing
   `Analyzing...` until pending posts finish.
-- Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 25). Posts
+- Analysis is capped at `AI_ANALYSIS_CAP_PER_SEARCH` posts (default 10). Posts
   past the cap are returned as `skipped` with `ANALYSIS_LIMIT`.
 - Successful analyses are reused per post and never overwritten by re-runs.
   Failed posts keep the stored post with `analysis: null`, a safe
@@ -411,10 +425,15 @@ calibration against a manually reviewed evaluation set.
   only failed or stale-running posts and lets the client process batches again,
   and `GET /api/search-history/:id` includes summary metrics (completed,
   failed, pending, rate-limited, heuristic).
+- Failed or skipped posts can still be saved as leads. `POST /api/leads`
+  accepts an optional `analysisId`; when no analysis exists, the server creates
+  a deterministic `demo-heuristic` relevant/not-relevant analysis for the post
+  before creating the lead.
 - When the provider remains rate limited after retries, the optional local
   heuristic fallback labels the analysis `demo-heuristic`; otherwise the failed
-  post stays retryable. Provider 429s, retry attempts, fallbacks, and
-  completion/failure counts are recorded as safe observability counters.
+  post stays retryable. Provider 429s, retry attempts, model fallbacks,
+  heuristic fallbacks, and completion/failure counts are recorded as safe
+  observability counters.
 - Search responses include the search record, items, and analysis metrics;
   history queries return the same per-result state so posts can be reviewed
   after a reload.

@@ -15,6 +15,7 @@ import {
   pageTitleClass,
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
+import { getAiAnalysisCapPerSearch } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
 import { getStore } from "@/lib/store";
 
@@ -28,8 +29,6 @@ type HistoryDetailPageProps = {
   params: Promise<{ id: string }>;
 };
 
-const AI_ANALYSIS_CAP = 25;
-
 export default async function HistoryDetailPage({
   params,
 }: HistoryDetailPageProps) {
@@ -40,6 +39,7 @@ export default async function HistoryDetailPage({
   if (!history) notFound();
 
   const items = await store.getSearchHistoryResults(user.id, id);
+  const aiAnalysisCap = getAiAnalysisCapPerSearch();
   const completedAt = history.completedAt ?? history.createdAt;
   const paramsSummary = summarizeParameters(history.parameters);
 
@@ -99,7 +99,7 @@ export default async function HistoryDetailPage({
           initialHistory={history}
           initialItems={items}
           analyze={history.parameters.analyze !== false}
-          aiAnalysisCap={AI_ANALYSIS_CAP}
+          aiAnalysisCap={aiAnalysisCap}
           title="Stored results"
           description="Posts returned by this search are kept with the history entry even when you did not save them as leads. Delete this history entry to remove only the record and its stored result links; posts, analyses, and saved leads remain."
           card

@@ -1,5 +1,6 @@
 import "server-only";
-import { AiError, analyzePost, planSearch } from "@/lib/ai";
+import { AiError, AI_PROMPT_VERSION, analyzePost, planSearch } from "@/lib/ai";
+import { prefilterNonRelevant } from "@/lib/ai/heuristic";
 import { ConnectorError, getConnector } from "@/lib/connectors";
 import type { ConnectorDiagnostic } from "@/lib/connectors/types";
 import { decryptSecret } from "@/lib/crypto";
@@ -34,6 +35,7 @@ import type {
   SearchHistoryResultInput,
 } from "@/lib/store/types";
 import type { SearchInput } from "@/lib/validation";
+import { savePostAnalysis } from "./analysis";
 
 export type SearchOutcome = {
   history: SearchHistoryRecord;
@@ -209,33 +211,35 @@ async function processClaimedItem(
     }
 
     recordMetric("analysis_attempts_total");
+    const analysisInput = {
+      content: post.content,
+      authorIdentifier: post.authorIdentifier,
+      publishedAt: post.publishedAt,
+    };
+    // Save provider quota for posts that might be leads: obvious non-leads are
+    // classified locally with the deterministic heuristic before any AI call.
+    const prefiltered = prefilterNonRelevant(analysisInput);
+    if (prefiltered) {
+      await savePostAnalysis(store, userId, post.id, prefiltered, {
+        modelProvider: "demo-heuristic",
+        modelName: "heuristic",
+        promptVersion: AI_PROMPT_VERSION,
+      });
+      await store.updateSearchResultStatus(userId, historyId, post.id, {
+        analysisStatus: "completed",
+        analysisErrorCode: null,
+        analysisErrorMessage: null,
+        analysisAttempts: attempts,
+        leaseExpiresAt: null,
+      });
+      recordMetric("analysis_prefilter_local_total");
+      recordMetric("analysis_completed_total");
+      return;
+    }
+
     const { analysis, modelProvider, modelName, promptVersion } =
-      await analyzePost(
-        {
-          content: post.content,
-          authorIdentifier: post.authorIdentifier,
-          publishedAt: post.publishedAt,
-        },
-        { groqDeps: { deadlineAt } },
-      );
-    await store.upsertAnalysis({
-      userId,
-      postId: post.id,
-      isRelevant: analysis.isRelevant,
-      classification: analysis.classification,
-      postIntent: analysis.postIntent,
-      topics: analysis.topics,
-      intent: analysis.intent,
-      businessContext: analysis.businessContext,
-      requirements: analysis.requirements,
-      intentScore: analysis.intentScore,
-      relevanceScore: analysis.relevanceScore,
-      specificityScore: analysis.specificityScore,
-      opportunityScore: analysis.opportunityScore,
-      score: analysis.score,
-      priority: analysis.priority,
-      explanation: analysis.explanation,
-      suggestedReply: analysis.suggestedReply,
+      await analyzePost(analysisInput, { groqDeps: { deadlineAt } });
+    await savePostAnalysis(store, userId, post.id, analysis, {
       modelProvider,
       modelName,
       promptVersion,

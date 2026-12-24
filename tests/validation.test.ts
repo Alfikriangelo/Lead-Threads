@@ -14,6 +14,7 @@ import {
   leadListQuerySchema,
   normalizeKeywords,
   safeNextPath,
+  saveLeadSchema,
   searchSchema,
   unsupportedKeysMessage,
 } from "@/lib/validation";
@@ -191,6 +192,17 @@ describe("search validation", () => {
     assert.equal(parsed.source, "manual");
     assert.equal(parsed.page, 2);
     assert.equal(parsed.limit, 10);
+  });
+
+  it("allows saving failed or skipped posts without an analysis id", () => {
+    assert.deepEqual(saveLeadSchema.parse({ postId: "post-1" }), {
+      postId: "post-1",
+    });
+    assert.deepEqual(
+      saveLeadSchema.parse({ postId: "post-1", analysisId: "analysis-1" }),
+      { postId: "post-1", analysisId: "analysis-1" },
+    );
+    assert.equal(saveLeadSchema.safeParse({ postId: "" }).success, false);
   });
 
   it("allows only safe relative post-auth redirects", () => {

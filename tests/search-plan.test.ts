@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { analyzeHeuristic } from "@/lib/ai/heuristic";
+import { analyzeHeuristic, prefilterNonRelevant } from "@/lib/ai/heuristic";
 import { planSearch } from "@/lib/ai/planner";
 import type {
   LeadAnalysisRecord,
@@ -440,11 +440,17 @@ describe("heuristic universal intent signals", () => {
 
 describe("AI planner with Groq fallback", () => {
   const originalKey = process.env.GROQ_API_KEY;
+  const originalFallbackModels = process.env.GROQ_FALLBACK_MODELS;
   const originalFetch = globalThis.fetch;
 
   afterEach(() => {
     if (originalKey === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = originalKey;
+    if (originalFallbackModels === undefined) {
+      delete process.env.GROQ_FALLBACK_MODELS;
+    } else {
+      process.env.GROQ_FALLBACK_MODELS = originalFallbackModels;
+    }
     globalThis.fetch = originalFetch;
   });
 
@@ -601,6 +607,7 @@ describe("AI planner with Groq fallback", () => {
 
   it("falls back to the rules planner when Groq fails", async () => {
     process.env.GROQ_API_KEY = "test-key";
+    process.env.GROQ_FALLBACK_MODELS = "";
     let calls = 0;
     const fetchImpl: typeof fetch = async () => {
       calls += 1;
@@ -631,5 +638,119 @@ describe("AI planner with Groq fallback", () => {
     );
     assert.equal(calls, 0);
     assert.equal(plan.source, "rules");
+  });
+
+  it("skips the Groq planner when the shared AI limiter is saturated", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    };
+    const plan = await planSearch(
+      { goal: "cari info loker web developer", maxQueries: 5 },
+      {
+        groqDeps: {
+          fetchImpl,
+          timeoutMs: 2000,
+          rateLimiter: {
+            acquire: async () => undefined,
+            isSaturated: () => true,
+          },
+        },
+      },
+    );
+    assert.equal(calls, 0);
+    assert.equal(plan.source, "rules");
+  });
+
+  it("uses a fallback model when the primary planner model is rate limited", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    process.env.GROQ_FALLBACK_MODELS = "fallback-model";
+    const models: string[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      models.push(body.model);
+      if (body.model !== "fallback-model") {
+        return new Response(JSON.stringify({ error: { message: "limit" } }), {
+          status: 429,
+          headers: { "Retry-After": "120" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "People looking for a logo designer.",
+                  queries: [
+                    "need logo designer",
+                    "jasa desain logo",
+                    "butuh desain logo",
+                    "logo designer hiring",
+                  ],
+                  criteria: {
+                    intents: ["needs_service"],
+                    include_keywords: ["logo"],
+                    exclude_keywords: [],
+                    relevant_only: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    const plan = await planSearch(
+      { goal: "cari orang yang butuh jasa desain logo", maxQueries: 4 },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(models.length, 2);
+    assert.equal(models[1], "fallback-model");
+    assert.equal(plan.source, "ai");
+  });
+});
+
+describe("heuristic pre-filter", () => {
+  it("classifies clearly irrelevant posts locally without a provider call", () => {
+    const negative = prefilterNonRelevant({
+      content:
+        "Hot take: most small businesses don't need a fancy website, they need a clear offer.",
+    });
+    assert.ok(negative);
+    assert.equal(negative.isRelevant, false);
+    assert.equal(negative.classification, "Not Relevant");
+
+    const job = prefilterNonRelevant({
+      content: "Lowongan web developer untuk kantor kami, kirim CV sekarang.",
+    });
+    assert.ok(job);
+    assert.equal(job.isRelevant, false);
+    assert.equal(job.postIntent, "hiring");
+
+    const offering = prefilterNonRelevant({
+      content: "Saya buka jasa pembuatan website untuk UMKM.",
+    });
+    assert.ok(offering);
+    assert.equal(offering.postIntent, "offering_service");
+  });
+
+  it("leaves potential leads for AI analysis", () => {
+    assert.equal(
+      prefilterNonRelevant({
+        content:
+          "Butuh jasa pembuatan website untuk toko online saya, ada rekomendasi?",
+      }),
+      null,
+    );
+    assert.equal(
+      prefilterNonRelevant({
+        content: "Anyone know a good web developer? Need a landing page.",
+      }),
+      null,
+    );
   });
 });

@@ -76,28 +76,35 @@ export async function analyzePost(
     };
   }
 
+  const config = getGroqConfig();
+  let usedModel = config.model;
   try {
     const raw: RawAiAnalysis = await analyzeWithGroq(
       input,
-      getGroqConfig().apiKey!,
-      provider.model,
-      options.groqDeps,
+      config.apiKey!,
+      config.model,
+      {
+        fallbackModels: config.fallbackModels,
+        ...options.groqDeps,
+        onModelUsed: (model) => {
+          usedModel = model;
+          options.groqDeps?.onModelUsed?.(model);
+        },
+      },
     );
     return {
       analysis: normalizeAiAnalysis(raw),
-      modelProvider: provider.name,
-      modelName: provider.model,
+      modelProvider:
+        usedModel === provider.model ? provider.name : `groq:${usedModel}`,
+      modelName: usedModel,
       promptVersion: AI_PROMPT_VERSION,
     };
   } catch (error) {
     const fallbackEnabled =
       options.fallbackHeuristicOnRateLimit ?? isAiHeuristicFallbackEnabled();
-    if (
-      fallbackEnabled &&
-      error instanceof AiError &&
-      error.code === "rate_limit"
-    ) {
+    if (fallbackEnabled && error instanceof AiError) {
       recordMetric("ai_heuristic_fallbacks_total");
+      recordMetric(`ai_heuristic_fallback_${error.code}_total`);
       return {
         analysis: analyzeHeuristic(input),
         modelProvider: "demo-heuristic",
@@ -145,6 +152,8 @@ export async function generateReply(input: {
     };
   }
 
+  const config = getGroqConfig();
+  let usedModel = config.model;
   try {
     const reply = await generateReplyWithGroq(
       {
@@ -153,28 +162,31 @@ export async function generateReply(input: {
         category: input.analysis.classification,
         intent: input.analysis.intent,
       },
-      getGroqConfig().apiKey!,
-      provider.model,
+      config.apiKey!,
+      config.model,
       {
+        fallbackModels: config.fallbackModels,
         // Interactive reply drafting fails over quickly instead of sleeping
         // through long Retry-After windows from the provider.
         rateLimitMaxAttempts: 1,
         ...options.groqDeps,
+        onModelUsed: (model) => {
+          usedModel = model;
+          options.groqDeps?.onModelUsed?.(model);
+        },
       },
     );
     return {
       content: ensurePortfolioLink(reply, THREADS_REPLY_MAX_CHARS),
-      modelProvider: provider.name,
+      modelProvider:
+        usedModel === provider.model ? provider.name : `groq:${usedModel}`,
     };
   } catch (error) {
     const fallbackEnabled =
       options.fallbackHeuristicOnRateLimit ?? isAiHeuristicFallbackEnabled();
-    if (
-      fallbackEnabled &&
-      error instanceof AiError &&
-      error.code === "rate_limit"
-    ) {
+    if (fallbackEnabled && error instanceof AiError) {
       recordMetric("ai_heuristic_fallbacks_total");
+      recordMetric(`ai_heuristic_fallback_${error.code}_total`);
       return {
         content: heuristicReply(),
         modelProvider: "demo-heuristic",

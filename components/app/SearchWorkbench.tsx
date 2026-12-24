@@ -63,7 +63,6 @@ type SearchResponse = {
   history: SearchHistoryRecord;
 };
 
-const AI_ANALYSIS_CAP = 25;
 const datePresetChipBase =
   "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-accent/20";
 const datePresetChipActive = "border-accent bg-accent-soft text-accent-dark";
@@ -112,6 +111,7 @@ export default function SearchWorkbench({
   sources,
   maxKeywords,
   maxResults,
+  aiAnalysisCap = 10,
 }: {
   initialKeyword: string;
   initialGoal: string;
@@ -120,6 +120,7 @@ export default function SearchWorkbench({
   sources: SearchSourceOption[];
   maxKeywords: number;
   maxResults: number;
+  aiAnalysisCap?: number;
 }) {
   const router = useRouter();
   const selectableSources = sources
@@ -532,7 +533,7 @@ export default function SearchWorkbench({
                   {goalActive
                     ? "Required for goal search: AI analysis matches each post to your goal. Up to "
                     : "Classifies, scores, and extracts requirements. Up to "}
-                  {AI_ANALYSIS_CAP} posts per search are analyzed; extra posts
+                  {aiAnalysisCap} posts per search are analyzed; extra posts
                   are returned without analysis. Posts that already appeared
                   in earlier searches are skipped to save AI quota.
                 </span>
@@ -689,7 +690,7 @@ export default function SearchWorkbench({
               Clear filters
             </button>
             <p className="text-xs leading-relaxed text-muted">
-              Up to {AI_ANALYSIS_CAP} posts are analyzed per search.
+              Up to {aiAnalysisCap} posts are analyzed per search.
             </p>
           </div>
         </form>
@@ -704,7 +705,7 @@ export default function SearchWorkbench({
           note={outcome.note}
           diagnostics={outcome.diagnostics ?? []}
           analyze={outcome.history.parameters.analyze !== false}
-          aiAnalysisCap={AI_ANALYSIS_CAP}
+          aiAnalysisCap={aiAnalysisCap}
         />
       ) : (
         <section className={`${cardClass} ${cardPad}`}>

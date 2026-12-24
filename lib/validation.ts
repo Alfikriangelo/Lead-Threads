@@ -310,7 +310,11 @@ export type ImportInput = z.output<typeof importSchema>;
 
 export const saveLeadSchema = z.object({
   postId: z.string().min(1, "Missing post reference.").max(100),
-  analysisId: z.string().min(1, "Missing analysis reference.").max(100),
+  analysisId: z
+    .string()
+    .min(1, "Missing analysis reference.")
+    .max(100)
+    .optional(),
 });
 
 export const updateLeadSchema = z

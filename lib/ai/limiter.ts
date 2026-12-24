@@ -44,6 +44,30 @@ export class AiRequestLimiter {
     return run;
   }
 
+  private pruneEvents(now: number): TokenEvent[] {
+    while (this.events.length > 0 && now - this.events[0].at >= WINDOW_MS) {
+      this.events.shift();
+    }
+    return this.events;
+  }
+
+  /**
+   * True when the next request would wait for the per-minute request or token
+   * budget. Used to skip optional AI work (such as goal planning) when quota is
+   * nearly exhausted so the remaining budget is kept for post analysis.
+   */
+  isSaturated(estimatedTokens = 0): boolean {
+    const now = this.now();
+    const events = this.pruneEvents(now);
+    if (events.length >= this.options.requestsPerMin) return true;
+    const tokensUsed = events.reduce((sum, event) => sum + event.tokens, 0);
+    const requested = Math.min(
+      Math.max(0, Math.ceil(estimatedTokens)),
+      this.options.tokensPerMin,
+    );
+    return tokensUsed + requested > this.options.tokensPerMin;
+  }
+
   private async waitForSlot(requestedTokens: number): Promise<void> {
     const {
       requestsPerMin,
@@ -54,10 +78,8 @@ export class AiRequestLimiter {
 
     for (;;) {
       const now = this.now();
-      while (this.events.length > 0 && now - this.events[0].at >= WINDOW_MS) {
-        this.events.shift();
-      }
-      const tokensUsed = this.events.reduce(
+      const events = this.pruneEvents(now);
+      const tokensUsed = events.reduce(
         (sum, event) => sum + event.tokens,
         0,
       );

@@ -113,7 +113,7 @@ export default function SearchResultsSection({
   note = null,
   diagnostics = [],
   analyze = true,
-  aiAnalysisCap = 25,
+  aiAnalysisCap = 10,
   title = "Results",
   description = null,
   card = false,

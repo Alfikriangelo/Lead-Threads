@@ -12,6 +12,7 @@ import {
   runSearch,
   runSearchAnalysis,
 } from "@/lib/services/search";
+import { saveLeadForUser } from "@/lib/services/leads";
 import { getStore } from "@/lib/store";
 import { getWibDateString } from "@/lib/search-date-range";
 import { searchSchema } from "@/lib/validation";
@@ -32,6 +33,7 @@ before(async () => {
   process.env.AI_TOKEN_BUDGET_PER_MIN = "200000";
   process.env.AI_MIN_REQUEST_INTERVAL_MS = "0";
   process.env.AI_RETRY_BASE_DELAY_MS = "0";
+  process.env.GROQ_FALLBACK_MODELS = "";
   delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
   delete process.env.THREADS_CKELEPEL_ENABLED;
   delete process.env.THREADS_CKELEPEL_AUTHORIZATION_STATUS;
@@ -78,6 +80,7 @@ async function withAiEnv(
     key?: string;
     fallback?: string;
     cap?: string;
+    fallbackModels?: string;
   },
   fn: () => Promise<void>,
 ) {
@@ -86,6 +89,7 @@ async function withAiEnv(
     "GROQ_API_KEY",
     "AI_FALLBACK_HEURISTIC_ON_429",
     "AI_ANALYSIS_CAP_PER_SEARCH",
+    "GROQ_FALLBACK_MODELS",
   ] as const;
   const previous = new Map<string, string | undefined>();
   for (const key of keys) previous.set(key, process.env[key]);
@@ -104,6 +108,8 @@ async function withAiEnv(
   } else {
     process.env.AI_ANALYSIS_CAP_PER_SEARCH = options.cap;
   }
+
+  process.env.GROQ_FALLBACK_MODELS = options.fallbackModels ?? "";
 
   try {
     await fn();
@@ -440,7 +446,7 @@ describe("search orchestration", () => {
   });
 
   it("keeps posts with null analysis and marks partial when AI fails (TC-009)", async () => {
-    await withAiEnv({ key: "test-key" }, async () => {
+    await withAiEnv({ key: "test-key", fallback: "false" }, async () => {
       globalThis.fetch = (async () =>
         chatResponse("{bad json")) as typeof fetch;
       const input = searchSchema.parse({
@@ -472,7 +478,126 @@ describe("search orchestration", () => {
       );
       assert.equal(summary.history.resultCount, 1);
       assert.equal(summary.metrics.failed, 1);
+
+      // Failed posts can still be saved as leads and receive a deterministic
+      // relevant/not-relevant classification.
+      const lead = await saveLeadForUser("search-user-6", summary.items[0].post.id);
+      const detail = await getStore().then((store) =>
+        store.getLeadDetail("search-user-6", lead.id),
+      );
+      assert.ok(detail);
+      assert.equal(detail.analysis.modelProvider, "demo-heuristic");
+      assert.equal(detail.analysis.promptVersion, "v2.5");
+      assert.equal(typeof detail.analysis.isRelevant, "boolean");
+      assert.ok(detail.analysis.classification.length > 0);
+      if (!detail.analysis.isRelevant) {
+        assert.ok(
+          detail.analysis.classification === "Not Relevant" ||
+            detail.analysis.classification === "General Business Discussion",
+        );
+      }
     });
+  });
+
+  it("falls back to the heuristic so failed inference still gets relevant/not-relevant", async () => {
+    await withAiEnv({ key: "test-key", fallback: "true" }, async () => {
+      let calls = 0;
+      globalThis.fetch = (async () => {
+        calls += 1;
+        return chatResponse("{bad json");
+      }) as typeof fetch;
+      const input = searchSchema.parse({
+        keywords: ["web app"],
+        source: "demo",
+        limit: 1,
+      });
+      const outcome = await runSearch("search-user-heuristic-invalid", input);
+      const summary = await runSearchAnalysis(
+        "search-user-heuristic-invalid",
+        outcome.history.id,
+      );
+      assert.ok(summary);
+      assert.equal(calls, 2);
+      assert.equal(summary.history.status, "completed");
+      assert.equal(summary.items[0].analysisStatus, "completed");
+      assert.equal(
+        summary.items[0].analysis?.modelProvider,
+        "demo-heuristic",
+      );
+      assert.equal(typeof summary.items[0].analysis?.isRelevant, "boolean");
+      assert.equal(summary.metrics.heuristic, 1);
+    });
+  });
+
+  it("pre-filters clearly irrelevant posts locally without calling AI", async () => {
+    await withAiEnv({ key: "test-key" }, async () => {
+      let calls = 0;
+      globalThis.fetch = (async () => {
+        calls += 1;
+        return chatResponse(JSON.stringify(groqAnalysis()));
+      }) as typeof fetch;
+      const input = searchSchema.parse({
+        keywords: ["fancy website"],
+        source: "demo",
+        limit: 1,
+      });
+      const outcome = await runSearch("search-user-prefilter", input);
+      assert.equal(outcome.items.length, 1);
+      const summary = await runSearchAnalysis(
+        "search-user-prefilter",
+        outcome.history.id,
+      );
+      assert.ok(summary);
+      assert.equal(calls, 0);
+      assert.equal(summary.items[0].analysisStatus, "completed");
+      assert.equal(
+        summary.items[0].analysis?.modelProvider,
+        "demo-heuristic",
+      );
+      assert.equal(summary.items[0].analysis?.isRelevant, false);
+      assert.equal(summary.metrics.heuristic, 1);
+    });
+  });
+
+  it("uses a fallback model and stores its provenance", async () => {
+    await withAiEnv(
+      { key: "test-key", fallbackModels: "fallback-model" },
+      async () => {
+        const models: string[] = [];
+        globalThis.fetch = (async (_input, init) => {
+          const body = JSON.parse(String(init?.body)) as { model: string };
+          models.push(body.model);
+          if (body.model === "fallback-model") {
+            return chatResponse(JSON.stringify(groqAnalysis()));
+          }
+          return new Response(
+            JSON.stringify({ error: { message: "rate limited" } }),
+            { status: 429, headers: { "Retry-After": "120" } },
+          );
+        }) as typeof fetch;
+        const input = searchSchema.parse({
+          keywords: ["web app"],
+          source: "demo",
+          limit: 1,
+        });
+        const outcome = await runSearch("search-user-model-fallback", input);
+        const summary = await runSearchAnalysis(
+          "search-user-model-fallback",
+          outcome.history.id,
+        );
+        assert.ok(summary);
+        assert.deepEqual(models, ["openai/gpt-oss-120b", "fallback-model"]);
+        assert.equal(summary.items[0].analysisStatus, "completed");
+        assert.equal(
+          summary.items[0].analysis?.modelProvider,
+          "groq:fallback-model",
+        );
+        assert.equal(
+          summary.items[0].analysis?.modelName,
+          "fallback-model",
+        );
+      },
+    );
   });
 
   it("falls back to the labeled local heuristic after exhausted 429 retries", async () => {

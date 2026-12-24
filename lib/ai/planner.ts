@@ -10,6 +10,7 @@ import {
 } from "@/lib/search-plan";
 import { AiError } from "./errors";
 import { planSearchWithGroq, type GroqDeps } from "./groq";
+import { getAiRequestLimiter } from "./limiter";
 
 export type PlanSearchInput = {
   goal: string;
@@ -33,11 +34,21 @@ export async function planSearch(
     recordMetric("search_plan_rules_total");
     return planSearchWithRules(plannerInput);
   };
-  const { apiKey, model } = getGroqConfig();
+  const { apiKey, model, fallbackModels } = getGroqConfig();
   if (!apiKey) return fallbackPlan();
+
+  const limiter =
+    options.groqDeps?.rateLimiter === undefined
+      ? getAiRequestLimiter()
+      : options.groqDeps.rateLimiter;
+  if (limiter?.isSaturated?.(2_000)) {
+    recordMetric("search_plan_quota_skipped_total");
+    return fallbackPlan();
+  }
 
   try {
     const raw = await planSearchWithGroq(plannerInput, apiKey, model, {
+      fallbackModels,
       maxAttempts: 1,
       rateLimitMaxAttempts: 1,
       providerErrorMaxAttempts: 1,

@@ -6,6 +6,10 @@
 export type AppMode = "demo" | "supabase";
 
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+export const DEFAULT_GROQ_FALLBACK_MODELS = [
+  "openai/gpt-oss-20b",
+  "qwen/qwen3.8-27b",
+] as const;
 export const DEFAULT_THREADS_SCOPES =
   "threads_basic,threads_keyword_search,threads_content_publish";
 export const DEFAULT_SITE_URL = "https://threadsleadfinder.com";
@@ -42,10 +46,28 @@ export function getSiteUrl(): string {
   return (read("NEXT_PUBLIC_SITE_URL") ?? DEFAULT_SITE_URL).replace(/\/+$/, "");
 }
 
-export function getGroqConfig(): { apiKey?: string; model: string } {
+function readList(name: string): string[] | undefined {
+  if (process.env[name] === undefined) return undefined;
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+export function getGroqConfig(): {
+  apiKey?: string;
+  model: string;
+  fallbackModels: string[];
+} {
+  const model = read("GROQ_MODEL") ?? DEFAULT_GROQ_MODEL;
+  const configured = readList("GROQ_FALLBACK_MODELS");
+  const fallbackModels = (
+    configured === undefined ? [...DEFAULT_GROQ_FALLBACK_MODELS] : configured
+  ).filter((candidate) => candidate !== model);
   return {
     apiKey: read("GROQ_API_KEY"),
-    model: read("GROQ_MODEL") ?? DEFAULT_GROQ_MODEL,
+    model,
+    fallbackModels,
   };
 }
 
@@ -158,10 +180,10 @@ function readPositiveInt(name: string, fallback: number, min: number, max: numbe
 export const DEFAULT_SEARCH_MAX_KEYWORDS = 5;
 export const DEFAULT_SEARCH_MAX_RESULTS = 50;
 export const DEFAULT_AI_REQUEST_TIMEOUT_MS = 30_000;
-export const DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH = 25;
-export const DEFAULT_AI_TOKEN_BUDGET_PER_MIN = 6_000;
-export const DEFAULT_AI_REQUESTS_PER_MIN = 15;
-export const DEFAULT_AI_MIN_REQUEST_INTERVAL_MS = 1_500;
+export const DEFAULT_AI_ANALYSIS_CAP_PER_SEARCH = 10;
+export const DEFAULT_AI_TOKEN_BUDGET_PER_MIN = 7_000;
+export const DEFAULT_AI_REQUESTS_PER_MIN = 10;
+export const DEFAULT_AI_MIN_REQUEST_INTERVAL_MS = 6_000;
 export const DEFAULT_AI_RETRY_BASE_DELAY_MS = 500;
 
 export function getSearchLimits(): { maxKeywords: number; maxResults: number } {
@@ -240,9 +262,10 @@ export function getAiRetryBaseDelayMs(): number {
 }
 
 /**
- * When the AI provider keeps returning 429 after bounded retries, fall back to
- * the deterministic local heuristic and label the analysis `demo-heuristic`.
- * Enabled by default; set to `false` to surface failed analyses instead.
+ * When the AI provider fails (rate limit, provider error, timeout, or an
+ * invalid response), fall back to the deterministic local heuristic and label
+ * the analysis `demo-heuristic`. Enabled by default; set to `false` to surface
+ * failed analyses instead.
  */
 export function isAiHeuristicFallbackEnabled(): boolean {
   const explicit = read("AI_FALLBACK_HEURISTIC_ON_429")?.toLowerCase();
