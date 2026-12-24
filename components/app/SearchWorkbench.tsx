@@ -11,8 +11,11 @@ import type {
 } from "@/lib/connectors/types";
 import {
   LEAD_CATEGORIES,
+  SEARCH_POST_LANGUAGE_LABELS,
+  SEARCH_POST_LANGUAGES,
   type AnalysisStatusFilter,
   type SearchHistoryRecord,
+  type SearchPostLanguage,
   type SearchResultItem,
   type SearchSource,
   type SearchStatus,
@@ -104,6 +107,7 @@ function sourceOptionLabel(item: ConnectorStatus): string {
 export default function SearchWorkbench({
   initialKeyword,
   initialGoal,
+  initialLanguage = "all",
   autoRun,
   sources,
   maxKeywords,
@@ -111,6 +115,7 @@ export default function SearchWorkbench({
 }: {
   initialKeyword: string;
   initialGoal: string;
+  initialLanguage?: SearchPostLanguage;
   autoRun: boolean;
   sources: SearchSourceOption[];
   maxKeywords: number;
@@ -132,6 +137,8 @@ export default function SearchWorkbench({
     selectableSources[0]?.source ?? "demo",
   );
   const [limit, setLimit] = useState(String(defaultLimit));
+  const [language, setLanguage] =
+    useState<SearchPostLanguage>(initialLanguage);
   const [analyze, setAnalyze] = useState(true);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -269,6 +276,7 @@ export default function SearchWorkbench({
       source: selectedSource.source,
       limit: numericLimit,
       analyze: analyzeRequested,
+      language,
     };
     if (goal) payload.goal = goal;
     if (keywords.length > 0) payload.keywords = keywords;
@@ -460,6 +468,30 @@ export default function SearchWorkbench({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
+              <label htmlFor="search-language" className={labelClass}>
+                Post language
+              </label>
+              <select
+                id="search-language"
+                name="language"
+                value={language}
+                onChange={(event) =>
+                  setLanguage(event.target.value as SearchPostLanguage)
+                }
+                className={selectClass}
+              >
+                {SEARCH_POST_LANGUAGES.map((item) => (
+                  <option key={item} value={item}>
+                    {SEARCH_POST_LANGUAGE_LABELS[item]}
+                  </option>
+                ))}
+              </select>
+              <p className={hintClass}>
+                All languages plans and searches in Indonesian and English. Pick
+                one language to keep only posts written in it.
+              </p>
+            </div>
+            <div>
               <label htmlFor="search-limit" className={labelClass}>
                 Result limit
               </label>
@@ -476,34 +508,35 @@ export default function SearchWorkbench({
               />
               <p className={hintClass}>Between 1 and {maxResults} results.</p>
             </div>
-            <div className="flex flex-col justify-center">
-              <label
-                htmlFor="search-analyze"
-                className="flex items-start gap-2.5 rounded-[14px] border border-line bg-paper/60 px-3.5 py-3"
-              >
-                <input
-                  id="search-analyze"
-                  name="analyze"
-                  type="checkbox"
-                  checked={effectiveAnalyze}
-                  disabled={goalActive}
-                  onChange={(event) => setAnalyze(event.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
-                />
-                <span>
-                  <span className="block text-sm font-medium text-ink">
-                    Analyze results with AI
-                  </span>
-                  <span className="mt-0.5 block text-xs leading-relaxed text-muted">
-                    {goalActive
-                      ? "Required for goal search: AI analysis matches each post to your goal. Up to "
-                      : "Classifies, scores, and extracts requirements. Up to "}
-                    {AI_ANALYSIS_CAP} posts per search are analyzed; extra posts
-                    are returned without analysis.
-                  </span>
+          </div>
+
+          <div className="flex flex-col justify-center">
+            <label
+              htmlFor="search-analyze"
+              className="flex items-start gap-2.5 rounded-[14px] border border-line bg-paper/60 px-3.5 py-3"
+            >
+              <input
+                id="search-analyze"
+                name="analyze"
+                type="checkbox"
+                checked={effectiveAnalyze}
+                disabled={goalActive}
+                onChange={(event) => setAnalyze(event.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
+              />
+              <span>
+                <span className="block text-sm font-medium text-ink">
+                  Analyze results with AI
                 </span>
-              </label>
-            </div>
+                <span className="mt-0.5 block text-xs leading-relaxed text-muted">
+                  {goalActive
+                    ? "Required for goal search: AI analysis matches each post to your goal. Up to "
+                    : "Classifies, scores, and extracts requirements. Up to "}
+                  {AI_ANALYSIS_CAP} posts per search are analyzed; extra posts
+                  are returned without analysis.
+                </span>
+              </span>
+            </label>
           </div>
 
           {showFilters ? (

@@ -6,6 +6,8 @@ import {
   getSearchLimits,
   type CkelepelGate,
 } from "@/lib/env";
+import { isSearchPostLanguage } from "@/lib/domain";
+import { matchesPostLanguage } from "@/lib/post-language";
 import { isWithinWibDateRange } from "@/lib/search-date-range";
 import {
   AuthorizedDataConnector,
@@ -420,6 +422,12 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         "The connector date range is invalid.",
       );
     }
+    if (input.language !== undefined && !isSearchPostLanguage(input.language)) {
+      throw new ConnectorError(
+        "invalid_request",
+        "The connector language filter is invalid.",
+      );
+    }
 
     let loadedModule: CkelepelModule;
     try {
@@ -440,11 +448,15 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
 
     const retrievedAt = this.now().toISOString();
     const hasDateFilter = Boolean(input.dateFrom || input.dateTo);
-    // The package has no server-side date filter, so fetch extra candidates
-    // and filter them locally by published date before applying the limit.
-    const fetchLimit = hasDateFilter
-      ? Math.min(100, Math.max(input.limit, input.limit * 3))
-      : input.limit;
+    const hasLanguageFilter = Boolean(
+      input.language && input.language !== "all",
+    );
+    // The package has no server-side date or language filter, so fetch extra
+    // candidates and filter them locally before applying the limit.
+    const fetchLimit =
+      hasDateFilter || hasLanguageFilter
+        ? Math.min(100, Math.max(input.limit, input.limit * 3))
+        : input.limit;
     let raw: unknown;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -489,16 +501,21 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     const dateFiltered = deduped.posts.filter((post) =>
       isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo),
     );
-    const posts = dateFiltered.slice(0, input.limit);
+    const languageFiltered = dateFiltered.filter((post) =>
+      matchesPostLanguage(post.content, input.language),
+    );
+    const posts = languageFiltered.slice(0, input.limit);
     return {
       posts,
-      hasMore: dateFiltered.length > posts.length,
+      hasMore: languageFiltered.length > posts.length,
       diagnostics: diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
       note:
         posts.length === 0
-          ? hasDateFilter
-            ? "The connector found no matching posts in the selected date range. Try a wider range or broader keywords."
-            : "The connector returned no matching posts. Try broader keywords."
+          ? hasLanguageFilter
+            ? "The connector found no matching posts in the selected language. Try another language or broader keywords."
+            : hasDateFilter
+              ? "The connector found no matching posts in the selected date range. Try a wider range or broader keywords."
+              : "The connector returned no matching posts. Try broader keywords."
           : undefined,
     };
   }

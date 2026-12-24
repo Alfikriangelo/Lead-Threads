@@ -476,6 +476,7 @@ export async function runSearch(
     keywords: input.keywords,
     limit: input.limit,
     analyze: input.analyze,
+    language: input.language,
   };
   if (input.goal) parameters.goal = input.goal;
   if (input.dateFrom) parameters.dateFrom = input.dateFrom;
@@ -596,6 +597,7 @@ export async function runSearch(
       goal: input.goal,
       keywords: input.keywords.length > 0 ? input.keywords : undefined,
       maxQueries,
+      language: input.language,
     });
     parameters.plan = plan;
     parameters.keywords = plan.queries;
@@ -611,6 +613,7 @@ export async function runSearch(
       limit: input.limit,
       dateFrom: input.dateFrom,
       dateTo: input.dateTo,
+      language: input.language,
       accessToken,
     });
   } catch (error) {

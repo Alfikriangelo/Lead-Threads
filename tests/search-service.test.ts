@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { ConnectorError } from "@/lib/connectors/types";
+import { detectPostLanguage } from "@/lib/post-language";
+import { hasIndonesianQuery } from "@/lib/search-plan";
 import {
   requestSearchAnalysisRetry,
   runSearch,
@@ -260,6 +262,53 @@ describe("search orchestration", () => {
       assert.equal(item.analysisStatus, "completed");
       assert.equal(item.analysis?.postIntent, "needs_service");
       assert.equal(item.analysis?.promptVersion, "v2.5");
+    }
+  });
+
+  it("applies the selected post language to planning and results", async () => {
+    const input = searchSchema.parse({
+      goal: "saya ingin mencari orang yang butuh website",
+      source: "demo",
+      limit: 10,
+      language: "id",
+    });
+    const outcome = await runSearch("search-user-language-id", input);
+    assert.equal(outcome.history.parameters.language, "id");
+    assert.ok(outcome.history.parameters.plan);
+    assert.ok(
+      outcome.history.parameters.plan.queries.every(hasIndonesianQuery),
+    );
+    assert.ok(outcome.items.length > 0);
+    for (const item of outcome.items) {
+      assert.equal(detectPostLanguage(item.post.content), "id");
+    }
+
+    const summary = await runSearchAnalysis(
+      "search-user-language-id",
+      outcome.history.id,
+    );
+    assert.ok(summary);
+    assert.equal(summary.history.status, "completed");
+    assert.ok(summary.items.length > 0);
+    for (const item of summary.items) {
+      assert.equal(item.analysisStatus, "completed");
+      assert.equal(item.analysis?.postIntent, "needs_service");
+    }
+  });
+
+  it("filters keyword search results by the selected post language", async () => {
+    const input = searchSchema.parse({
+      keywords: ["website"],
+      source: "demo",
+      limit: 20,
+      analyze: false,
+      language: "en",
+    });
+    const outcome = await runSearch("search-user-language-en", input);
+    assert.equal(outcome.history.parameters.language, "en");
+    assert.ok(outcome.items.length > 0);
+    for (const item of outcome.items) {
+      assert.equal(detectPostLanguage(item.post.content), "en");
     }
   });
 

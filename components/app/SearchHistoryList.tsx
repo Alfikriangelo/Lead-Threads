@@ -1,5 +1,9 @@
 import Link from "next/link";
-import type { SearchHistoryRecord, SearchParameters } from "@/lib/domain";
+import {
+  SEARCH_POST_LANGUAGE_LABELS,
+  type SearchHistoryRecord,
+  type SearchParameters,
+} from "@/lib/domain";
 import { formatDateTime } from "@/lib/format";
 import { SearchStatusBadge, SourceBadge, TestDataBadge } from "./Badges";
 import HistoryDeleteButton from "./HistoryDeleteButton";
@@ -19,6 +23,11 @@ export function summarizeParameters(
     );
   }
   if (parameters.category) parts.push(parameters.category);
+  if (parameters.language && parameters.language !== "all") {
+    parts.push(
+      `Language: ${SEARCH_POST_LANGUAGE_LABELS[parameters.language] ?? parameters.language}`,
+    );
+  }
   if (parameters.analysisStatus === "relevant") parts.push("Relevant only");
   if (parameters.analysisStatus === "not_relevant") {
     parts.push("Not relevant only");

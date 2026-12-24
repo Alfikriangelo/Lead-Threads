@@ -1,5 +1,5 @@
 import "server-only";
-import type { SearchPlan } from "@/lib/domain";
+import type { SearchPlan, SearchPostLanguage } from "@/lib/domain";
 import { getGroqConfig } from "@/lib/env";
 import { recordMetric } from "@/lib/observability";
 import {
@@ -15,6 +15,7 @@ export type PlanSearchInput = {
   goal: string;
   keywords?: readonly string[];
   maxQueries: number;
+  language?: SearchPostLanguage;
 };
 
 /**
@@ -26,15 +27,17 @@ export async function planSearch(
   input: PlanSearchInput,
   options: { groqDeps?: GroqDeps } = {},
 ): Promise<SearchPlan> {
+  const language = input.language ?? "all";
+  const plannerInput = { ...input, language };
   const fallbackPlan = (): SearchPlan => {
     recordMetric("search_plan_rules_total");
-    return planSearchWithRules(input);
+    return planSearchWithRules(plannerInput);
   };
   const { apiKey, model } = getGroqConfig();
   if (!apiKey) return fallbackPlan();
 
   try {
-    const raw = await planSearchWithGroq(input, apiKey, model, {
+    const raw = await planSearchWithGroq(plannerInput, apiKey, model, {
       maxAttempts: 1,
       rateLimitMaxAttempts: 1,
       providerErrorMaxAttempts: 1,
@@ -50,9 +53,16 @@ export async function planSearch(
         "The AI returned a search plan in an unexpected format. Please try again.",
       );
     }
-    const rulesPlan = planSearchWithRules(input);
+    const rulesPlan = planSearchWithRules(plannerInput);
     const balancedPlan = balancePlanCriteriaLanguages(
-      balancePlanLanguages(plan, rulesPlan, input.goal, input.maxQueries),
+      balancePlanLanguages(
+        plan,
+        rulesPlan,
+        input.goal,
+        input.maxQueries,
+        language,
+        input.keywords,
+      ),
       rulesPlan,
     );
     recordMetric("search_plan_ai_total");

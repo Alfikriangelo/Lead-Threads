@@ -47,6 +47,12 @@ hardening, and the fail-closed third-party connector adapter).
   and topic signals. Generated queries and include/exclude criteria mix
   Indonesian and English phrasings even when the goal is written in one
   language, so Indonesian posts are not drowned out by English-only queries.
+  An optional post language filter limits results to Indonesian, English, or
+  all languages; when Indonesian or English is selected, the planner returns
+  queries in that language. Natural buyer phrasings for website and web app
+  requests (for example "bikinin website", "webapp", "jasa bikin website",
+  "need a website", "need a web app") are included so live Threads search finds
+  those posts rather than only noise.
   Optional topic keywords keep the search focused. If the AI planner is
   unavailable or returns invalid output, a deterministic rules planner with the
   same bilingual behavior is used. The goal and generated plan are stored with
@@ -54,6 +60,7 @@ hardening, and the fail-closed third-party connector adapter).
   publish date, newest first (posts without a valid date go last).
 - **Search.** Multi-keyword search (comma or new line separated, up to the
   configured limit), goal-driven search, result limit, optional AI analysis,
+  optional post language filter (all languages, Indonesian, or English),
   date filters on all search sources, including quick 24h, 1 week, and
   1 month presets plus custom calendar dates in WIB (Asia/Jakarta), category
   and relevance filters, a result-view AI category filter that supports any
@@ -334,17 +341,28 @@ calibration against a manually reviewed evaluation set.
 ### Search behavior
 
 - `POST /api/search` accepts a natural-language `goal`, `keywords[]` (or the
-  legacy `keyword`), `source`, `limit`, `analyze`, and optional `dateFrom`,
-  `dateTo`, `category`, `analysisStatus`. At least one of `goal` or keywords is
-  required. Unknown filter keys return 422 `UNSUPPORTED_FILTER`.
+  legacy `keyword`), `source`, `limit`, `analyze`, optional `language`
+  (`"all"` default, `"id"` for Indonesian, or `"en"` for English), and
+  optional `dateFrom`, `dateTo`, `category`, `analysisStatus`. At least one of
+  `goal` or keywords is required. Unknown filter keys return 422
+  `UNSUPPORTED_FILTER`.
+- Post language filtering uses a deterministic Indonesian/English marker
+  detector (`lib/post-language.ts`). Selected-language filters apply to all
+  search sources; connectors that do not support a server-side language filter
+  fetch extra candidates locally before trimming to `limit`, and posts without
+  enough language signals are excluded when a specific language is selected.
+  The selected language is stored in `search_history.parameters` and shown in
+  search results and history.
 - Goal searches always run AI analysis. The planner receives the goal and any
   topic keywords and returns up to `SEARCH_MAX_KEYWORDS` connector queries and
   match criteria (author intents, include/exclude keywords, relevance).
   Groq is used when configured; invalid output, provider errors, or a missing
   key fall back to the deterministic rules planner. Both planners mix
   Indonesian and English query phrasings and include bilingual synonyms even
-  when the goal is in only one language; AI plans that return one language only
-  are rebalanced from the rules plan. The goal and plan are stored in
+  when the goal is in only one language and the language filter is `all`; when
+  the filter is `id` or `en`, queries are generated and balanced for that
+  language. AI plans that return only one language in `all` mode are
+  rebalanced from the rules plan. The goal and plan are stored in
   `search_history.parameters` and shown with the results.
 - Search results (API, history pages, and stored result lists) are sorted by
   `publishedAt` descending, newest first. Posts with a missing or invalid

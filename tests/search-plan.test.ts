@@ -90,9 +90,12 @@ describe("goal search planner", () => {
     assert.equal(plan.source, "rules");
     assert.equal(plan.queries.length, 5);
     assert.ok(plan.queries.includes("need a website"));
-    assert.ok(plan.queries.includes("looking for web developer"));
+    assert.ok(plan.queries.includes("bikinin website"));
+    assert.ok(plan.queries.includes("webapp"));
+    assert.ok(plan.queries.includes("need a web app"));
     assert.deepEqual(plan.criteria.intents, ["needs_service"]);
     assert.ok(plan.criteria.includeKeywords.includes("website"));
+    assert.ok(plan.criteria.includeKeywords.includes("webapp"));
     assert.ok(plan.criteria.excludeKeywords.includes("lowongan"));
     assert.match(plan.summary, /website/i);
   });
@@ -106,11 +109,60 @@ describe("goal search planner", () => {
     const english = plan.queries.filter((query) => !hasIndonesianQuery(query));
     assert.ok(indonesian.length >= 2);
     assert.ok(english.length >= 2);
-    assert.ok(plan.queries.includes("butuh website"));
+    assert.ok(plan.queries.includes("bikinin website"));
+    assert.ok(plan.queries.includes("webapp"));
     assert.ok(plan.queries.includes("need a website"));
+    assert.ok(plan.queries.includes("need a web app"));
     assert.ok(plan.criteria.includeKeywords.includes("website"));
     assert.ok(plan.criteria.includeKeywords.includes("situs"));
     assert.ok(plan.criteria.includeKeywords.includes("toko online"));
+  });
+
+  it("plans effective buyer queries for a systems-or-website goal", () => {
+    const plan = planSearchWithRules({
+      goal: "saya ingin mencari orang yang sedang butuh dibuatkan sebuah sistem atau website",
+      maxQueries: 5,
+    });
+    assert.deepEqual(plan.criteria.intents, ["needs_service"]);
+    assert.ok(plan.queries.includes("bikinin website"));
+    assert.ok(plan.queries.includes("webapp"));
+    assert.ok(plan.queries.includes("e-commerce"));
+    assert.ok(plan.queries.includes("need a website"));
+    assert.ok(plan.queries.includes("need a web app"));
+    assert.ok(plan.criteria.includeKeywords.includes("sistem"));
+    assert.ok(plan.criteria.includeKeywords.includes("aplikasi"));
+    assert.ok(plan.criteria.includeKeywords.includes("webapp"));
+  });
+
+  it("restricts rules queries to the selected post language", () => {
+    const goal = "saya ingin mencari orang yang butuh website";
+    const indonesian = planSearchWithRules({
+      goal,
+      maxQueries: 5,
+      language: "id",
+    });
+    assert.deepEqual(indonesian.queries, [
+      "bikinin website",
+      "webapp",
+      "e-commerce",
+      "jasa bikin website",
+      "jasa website",
+    ]);
+    assert.ok(indonesian.queries.every(hasIndonesianQuery));
+
+    const english = planSearchWithRules({
+      goal,
+      maxQueries: 5,
+      language: "en",
+    });
+    assert.deepEqual(english.queries, [
+      "need a website",
+      "need a web app",
+      "looking for web developer",
+      "need a web developer",
+      "web developer",
+    ]);
+    assert.ok(english.queries.every((query) => !hasIndonesianQuery(query)));
   });
 
   it("translates Indonesian topic goals for English queries", () => {
@@ -353,6 +405,37 @@ describe("heuristic universal intent signals", () => {
     assert.equal(app.classification, "Web Application Needed");
     assert.ok(app.topics.includes("web app"));
   });
+
+  it("detects buyer posts asking for a webapp or an e-commerce website", () => {
+    const webapp = analyzeHeuristic({
+      content:
+        "Halo temen2 app develope, untuk jadi aplikasi atau webapp ini kira2 butuh budget brpa ya ?? Please jangan kirim kelas pembuat aplikasi atau apapun itu, aku cuma butuh jasa yg bisa buat sesuai dengan contoh dan request yg aku minta",
+      authorIdentifier: "ahaimaii",
+    });
+    assert.equal(webapp.classification, "Web Application Needed");
+    assert.equal(webapp.postIntent, "needs_service");
+    assert.equal(webapp.isRelevant, true);
+    assert.ok(webapp.topics.includes("web app"));
+
+    const store = analyzeHeuristic({
+      content:
+        "Ada yang bisa bikinin website toko online (e-commerce) seperti gambar dibawah ini? Pengennya ada katalog varian + ukuran, opsi pembayaran, keranjang & checkout sendiri, plus pop-up promo/ulasan. Buat yang biasa ngerjain (agency/freelancer), boleh spill portofolio, estimasi waktu, dan range budget-nya di reply or dm ya. Terimakasih",
+      authorIdentifier: "adha.dara",
+    });
+    assert.equal(store.classification, "E-commerce Website Needed");
+    assert.equal(store.postIntent, "needs_service");
+    assert.equal(store.isRelevant, true);
+  });
+
+  it("detects a systems-or-website request as a web app buyer lead", () => {
+    const analysis = analyzeHeuristic({
+      content:
+        "Butuh dibuatkan sebuah sistem atau website untuk usaha saya, ada yang bisa bantu?",
+    });
+    assert.equal(analysis.classification, "Web Application Needed");
+    assert.equal(analysis.postIntent, "needs_service");
+    assert.equal(analysis.isRelevant, true);
+  });
 });
 
 describe("AI planner with Groq fallback", () => {
@@ -456,6 +539,64 @@ describe("AI planner with Groq fallback", () => {
     assert.ok(plan.queries.some((query) => !hasIndonesianQuery(query)));
     assert.ok(plan.criteria.includeKeywords.includes("website"));
     assert.ok(plan.criteria.includeKeywords.includes("situs"));
+  });
+
+  it("enforces the selected post language on AI planner output", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Buyers who need a website.",
+                  queries: [
+                    "need a website",
+                    "need a web app",
+                    "looking for web developer",
+                    "jasa bikin website",
+                  ],
+                  criteria: {
+                    intents: ["needs_service"],
+                    include_keywords: ["website"],
+                    exclude_keywords: [],
+                    relevant_only: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    const english = await planSearch(
+      {
+        goal: "saya ingin mencari customer yang butuh website",
+        maxQueries: 4,
+        language: "en",
+      },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(english.source, "ai");
+    assert.equal(english.queries.length, 4);
+    assert.ok(english.queries.every((query) => !hasIndonesianQuery(query)));
+    assert.ok(!english.queries.includes("jasa bikin website"));
+
+    const indonesian = await planSearch(
+      {
+        goal: "saya ingin mencari customer yang butuh website",
+        maxQueries: 4,
+        language: "id",
+      },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(indonesian.source, "ai");
+    assert.equal(indonesian.queries.length, 4);
+    assert.ok(indonesian.queries.every(hasIndonesianQuery));
+    assert.ok(indonesian.queries.includes("jasa bikin website"));
+    assert.ok(indonesian.queries.includes("bikinin website"));
   });
 
   it("falls back to the rules planner when Groq fails", async () => {

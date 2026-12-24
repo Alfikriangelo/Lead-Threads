@@ -5,13 +5,14 @@ import {
   type PostIntent,
   type SearchPlan,
   type SearchPlanCriteria,
+  type SearchPostLanguage,
   type SearchResultItem,
 } from "@/lib/domain";
 
 export const DEFAULT_PLAN_MAX_QUERIES = 5;
 
 const WEBSITE_TOPIC_PATTERN =
-  /\b(website|web site|situs|situs web|landing page|web app|aplikasi web|web application|webpage|web page|laman web|online store|toko online|toko daring|olshop|e-?commerce|company profile|profil perusahaan|wordpress|shopify|desain web|web design|jasa website|bikin website|buat website|pembuatan website)\b/i;
+  /\b(website|web site|situs|situs web|landing page|webapp|web app|web apps|aplikasi|aplikasi web|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|e-?commerce|company profile|profil perusahaan|wordpress|shopify|desain web|web design|jasa website|bikin website|bikinin website|buat website|pembuatan website)\b/i;
 
 const DEVELOPER_TOPIC_PATTERN =
   /\b(web developer|developer web|pengembang web|pengembang aplikasi|programmer web|web programmer|dev web|developer|programmer|pemrogram|frontend|front-end|backend|back-end|fullstack|full stack|full-stack|software engineer|software developer)\b/i;
@@ -192,10 +193,13 @@ const WEBSITE_TERMS = [
   "web site",
   "situs",
   "situs web",
-  "landing page",
+  "webapp",
   "web app",
+  "aplikasi",
+  "sistem",
   "aplikasi web",
   "web application",
+  "landing page",
   "webpage",
   "web page",
   "laman web",
@@ -342,7 +346,7 @@ function englishTopicVariant(topic: string): string {
 }
 
 const INDONESIAN_QUERY_MARKER =
-  /\b(butuh|membutuhkan|jasa|bikin|buat|pembuatan|cari|mencari|lowongan|loker|dibutuhkan|situs|toko|aplikasi|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|karyawan|kandidat|proyek|pekerjaan|kue|warung|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring)\b/i;
+  /\b(butuh|membutuhkan|jasa|bikin|bikinin|buat|pembuatan|cari|mencari|lowongan|loker|dibutuhkan|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|karyawan|kandidat|proyek|pekerjaan|kue|warung|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring|e-commerce)\b/i;
 
 const INDONESIAN_GOAL_MARKER =
   /\b(saya|aku|kami|kita|ingin|mau|pengen|pingin|cari|mencari|butuh|membutuhkan|yang|untuk|dengan|aplikasi|desain|pembuatan|jasa|bisnis|usaha|pelanggan|klien|lowongan|loker|dibutuhkan|toko|situs|buat|bikin|dan|atau|dari|ke|di|para|orang|sedang|lagi|kue|warung|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|masakan|laman|olshop)\b/i;
@@ -424,6 +428,36 @@ function extractGenericTopic(
   return words.slice(0, 3).join(" ").slice(0, 60);
 }
 
+type CandidatePair = { id: string[]; en: string[] };
+
+/**
+ * Picks queries in the requested post language. In "all" mode it interleaves
+ * natural Indonesian and English phrasings so both languages are represented
+ * within the configured query budget.
+ */
+function selectCandidateQueries(
+  pair: CandidatePair,
+  options: {
+    language: SearchPostLanguage;
+    maxQueries: number;
+    preferIndonesian: boolean;
+  },
+): string[] {
+  const { language, maxQueries, preferIndonesian } = options;
+  if (language === "id") return pair.id;
+  if (language === "en") return pair.en;
+  if (maxQueries <= 1) return preferIndonesian ? pair.id : pair.en;
+  const result: string[] = [];
+  const max = Math.max(pair.id.length, pair.en.length);
+  for (let index = 0; index < max && result.length < maxQueries; index += 1) {
+    const first = preferIndonesian ? pair.id[index] : pair.en[index];
+    const second = preferIndonesian ? pair.en[index] : pair.id[index];
+    if (first) result.push(first);
+    if (result.length < maxQueries && second) result.push(second);
+  }
+  return result;
+}
+
 /**
  * Deterministic fallback planner used when the AI planner is unavailable or
  * returns an unusable plan. It still turns a natural-language goal into
@@ -433,8 +467,10 @@ export function planSearchWithRules(input: {
   goal: string;
   keywords?: readonly string[];
   maxQueries: number;
+  language?: SearchPostLanguage;
 }): SearchPlan {
   const maxQueries = Math.max(1, Math.floor(input.maxQueries));
+  const language = input.language ?? "all";
   const goal = cleanPhrase(input.goal).slice(0, 300);
   const keywords = cleanKeywords(input.keywords ?? [], maxQueries);
   const intent: PostIntent = JOB_GOAL_PATTERN.test(goal)
@@ -488,108 +524,182 @@ export function planSearchWithRules(input: {
           ? "web developer"
           : genericTopic || "the topic";
 
-  let candidates: string[];
+  let candidatePair: CandidatePair;
   if (intent === "hiring") {
     if (hasWebsiteTopic || hasDeveloperTopic) {
-      candidates = [
-        "lowongan web developer",
-        "loker web developer",
-        "dibutuhkan web developer",
-        "hiring web developer",
-        "web developer hiring",
-      ];
+      candidatePair = {
+        id: [
+          "lowongan web developer",
+          "loker web developer",
+          "dibutuhkan web developer",
+          "lowongan website",
+          "loker website",
+        ],
+        en: [
+          "hiring web developer",
+          "web developer hiring",
+          "website developer needed",
+          "web developer job",
+          "need a web developer",
+        ],
+      };
     } else if (genericTopic) {
-      candidates = [
-        `lowongan ${genericTopic}`,
-        `loker ${genericTopic}`,
-        `dibutuhkan ${genericTopic}`,
-        `hiring ${englishGenericTopic}`,
-        `we are hiring ${englishGenericTopic}`,
-      ];
+      candidatePair = {
+        id: [
+          `lowongan ${genericTopic}`,
+          `loker ${genericTopic}`,
+          `dibutuhkan ${genericTopic}`,
+        ],
+        en: [
+          `hiring ${englishGenericTopic}`,
+          `we are hiring ${englishGenericTopic}`,
+          `${englishGenericTopic} job`,
+        ],
+      };
     } else {
-      candidates = [
-        "lowongan kerja",
-        "loker",
-        "dibutuhkan",
-        "hiring",
-        "we are hiring",
-      ];
+      candidatePair = {
+        id: ["lowongan kerja", "loker", "dibutuhkan"],
+        en: ["hiring", "we are hiring", "job opening"],
+      };
     }
   } else if (intent === "offering_service") {
     if (hasWebsiteTopic) {
-      candidates = [
-        "jasa website",
-        "jasa pembuatan website",
-        "bikin website",
-        "web design services",
-        "website services",
-      ];
+      candidatePair = {
+        id: [
+          "jasa website",
+          "jasa pembuatan website",
+          "jasa bikin website",
+          "bikin website",
+          "open jasa website",
+        ],
+        en: [
+          "web design services",
+          "website services",
+          "open for website projects",
+          "freelance web developer",
+          "hire me web developer",
+        ],
+      };
     } else if (genericTopic) {
-      candidates = [
-        `jasa ${genericTopic}`,
-        `terima jasa ${genericTopic}`,
-        `open for ${englishGenericTopic}`,
-        `${englishGenericTopic} services`,
-        `freelance ${englishGenericTopic}`,
-      ];
+      candidatePair = {
+        id: [
+          `jasa ${genericTopic}`,
+          `terima jasa ${genericTopic}`,
+          `open jasa ${genericTopic}`,
+          `jasa pembuatan ${genericTopic}`,
+        ],
+        en: [
+          `open for ${englishGenericTopic}`,
+          `${englishGenericTopic} services`,
+          `freelance ${englishGenericTopic}`,
+          `hire me ${englishGenericTopic}`,
+        ],
+      };
     } else {
-      candidates = [
-        "jasa website",
-        "jasa pembuatan website",
-        "jasa desain",
-        "open for work",
-        "freelance services",
-      ];
+      candidatePair = {
+        id: [
+          "jasa website",
+          "jasa pembuatan website",
+          "jasa desain",
+          "terima order",
+        ],
+        en: ["open for work", "freelance services", "available for projects"],
+      };
     }
   } else if (intent === "discussion") {
     if (genericTopic) {
-      candidates = [
-        genericTopic,
-        `diskusi ${genericTopic}`,
-        `bahas ${genericTopic}`,
-        `${englishGenericTopic} discussion`,
-        `recommendations for ${englishGenericTopic}`,
-      ];
+      candidatePair = {
+        id: [
+          genericTopic,
+          `diskusi ${genericTopic}`,
+          `bahas ${genericTopic}`,
+          `rekomendasi ${genericTopic}`,
+        ],
+        en: [
+          `${englishGenericTopic} discussion`,
+          `recommendations for ${englishGenericTopic}`,
+          `${englishGenericTopic} opinions`,
+        ],
+      };
     } else {
-      candidates = [goal || "diskusi"];
+      candidatePair = {
+        id: [goal || "diskusi"],
+        en: [goal || "discussion"],
+      };
     }
   } else {
     // needs_service
     if (hasWebsiteTopic) {
-      candidates = [
-        "butuh website",
-        "jasa website",
-        "bikin website",
-        "need a website",
-        "looking for web developer",
-      ];
+      candidatePair = {
+        id: [
+          "bikinin website",
+          "webapp",
+          "e-commerce",
+          "jasa bikin website",
+          "jasa website",
+        ],
+        en: [
+          "need a website",
+          "need a web app",
+          "looking for web developer",
+          "need a web developer",
+          "web developer",
+        ],
+      };
     } else if (hasDeveloperTopic) {
-      candidates = [
-        "cari web developer",
-        "butuh web developer",
-        "jasa web developer",
-        "looking for web developer",
-        "need a web developer",
-      ];
+      candidatePair = {
+        id: [
+          "cari web developer",
+          "butuh web developer",
+          "jasa web developer",
+          "cari developer website",
+          "butuh developer aplikasi",
+        ],
+        en: [
+          "looking for web developer",
+          "need a web developer",
+          "need a website",
+          "need a web app",
+          "web developer",
+        ],
+      };
     } else if (genericTopic) {
-      candidates = [
-        `butuh ${genericTopic}`,
-        `cari ${genericTopic}`,
-        `jasa ${genericTopic}`,
-        `need ${englishGenericTopic}`,
-        `looking for ${englishGenericTopic}`,
-      ];
+      candidatePair = {
+        id: [
+          `butuh ${genericTopic}`,
+          `cari ${genericTopic}`,
+          `jasa ${genericTopic}`,
+          `jasa pembuatan ${genericTopic}`,
+        ],
+        en: [
+          `need ${englishGenericTopic}`,
+          `looking for ${englishGenericTopic}`,
+          `${englishGenericTopic} services`,
+        ],
+      };
     } else {
-      candidates = [
-        ...(goal ? [goal.slice(0, 100)] : []),
-        "butuh website",
-        "jasa website",
-        "need a website",
-        "looking for web developer",
-      ];
+      candidatePair = {
+        id: [
+          ...(goal ? [goal.slice(0, 100)] : []),
+          "bikinin website",
+          "webapp",
+          "jasa bikin website",
+          "jasa website",
+        ],
+        en: [
+          "need a website",
+          "need a web app",
+          "looking for web developer",
+        ],
+      };
     }
   }
 
+  const candidates = selectCandidateQueries(candidatePair, {
+    language,
+    maxQueries,
+    preferIndonesian: isLikelyIndonesianGoal(goal),
+  });
   const queries = cleanQueries(candidates, maxQueries, keywords);
   if (queries.length === 0) {
     queries.push(goal.slice(0, 100) || "website");
@@ -597,7 +707,7 @@ export function planSearchWithRules(input: {
 
   const criteria: SearchPlanCriteria = {
     intents: [intent],
-    includeKeywords: cleanKeywords(topicTerms, 24),
+    includeKeywords: cleanKeywords(topicTerms, 30),
     excludeKeywords:
       intent === "needs_service"
         ? [
@@ -717,10 +827,53 @@ export function balancePlanLanguages(
   rulesPlan: SearchPlan,
   goal: string,
   maxQueries: number,
+  language: SearchPostLanguage = "all",
+  keywords: readonly string[] = [],
 ): SearchPlan {
   const limit = Math.max(1, Math.floor(maxQueries));
   const queries = plan.queries.slice(0, limit);
   if (queries.length === 0) return plan;
+
+  if (language === "id" || language === "en") {
+    const matchesLanguage =
+      language === "id"
+        ? hasIndonesianQuery
+        : (query: string) => !hasIndonesianQuery(query);
+    const leadingKeywords = new Set(
+      keywords.map((keyword) => keyword.trim().toLowerCase()).filter(Boolean),
+    );
+    const enforced: string[] = [];
+    const seen = new Set<string>();
+    const pushQuery = (query: string) => {
+      const key = query.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      enforced.push(query);
+    };
+    for (const query of queries) {
+      if (
+        leadingKeywords.has(query.trim().toLowerCase()) ||
+        matchesLanguage(query)
+      ) {
+        pushQuery(query);
+      }
+      if (enforced.length >= limit) break;
+    }
+    for (const query of rulesPlan.queries) {
+      if (enforced.length >= limit) break;
+      if (matchesLanguage(query)) pushQuery(query);
+    }
+    if (enforced.length === 0) {
+      for (const query of rulesPlan.queries) {
+        if (enforced.length >= limit) break;
+        pushQuery(query);
+      }
+    }
+    return enforced.length > 0
+      ? { ...plan, queries: enforced.slice(0, limit) }
+      : plan;
+  }
+
   const hasIndonesian = queries.some(hasIndonesianQuery);
   const hasEnglish = queries.some((query) => !hasIndonesianQuery(query));
 

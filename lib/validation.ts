@@ -5,6 +5,7 @@ import {
   LEAD_CATEGORIES,
   LEAD_STATUSES,
   PRIORITIES,
+  SEARCH_POST_LANGUAGES,
   isLeadCategory,
   isLeadStatus,
   isPriority,
@@ -161,6 +162,7 @@ export const searchSchema = z
       .min(1, "Limit must be at least 1.")
       .optional(),
     analyze: z.boolean().optional().default(true),
+    language: z.enum(SEARCH_POST_LANGUAGES).optional().default("all"),
     dateFrom: optionalIsoDate,
     dateTo: optionalIsoDate,
     category: categoryFilterSchema,

@@ -102,6 +102,37 @@ describe("search validation", () => {
     );
   });
 
+  it("validates the optional post language filter", () => {
+    assert.equal(
+      searchSchema.parse({ keywords: ["website"], source: "demo" }).language,
+      "all",
+    );
+    assert.equal(
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "demo",
+        language: "id",
+      }).language,
+      "id",
+    );
+    assert.equal(
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "demo",
+        language: "en",
+      }).language,
+      "en",
+    );
+    assert.equal(
+      searchSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        language: "fr",
+      }).success,
+      false,
+    );
+  });
+
   it("rejects unknown filter keys as unsupported filters", () => {
     const parsed = searchSchema.safeParse({
       keywords: ["website"],

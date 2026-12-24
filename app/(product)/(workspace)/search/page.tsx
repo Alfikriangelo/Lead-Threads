@@ -13,6 +13,7 @@ import {
   sectionTitleClass,
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
+import { isSearchPostLanguage } from "@/lib/domain";
 import { getSourceConnector } from "@/lib/connectors";
 import { getSearchLimits } from "@/lib/env";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
@@ -38,6 +39,9 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   const keywordParam = rawKeyword.trim().slice(0, 100);
   const rawGoal = typeof params.goal === "string" ? params.goal : "";
   const goalParam = rawGoal.trim().slice(0, 300);
+  const languageParam = isSearchPostLanguage(params.language)
+    ? params.language
+    : "all";
   const autoRun =
     params.run === "1" &&
     (goalParam.length >= 3 || keywordParam.length >= 2);
@@ -71,6 +75,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
           <SearchWorkbench
             initialKeyword={keywordParam}
             initialGoal={goalParam}
+            initialLanguage={languageParam}
             autoRun={autoRun}
             sources={sources}
             maxKeywords={limits.maxKeywords}
@@ -126,6 +131,11 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
                 The result limit controls how many posts a source returns. AI
                 analysis runs on up to 25 posts per search; extra posts are
                 still returned without analysis.
+              </li>
+              <li>
+                Use the post language filter to keep only Indonesian or only
+                English posts; the default searches and plans in both
+                languages.
               </li>
               <li>
                 Live Threads search retrieves public posts that match your

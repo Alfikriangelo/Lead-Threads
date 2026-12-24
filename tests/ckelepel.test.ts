@@ -202,10 +202,90 @@ describe("Ckelepel connector gating", () => {
       "invalid_request",
     );
     await expectCode(
+      {
+        keywords: ["website"],
+        limit: 10,
+        language: "fr" as never,
+      },
+      "invalid_request",
+    );
+    await expectCode(
       { keywords: ["website"], limit: 10, cursor: "abc" },
       "unsupported",
     );
     assert.equal(loaderCalls, 0);
+  });
+
+  it("filters results by the selected post language with extra fetched candidates", async () => {
+    const calls: Array<{ query: unknown; options: unknown }> = [];
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      now: () => new Date("2026-12-23T12:00:00.000Z"),
+      loader: async () => ({
+        searchThreads: async (query, options) => {
+          calls.push({ query, options });
+          return {
+            status: "ok",
+            results: [
+              {
+                id: "id-1",
+                caption: "Halo kak, saya butuh website untuk toko kue saya",
+                user: { username: "buyer.id" },
+                taken_at: Date.UTC(2026, 11, 23, 10) / 1000,
+              },
+              {
+                id: "en-1",
+                caption: "I need a new website for my bakery business",
+                user: { username: "buyer.en" },
+                taken_at: Date.UTC(2026, 11, 23, 11, 30) / 1000,
+              },
+              {
+                id: "other-1",
+                caption: "Website developer",
+                user: { username: "neutral" },
+                taken_at: Date.UTC(2026, 11, 23, 11) / 1000,
+              },
+              {
+                id: "id-2",
+                caption: "Butuh jasa bikin website untuk usaha saya",
+                user: { username: "buyer.id2" },
+                taken_at: Date.UTC(2026, 11, 23, 11) / 1000,
+              },
+            ],
+          };
+        },
+      }),
+    });
+
+    const indonesian = await connector.search({
+      keywords: ["website"],
+      limit: 1,
+      language: "id",
+    });
+    assert.deepEqual(calls[0], {
+      query: ["website"],
+      options: { limit: 3, expand: false, strict: true },
+    });
+    assert.deepEqual(
+      indonesian.posts.map((post) => post.externalPostId),
+      ["id-1"],
+    );
+    assert.equal(indonesian.hasMore, true);
+
+    const english = await connector.search({
+      keywords: ["website"],
+      limit: 5,
+      language: "en",
+    });
+    assert.deepEqual(calls[1], {
+      query: ["website"],
+      options: { limit: 15, expand: false, strict: true },
+    });
+    assert.deepEqual(
+      english.posts.map((post) => post.externalPostId),
+      ["en-1"],
+    );
+    assert.equal(english.hasMore, false);
   });
 
   it("filters results by inclusive WIB publish date with extra fetched candidates", async () => {

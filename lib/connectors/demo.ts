@@ -7,6 +7,7 @@ import {
   type ConnectorStatus,
 } from "./types";
 import { DEMO_POSTS } from "./demo-data";
+import { matchesPostLanguage } from "@/lib/post-language";
 import { isWithinWibDateRange } from "@/lib/search-date-range";
 
 function matchesKeyword(
@@ -64,6 +65,9 @@ export class DemoConnector extends AuthorizedDataConnector {
       if (
         !isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo)
       ) {
+        return false;
+      }
+      if (!matchesPostLanguage(post.content, input.language)) {
         return false;
       }
       return true;

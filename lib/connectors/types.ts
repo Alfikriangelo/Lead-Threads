@@ -1,4 +1,4 @@
-import type { DataSource } from "@/lib/domain";
+import type { DataSource, SearchPostLanguage } from "@/lib/domain";
 
 export type ConnectorEngagement = {
   likes?: number;
@@ -26,6 +26,8 @@ export type ConnectorSearchInput = {
   limit: number;
   dateFrom?: string;
   dateTo?: string;
+  /** Optional post language filter; omitted or "all" keeps every language. */
+  language?: SearchPostLanguage;
   cursor?: string;
   /** Required by providers that act on behalf of a user (Threads). */
   accessToken?: string;

@@ -225,10 +225,31 @@ export type SearchParameters = {
   plan?: SearchPlan;
   limit?: number;
   analyze?: boolean;
+  /** Post language filter; omitted means all languages. */
+  language?: SearchPostLanguage;
   dateFrom?: string;
   dateTo?: string;
   category?: LeadCategory;
   analysisStatus?: AnalysisStatusFilter;
+};
+
+/** Optional post-language filter for search and goal planning. */
+export const SEARCH_POST_LANGUAGES = ["all", "id", "en"] as const;
+export type SearchPostLanguage = (typeof SEARCH_POST_LANGUAGES)[number];
+
+export function isSearchPostLanguage(
+  value: unknown,
+): value is SearchPostLanguage {
+  return (
+    typeof value === "string" &&
+    (SEARCH_POST_LANGUAGES as readonly string[]).includes(value)
+  );
+}
+
+export const SEARCH_POST_LANGUAGE_LABELS: Record<SearchPostLanguage, string> = {
+  all: "All languages",
+  id: "Indonesian",
+  en: "English",
 };
 
 export type SearchHistoryRecord = {

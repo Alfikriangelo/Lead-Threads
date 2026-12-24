@@ -5,6 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { apiRequest } from "@/lib/client";
 import {
   POST_INTENT_LABELS,
+  SEARCH_POST_LANGUAGE_LABELS,
   countSearchResultCategories,
   filterSearchResultsByCategories,
   type AnalysisStatus,
@@ -332,6 +333,14 @@ export default function SearchResultsSection({
           {history.parameters.goal ? (
             <p className="mt-1.5 break-words text-sm leading-relaxed text-ink">
               Goal: &ldquo;{history.parameters.goal}&rdquo;
+            </p>
+          ) : null}
+          {history.parameters.language &&
+          history.parameters.language !== "all" ? (
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Post language:{" "}
+              {SEARCH_POST_LANGUAGE_LABELS[history.parameters.language] ??
+                history.parameters.language}
             </p>
           ) : null}
           {history.parameters.plan ? (

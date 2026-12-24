@@ -1,4 +1,5 @@
 import { isThreadsConfigured } from "@/lib/env";
+import { matchesPostLanguage } from "@/lib/post-language";
 import {
   AuthorizedDataConnector,
   ConnectorError,
@@ -520,7 +521,16 @@ export class ThreadsConnector extends AuthorizedDataConnector {
     const retrievedAt = new Date().toISOString();
     const collected: ConnectorPost[] = [];
     const diagnostics: ConnectorDiagnostic[] = [];
-    const perKeywordLimit = Math.max(1, Math.min(input.limit, 100));
+    const languageFilterActive = Boolean(
+      input.language && input.language !== "all",
+    );
+    const perKeywordLimit = Math.max(
+      1,
+      Math.min(
+        languageFilterActive ? input.limit * 2 : input.limit,
+        100,
+      ),
+    );
 
     for (const keyword of keywords) {
       const { rows } = await searchOneKeyword(
@@ -576,7 +586,10 @@ export class ThreadsConnector extends AuthorizedDataConnector {
         message: `Merged ${deduped.duplicates} duplicate Threads record${deduped.duplicates === 1 ? "" : "s"}.`,
       });
     }
-    const posts = deduped.posts
+    const languageFiltered = deduped.posts.filter((post) =>
+      matchesPostLanguage(post.content, input.language),
+    );
+    const posts = languageFiltered
       .sort((a, b) =>
         (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""),
       )
@@ -584,11 +597,13 @@ export class ThreadsConnector extends AuthorizedDataConnector {
 
     return {
       posts,
-      hasMore: deduped.posts.length > posts.length,
+      hasMore: languageFiltered.length > posts.length,
       diagnostics: diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
       note:
         posts.length === 0
-          ? "Threads returned no matching posts. Try broader keywords or a wider date range."
+          ? languageFilterActive
+            ? "Threads returned no matching posts in the selected language. Try another language, broader keywords, or a wider date range."
+            : "Threads returned no matching posts. Try broader keywords or a wider date range."
           : undefined,
     };
   }
