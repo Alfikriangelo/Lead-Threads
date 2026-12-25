@@ -239,7 +239,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `NEXT_PUBLIC_SITE_URL` | `https://threadsleadfinder.com` | `metadataBase`, canonical URLs, Open Graph, JSON-LD, `robots.txt`, `sitemap.xml`, default OAuth redirect |
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | empty | Enables Supabase auth and database mode; `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are accepted as aliases |
 | `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks, and scheduled jobs across users); never exposed to the browser |
-| `CRON_SECRET` | empty | Shared secret for `/api/cron/learn` and `/api/cron/schedule`; GitHub Actions sends it as `Authorization: Bearer <CRON_SECRET>` every hour |
+| `CRON_SECRET` | empty | Shared secret for `/api/cron/learn` and `/api/cron/schedule`; stored in Supabase Vault as `lead_threads_cron_secret` and sent by pg_cron/pg_net as `Authorization: Bearer <CRON_SECRET>` every hour |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
 | `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
@@ -537,9 +537,10 @@ set.
 
 Users can mark analyses as `relevant` or `irrelevant` through
 `POST /api/analysis/[id]/feedback`. A scheduled learning job
-(`POST /api/cron/learn`) is triggered hourly by GitHub Actions
-(`.github/workflows/learn.yml`) and rebuilds a per-user learned preference
-profile (`lib/learning.ts`) from all labelled feedback:
+(`POST /api/cron/learn`) is triggered hourly by Supabase `pg_cron` + `pg_net`
+(`supabase/migrations/20261225000003_hourly_pg_cron.sql`) and rebuilds a
+per-user learned preference profile (`lib/learning.ts`) from all labelled
+feedback:
 
 - **Negative feedback** suppresses posts similar to examples the user marked
   irrelevant, both during search (before storage/analysis) and when calibrating
@@ -554,12 +555,15 @@ A SHA-256 feedback fingerprint (sorted `analysisId:feedback` pairs) gates each
 learning run: when nothing changed since the last stored profile for that user,
 the run is skipped. Supabase mode requires `SUPABASE_SECRET_KEY` (service role)
 for the cron endpoints and `CRON_SECRET` to authorize scheduled cron calls
-(sent as `Authorization: Bearer <CRON_SECRET>` by GitHub Actions). Vercel
-Hobby only permits daily cron, so the hourly cadence runs through
-`.github/workflows/learn.yml` (cron `7 * * * *`, offset from the top of the
-hour because GitHub often delays or drops minute-0 scheduled jobs under load),
-which calls both
-`/api/cron/learn` and `/api/cron/schedule`. See
+(sent as `Authorization: Bearer <CRON_SECRET>`). Vercel Hobby only permits
+daily cron and GitHub Actions scheduled workflows were not firing reliably for
+this repository, so the hourly cadence runs from Postgres via `pg_cron` and
+`pg_net`: `hourly-automation-learn` at minute 6 and
+`hourly-automation-schedule` at minute 7 each hour. Store the bearer token in
+Supabase Vault under the name `lead_threads_cron_secret` before applying
+`supabase/migrations/20261225000003_hourly_pg_cron.sql`. The GitHub Actions
+workflow `.github/workflows/learn.yml` remains available for manual
+`workflow_dispatch` runs only. See
 `supabase/migrations/20261224000006_feedback_learning.sql` for the
 `feedback_updated_at` column and `user_learning_profiles` table with RLS.
 
@@ -624,10 +628,11 @@ Auto-send cannot be used with manual imports, and unreachable or legacy
 demo-sourced posts are skipped. If a run runs out of time while sending, the
 remaining eligible leads are retried on the next hourly run.
 
-The GitHub Actions workflow checks that the repository secret `CRON_SECRET`
-exists before calling the endpoints, and uses `curl --fail-with-body` so a
-missing or mismatched secret or a failed trigger makes the workflow run fail
-visibly instead of silently returning 401.
+Hourly triggering runs in Supabase `pg_cron` + `pg_net` and reads the bearer
+token from Supabase Vault, so a missing secret or failed HTTP call is visible
+in `cron.job_run_details` and `net._http_response` instead of silently
+returning 401. The GitHub Actions workflow remains as a manual
+`workflow_dispatch` fallback with a secret check and `curl --fail-with-body`.
 
 ### Threads setup
 
@@ -942,15 +947,18 @@ credentials and the latest migrations.
   learning and the ninth `20261225000001_search_schedules.sql` before hourly
   automation. The tenth migration
   `20261225000002_search_schedule_runs.sql` must be applied before the
-  Automation page and run history are used.
+  Automation page and run history are used, and the eleventh
+  `20261225000003_hourly_pg_cron.sql` installs the hourly Postgres cron jobs
+  (after storing `CRON_SECRET` in Vault as `lead_threads_cron_secret`).
 - Replies are never sent automatically unless the user enables auto-send in
   the hourly scheduler. Manual Send needs the optional Meta Threads API
   enabled, a connected Threads account with `threads_content_publish`, and a
   live Threads post with a numeric ID. Demo and manual posts must be replied
-  to by hand. The hourly scheduler runs through GitHub Actions (not Vercel
-  cron) and needs the repository secret `CRON_SECRET` set to the same value as
-  the production deployment, plus, in Supabase mode, `SUPABASE_SECRET_KEY`.
-  The ninth migration `20261225000001_search_schedules.sql` must be applied
-  before using hourly automation and the tenth
-  `20261225000002_search_schedule_runs.sql` before opening the Automation
-  page.
+  to by hand. The hourly scheduler runs through Supabase `pg_cron` + `pg_net`
+  (not Vercel cron) and needs `CRON_SECRET` stored in Supabase Vault as
+  `lead_threads_cron_secret` with the same value as the production deployment,
+  plus, in Supabase mode, `SUPABASE_SECRET_KEY`. The ninth migration
+  `20261225000001_search_schedules.sql` must be applied before using hourly
+  automation, the tenth `20261225000002_search_schedule_runs.sql` before
+  opening the Automation page, and the eleventh
+  `20261225000003_hourly_pg_cron.sql` to enable the hourly cron jobs.

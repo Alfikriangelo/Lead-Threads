@@ -1,10 +1,10 @@
-name: Hourly Automation
+name: Hourly Automation (manual fallback)
 
 on:
-  schedule:
-    # GitHub drops or delays many cron jobs scheduled at minute 0 of an
-    # hour under load, so run a few minutes past the hour every hour.
-    - cron: '7 * * * *'
+  # Hourly execution is scheduled in Supabase Postgres with pg_cron + pg_net
+  # (supabase/migrations/20261225000003_hourly_pg_cron.sql). GitHub scheduled
+  # workflows were not firing reliably for this repository, so keep this
+  # workflow as a manual backup trigger only.
   workflow_dispatch:
 
 concurrency:
