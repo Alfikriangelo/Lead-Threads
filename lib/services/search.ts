@@ -52,6 +52,13 @@ import type {
 } from "@/lib/store/types";
 import type { SearchInput } from "@/lib/validation";
 import { savePostAnalysis } from "./analysis";
+import {
+  createAutomationSendState,
+  handleScheduledAnalysisItem,
+  historyMatchesScheduleScope,
+  type ImmediateAutomationContext,
+  type ScheduledAutomationOptions,
+} from "./automation-reply";
 
 export type SearchOutcome = {
   history: SearchHistoryRecord;
@@ -79,6 +86,8 @@ export const DEFAULT_ANALYSIS_BATCH_BUDGET_MS = 45_000;
 const ANALYSIS_ITEM_LEASE_MS = 120_000;
 /** Floor for the default minimum remaining budget before claiming an item. */
 const ANALYSIS_MIN_ITEM_BUDGET_FLOOR_MS = 10_000;
+/** Extra room for an immediate auto-reply within the route's 60s maxDuration. */
+const AUTOMATION_SEND_DEADLINE_HEADROOM_MS = 12_000;
 
 export type ProcessSearchAnalysisOptions = {
   /** Wall-clock budget for this invocation; defaults to 45s. */
@@ -91,6 +100,8 @@ export type ProcessSearchAnalysisOptions = {
   now?: () => number;
   /** Storage override for trusted scheduled jobs. */
   store?: DataStore;
+  /** Scheduler-provided context for immediate auto-send after classification. */
+  automation?: ScheduledAutomationOptions;
 };
 
 export type SearchAnalysisBatchResult = SearchAnalysisSummary & {
@@ -348,12 +359,25 @@ async function processClaimedItem(
   claimed: ClaimedSearchResultAnalysis,
   deadlineAt: number,
   learningPreferences: LearnedPreferences | null,
+  automation: ImmediateAutomationContext | null,
 ): Promise<boolean> {
   const { item, attempts } = claimed;
   const post = item.post;
   try {
     const existing = await store.getAnalysisByPost(userId, post.id);
     if (existing) {
+      if (automation) {
+        try {
+          await handleScheduledAnalysisItem({
+            store,
+            userId,
+            item: { ...item, analysis: existing },
+            context: automation,
+          });
+        } catch {
+          recordMetric("automation_immediate_send_failed_total");
+        }
+      }
       await store.updateSearchResultStatus(userId, historyId, post.id, {
         analysisStatus: "completed",
         analysisErrorCode: null,
@@ -406,11 +430,23 @@ async function processClaimedItem(
         groqDeps: { deadlineAt },
         learningPreferences,
       });
-    await savePostAnalysis(store, userId, post.id, analysis, {
+    const savedAnalysis = await savePostAnalysis(store, userId, post.id, analysis, {
       modelProvider,
       modelName,
       promptVersion,
     });
+    if (automation) {
+      try {
+        await handleScheduledAnalysisItem({
+          store,
+          userId,
+          item: { ...item, analysis: savedAnalysis },
+          context: automation,
+        });
+      } catch {
+        recordMetric("automation_immediate_send_failed_total");
+      }
+    }
     await store.updateSearchResultStatus(userId, historyId, post.id, {
       analysisStatus: "completed",
       analysisErrorCode: null,
@@ -445,6 +481,57 @@ async function processClaimedItem(
     recordMetric(`analysis_failed_${code.toLowerCase()}_total`);
     return false;
   }
+}
+
+async function buildImmediateAutomationContext(input: {
+  store: DataStore;
+  userId: string;
+  history: SearchHistoryRecord;
+  automation?: ScheduledAutomationOptions;
+  now: () => number;
+  analysisDeadlineAt: number;
+}): Promise<ImmediateAutomationContext | null> {
+  if (input.history.parameters.schedule !== true) return null;
+  const schedule = await input.store.getSearchSchedule(input.userId);
+  if (!schedule) return null;
+  if (!historyMatchesScheduleScope(schedule, input.history)) return null;
+
+  const trigger = input.automation?.trigger ?? "hourly";
+  let state = input.automation?.state;
+  if (!state) {
+    state = createAutomationSendState(schedule.maxRepliesPerRun);
+    const nowMs = input.now();
+    const lastRunMs = schedule.lastRunAt
+      ? Date.parse(schedule.lastRunAt)
+      : Number.NaN;
+    let alreadySent = 0;
+    if (Number.isFinite(lastRunMs) && lastRunMs <= nowMs && schedule.lastRunAt) {
+      alreadySent =
+        Math.max(0, schedule.lastRepliedCount) +
+        (await input.store.countAutomationSentRepliesSince(
+          input.userId,
+          schedule.lastRunAt,
+        ));
+    } else {
+      alreadySent = await input.store.countAutomationSentRepliesSince(
+        input.userId,
+        new Date(nowMs - 60 * 60_000).toISOString(),
+      );
+    }
+    state.replied = Math.min(state.maxReplies, alreadySent);
+  }
+
+  return {
+    history: input.history,
+    schedule,
+    trigger,
+    allowDisabledSchedule: input.automation?.allowDisabledSchedule ?? false,
+    now: () => new Date(input.now()),
+    deadlineAt:
+      input.automation?.deadlineAt ??
+      input.analysisDeadlineAt + AUTOMATION_SEND_DEADLINE_HEADROOM_MS,
+    state,
+  };
 }
 
 /**
@@ -519,6 +606,19 @@ export async function processSearchAnalysisBatch(
     options.minItemBudgetMs ?? defaultMinItemBudgetMs,
   );
   const deadlineAt = now() + budgetMs;
+  let automationContext: ImmediateAutomationContext | null = null;
+  try {
+    automationContext = await buildImmediateAutomationContext({
+      store,
+      userId,
+      history,
+      automation: options.automation,
+      now,
+      analysisDeadlineAt: deadlineAt,
+    });
+  } catch {
+    recordMetric("automation_immediate_context_failed_total");
+  }
 
   const current = await store.getSearchHistoryResults(userId, historyId);
   let reconciled = false;
@@ -567,6 +667,7 @@ export async function processSearchAnalysisBatch(
       claimed,
       deadlineAt,
       learningPreferences,
+      automationContext,
     );
     if (itemDeferred) {
       deferred = true;

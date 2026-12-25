@@ -18,8 +18,13 @@ import {
   runScheduledSearches,
   runSearchSchedule,
 } from "@/lib/services/scheduler";
+import {
+  processSearchAnalysisBatch,
+  runSearch,
+} from "@/lib/services/search";
 import { DemoStore } from "@/lib/store/demo-store";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
+import { searchSchema } from "@/lib/validation";
 
 const tempDir = path.join(
   os.tmpdir(),
@@ -827,6 +832,83 @@ describe("hourly search scheduler", () => {
     assert.equal(runs[0].fetchedCount, 2);
     assert.equal(runs[0].leadsSavedCount, 2);
     assert.ok(runs[0].searchHistoryId);
+  });
+
+  it("auto-sends immediately when a background analysis batch classifies a matching scheduled post", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-immediate-send-user";
+    await seedConnection(store, userId);
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: new Date(nowMs - 60_000).toISOString(),
+        lastRepliedCount: 0,
+      }),
+    );
+    const [basePost] = connectorPosts(1);
+    const connector = new PoolConnector(
+      [
+        {
+          ...basePost,
+          publishedAt: new Date(nowMs - 30_000).toISOString(),
+          retrievedAt: nowDate.toISOString(),
+        },
+      ],
+      "threads",
+    );
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        analyze: true,
+      }),
+      { store, connector, scheduled: true },
+    );
+    assert.equal(outcome.status, "queued");
+
+    // This simulates the workspace background resumer finishing the queued
+    // analysis long after the hourly scheduler invocation has returned.
+    const batch = await processSearchAnalysisBatch(userId, outcome.history.id, {
+      store,
+      now: () => nowMs,
+    });
+    assert.ok(batch);
+    assert.equal(batch.done, true);
+
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].status, "Contacted");
+    const detail = await store.getLeadDetail(userId, leads[0].id);
+    assert.ok(detail);
+    const sent = detail.replies.filter((reply) => Boolean(reply.sentAt));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].sendSource, "hourly_automation");
+    assert.equal(sent[0].remoteReplyId, "remote-reply-2");
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "hourly"),
+      1,
+    );
+    assert.equal(fetchCalls, 2);
   });
 
   it("labels manual Run now auto-sends separately from hourly sends", async () => {

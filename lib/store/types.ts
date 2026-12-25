@@ -277,6 +277,11 @@ export interface DataStore {
     userId: string,
     trigger?: SearchScheduleRunTrigger | "all",
   ): Promise<number>;
+  countAutomationSentRepliesSince(
+    userId: string,
+    sinceIso: string,
+    trigger?: SearchScheduleRunTrigger | "all",
+  ): Promise<number>;
 
   createLead(
     userId: string,

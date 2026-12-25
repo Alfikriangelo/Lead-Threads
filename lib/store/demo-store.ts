@@ -800,6 +800,24 @@ export class DemoStore implements DataStore {
     );
   }
 
+  async countAutomationSentRepliesSince(
+    userId: string,
+    sinceIso: string,
+    trigger: SearchScheduleRunTrigger | "all" = "all",
+  ): Promise<number> {
+    const allowed = new Set(replySendSourcesForTrigger(trigger));
+    return withDemoDb(
+      (db) =>
+        db.replies.filter(
+          (reply) =>
+            reply.userId === userId &&
+            Boolean(reply.sentAt) &&
+            (reply.sentAt ?? "") >= sinceIso &&
+            allowed.has(reply.sendSource),
+        ).length,
+    );
+  }
+
   async createLead(
     userId: string,
     postId: string,

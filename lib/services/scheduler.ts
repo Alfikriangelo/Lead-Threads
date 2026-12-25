@@ -1,8 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { AiError } from "@/lib/ai";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
-import { ConnectorError } from "@/lib/connectors/types";
 import {
   AUTO_REPLY_MIN_SCORE,
   type SearchHistoryRecord,
@@ -12,20 +10,20 @@ import {
   type SearchScheduleRunTrigger,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
-import {
-  getQuickSearchDateRange,
-  isWithinWibDateRange,
-} from "@/lib/search-date-range";
-import { matchesSearchItemCriteria } from "@/lib/search-plan";
+import { getQuickSearchDateRange } from "@/lib/search-date-range";
 import { getAdminStore } from "@/lib/store";
 import type { DataStore } from "@/lib/store/types";
 import { searchScheduleSchema, searchSchema } from "@/lib/validation";
 import {
-  generateDraftReplyForLead,
-  getReplySendReadinessForUser,
-  saveLeadForUser,
-  sendReplyForUser,
-} from "./leads";
+  createAutomationSendState,
+  historyMatchesScheduleScope,
+  isInScheduleFreshnessWindow,
+  matchesScheduleGoalStrictly,
+  recordAutomationOutcome,
+  sendAutomatedReplyForScheduledItem,
+  type AutomationSendState,
+} from "./automation-reply";
+import { saveLeadForUser } from "./leads";
 import { processSearchAnalysisBatch, runSearch } from "./search";
 
 /** Stay safely inside the route's 60 second max duration. */
@@ -33,14 +31,6 @@ export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 40_000;
 const MIN_SEARCH_START_BUDGET_MS = 20_000;
 const REPLY_RESERVE_MS = 12_000;
 const RECENT_SCHEDULED_HISTORY_LIMIT = 100;
-const GLOBAL_REPLY_ERROR_CODES = new Set<ConnectorError["code"]>([
-  "rate_limited",
-  "token_expired",
-  "not_connected",
-  "not_authorized",
-  "not_configured",
-  "disabled",
-]);
 
 export type ScheduleRunResult = {
   userId: string;
@@ -147,71 +137,6 @@ function isActiveHistory(history: SearchHistoryRecord): boolean {
   );
 }
 
-function normalizeScheduleScope(value: string | undefined | null): string {
-  return (value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
-}
-
-function normalizeScopeKeywords(keywords: readonly string[] | undefined): string[] {
-  return [
-    ...new Set(
-      (keywords ?? [])
-        .map((keyword) => normalizeScheduleScope(keyword))
-        .filter(Boolean),
-    ),
-  ].sort();
-}
-
-/**
- * Scope hourly work to the schedule's current goal (or keywords when no goal
- * is set). Changing the goal must not auto-send replies to older searches
- * that were planned for a different goal.
- */
-function historyMatchesScheduleScope(
-  schedule: Pick<SearchSchedule, "goal" | "keywords">,
-  history: SearchHistoryRecord,
-): boolean {
-  const scheduleGoal = normalizeScheduleScope(schedule.goal);
-  if (scheduleGoal) {
-    return normalizeScheduleScope(history.parameters.goal) === scheduleGoal;
-  }
-  if (normalizeScheduleScope(history.parameters.goal)) return false;
-  const scheduleKeywords = normalizeScopeKeywords(schedule.keywords);
-  const historyKeywords = normalizeScopeKeywords(history.parameters.keywords);
-  return (
-    scheduleKeywords.length > 0 &&
-    scheduleKeywords.join("\u0000") === historyKeywords.join("\u0000")
-  );
-}
-
-function isSendableLeadStatus(status: string): boolean {
-  return status !== "Contacted" && status !== "Converted" && status !== "Not Interested";
-}
-
-/**
- * Older scheduled histories may still contain posts fetched before the fresh
- * 7-day window existed. Never save or auto-send those stale posts.
- */
-function isInScheduleFreshnessWindow(
-  publishedAt: string | null | undefined,
-  now: Date,
-): boolean {
-  const { dateFrom, dateTo } = getQuickSearchDateRange("1w", now);
-  return isWithinWibDateRange(publishedAt, dateFrom, dateTo);
-}
-
-/**
- * Auto-send stays strict: a post must satisfy the goal plan criteria even if a
- * historical scheduled search was stored before strict filtering was enforced.
- */
-function matchesScheduleGoalStrictly(
-  history: SearchHistoryRecord,
-  item: SearchResultItem,
-): boolean {
-  const plan = history.parameters.plan;
-  if (!plan) return true;
-  return matchesSearchItemCriteria(item, plan.criteria);
-}
-
 async function listScheduledHistories(
   store: DataStore,
   userId: string,
@@ -229,6 +154,8 @@ async function drainHistoryAnalysis(
   userId: string,
   historyId: string,
   deadlineMs: number,
+  automationDeadlineMs: number,
+  automationState: AutomationSendState,
 ): Promise<{ done: boolean; processed: number }> {
   let processed = 0;
   let done = false;
@@ -241,6 +168,12 @@ async function drainHistoryAnalysis(
       minItemBudgetMs: 0,
       leaseMs: 120_000,
       now: () => ctx.now().getTime(),
+      automation: {
+        trigger: ctx.trigger,
+        allowDisabledSchedule: true,
+        deadlineAt: automationDeadlineMs,
+        state: automationState,
+      },
     });
     if (!batch) {
       done = true;
@@ -338,48 +271,51 @@ async function ensureRelevantLeads(
 
 async function sendScheduledReplies(
   ctx: ScheduleContext,
-  schedule: Pick<
-    SearchSchedule,
-    "userId" | "autoReply" | "maxRepliesPerRun"
-  >,
+  schedule: SearchSchedule,
   histories: SearchHistoryRecord[],
   deadlineMs: number,
-): Promise<{
-  replied: number;
-  errors: string[];
-  blockedReasons: string[];
-  incomplete: boolean;
-}> {
+  state: AutomationSendState,
+): Promise<{ blockedReasons: string[] }> {
   if (!schedule.autoReply) {
-    return { replied: 0, errors: [], blockedReasons: [], incomplete: false };
+    return { blockedReasons: [] };
   }
   if (!isThreadsConfigured()) {
     return {
-      replied: 0,
-      errors: [],
       blockedReasons: [
         "Auto-send is enabled, but sending replies is currently unavailable, so replies were not sent.",
       ],
-      incomplete: false,
     };
   }
 
-  let replied = 0;
-  const errors: string[] = [];
-  const blockedReasons = new Set<string>();
-  let incomplete = false;
-
   outer: for (const history of histories) {
+    if (state.replied >= state.maxReplies || state.halted) break;
     let items: SearchResultItem[];
     try {
-      items = await ctx.store.getSearchHistoryResults(schedule.userId, history.id);
+      items = await ctx.store.getSearchHistoryResults(
+        schedule.userId,
+        history.id,
+      );
     } catch (error) {
-      errors.push(
+      state.errors.push(
         safeErrorMessage(error, "Could not load scheduled search results."),
       );
       continue;
     }
     for (const item of items) {
+      if (state.replied >= state.maxReplies) break outer;
+      if (state.halted) break outer;
+      if (ctx.now().getTime() >= deadlineMs) {
+        state.incomplete = true;
+        break outer;
+      }
+      // A running item is being analyzed and immediately auto-sent by the
+      // batch worker; skip it here to avoid a duplicate concurrent send.
+      if (
+        item.analysisStatus === "running" ||
+        item.analysisStatus === "pending"
+      ) {
+        continue;
+      }
       if (!isInScheduleFreshnessWindow(item.post.publishedAt, ctx.now())) {
         continue;
       }
@@ -388,92 +324,26 @@ async function sendScheduledReplies(
       // Auto-send is reserved for High priority leads (score 75+). Lower-scoring
       // relevant posts still become leads for manual review and follow-up.
       if (item.analysis.score < AUTO_REPLY_MIN_SCORE) continue;
-      if (replied >= schedule.maxRepliesPerRun) break outer;
-      if (ctx.now().getTime() >= deadlineMs) {
-        incomplete = true;
+
+      const outcome = await sendAutomatedReplyForScheduledItem({
+        store: ctx.store,
+        userId: schedule.userId,
+        history,
+        item,
+        schedule,
+        trigger: ctx.trigger,
+        allowDisabledSchedule: true,
+        now: ctx.now,
+        deadlineAt: deadlineMs,
+      });
+      recordAutomationOutcome(state, outcome);
+      if (outcome.kind === "incomplete" || outcome.kind === "global_error") {
         break outer;
-      }
-
-      const lead = await ctx.store.findLeadByPost(schedule.userId, item.post.id);
-      if (!lead) continue;
-      const detail = await ctx.store.getLeadDetail(schedule.userId, lead.id);
-      if (!detail) continue;
-      if (detail.replies.some((reply) => Boolean(reply.sentAt))) continue;
-      if (!isSendableLeadStatus(detail.status)) continue;
-
-      const readiness = await getReplySendReadinessForUser(
-        schedule.userId,
-        item.post,
-        { store: ctx.store },
-      );
-      if (!readiness.ready) {
-        if (readiness.postSendable && readiness.reason) {
-          blockedReasons.add(readiness.reason);
-        }
-        continue;
-      }
-
-      try {
-        const draft =
-          detail.replies.find((reply) => !reply.sentAt) ??
-          (await generateDraftReplyForLead(schedule.userId, lead.id, {
-            store: ctx.store,
-            deadlineAt: deadlineMs,
-          }));
-        if (ctx.now().getTime() >= deadlineMs) {
-          incomplete = true;
-          break outer;
-        }
-        await sendReplyForUser(
-          schedule.userId,
-          draft.id,
-          draft.generatedContent,
-          {
-            store: ctx.store,
-            now: ctx.now,
-            deadlineAt: deadlineMs,
-            sendSource:
-              ctx.trigger === "hourly"
-                ? "hourly_automation"
-                : "manual_automation",
-          },
-        );
-        replied += 1;
-        try {
-          await ctx.store.updateLead(schedule.userId, lead.id, {
-            status: "Contacted",
-          });
-        } catch {
-          // The reply was already published; a failed status update must not
-          // trigger a duplicate send on the next run.
-        }
-      } catch (error) {
-        if (
-          ctx.now().getTime() >= deadlineMs ||
-          (error instanceof AiError && error.deadlineExhausted)
-        ) {
-          incomplete = true;
-          break outer;
-        }
-        errors.push(
-          safeErrorMessage(error, "Could not send an automated reply."),
-        );
-        if (
-          error instanceof ConnectorError &&
-          GLOBAL_REPLY_ERROR_CODES.has(error.code)
-        ) {
-          break outer;
-        }
       }
     }
   }
 
-  return {
-    replied,
-    errors,
-    blockedReasons: [...blockedReasons],
-    incomplete,
-  };
+  return { blockedReasons: [] };
 }
 
 async function runOneSchedule(
@@ -492,6 +362,10 @@ async function runOneSchedule(
     maxRepliesPerRun: input.maxRepliesPerRun,
   });
   const userId = input.userId;
+  const scheduleForRun: SearchSchedule = { ...input, ...schedule };
+  const automationState = createAutomationSendState(
+    schedule.maxRepliesPerRun,
+  );
   const startedAt = ctx.now();
   const deadlineMs = startedAt.getTime() + budgetMs;
   let fetchedCount = 0;
@@ -514,6 +388,8 @@ async function runOneSchedule(
         userId,
         active.id,
         analysisDeadline,
+        deadlineMs,
+        automationState,
       );
       if (!drained.done) analysisPending = true;
     }
@@ -549,6 +425,8 @@ async function runOneSchedule(
           userId,
           outcome.history.id,
           analysisDeadline,
+          deadlineMs,
+          automationState,
         );
         if (!drained.done) analysisPending = true;
       }
@@ -564,7 +442,7 @@ async function runOneSchedule(
       scopedHistories,
       deadlineMs,
     );
-    leadsSavedCount = leadResult.newLeads;
+    leadsSavedCount = automationState.leadsSaved + leadResult.newLeads;
     errors.push(...leadResult.errors);
     if (leadResult.incomplete) {
       errors.push("Some leads will be saved on the next hourly run.");
@@ -572,21 +450,24 @@ async function runOneSchedule(
 
     const replyResult = await sendScheduledReplies(
       ctx,
-      { ...input, ...schedule },
+      scheduleForRun,
       scopedHistories,
       deadlineMs,
+      automationState,
     );
-    repliedCount = replyResult.replied;
-    errors.push(...replyResult.errors);
-    if (replyResult.incomplete) {
+    repliedCount = automationState.replied;
+    errors.push(...automationState.errors);
+    if (automationState.incomplete) {
       errors.push("Auto-reply continues on the next hourly run.");
     }
     if (
-      replyResult.replied === 0 &&
-      replyResult.errors.length === 0 &&
-      replyResult.blockedReasons.length > 0
+      automationState.replied === 0 &&
+      automationState.errors.length === 0
     ) {
-      errors.push(replyResult.blockedReasons[0]);
+      const firstBlocked =
+        replyResult.blockedReasons[0] ??
+        [...automationState.blockedReasons][0];
+      if (firstBlocked) errors.push(firstBlocked);
     }
     if (analysisPending) {
       errors.push(

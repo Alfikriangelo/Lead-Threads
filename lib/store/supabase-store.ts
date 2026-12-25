@@ -1216,6 +1216,22 @@ export class SupabaseStore implements DataStore {
     return count ?? 0;
   }
 
+  async countAutomationSentRepliesSince(
+    userId: string,
+    sinceIso: string,
+    trigger: SearchScheduleRunTrigger | "all" = "all",
+  ): Promise<number> {
+    const { count, error } = await this.supabase
+      .from("reply_suggestions")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .not("sent_at", "is", null)
+      .gte("sent_at", sinceIso)
+      .in("send_source", replySendSourcesForTrigger(trigger));
+    if (error) fail("Could not count auto-sent replies", error);
+    return count ?? 0;
+  }
+
   async createLead(
     userId: string,
     postId: string,
