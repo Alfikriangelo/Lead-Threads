@@ -1,0 +1,128 @@
+.ring {
+  --size: 68px;
+  position: fixed;
+  right: clamp(14px, 2.6vw, 34px);
+  bottom: clamp(14px, 2.6vw, 34px);
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  width: var(--size);
+  height: var(--size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(12, 12, 24, 0.82);
+  color: var(--paper, #f4f2fb);
+  font-family: var(--font-sans, "Geist", system-ui, sans-serif);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(10px) scale(0.92);
+  box-shadow:
+    0 14px 40px -10px rgba(0, 0, 0, 0.7),
+    inset 0 0 0 1px var(--line-strong, rgba(244, 242, 251, 0.19));
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  transition:
+    opacity 0.3s ease,
+    transform 0.35s cubic-bezier(0.3, 1.5, 0.5, 1),
+    visibility 0.3s;
+}
+
+.visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+}
+
+.end {
+  color: var(--ink, #07070f);
+}
+
+.ring:hover {
+  transform: scale(1.06);
+}
+
+.ring:focus-visible {
+  outline: 2px solid var(--accent, #a596ff);
+  outline-offset: 4px;
+}
+
+.ring svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.bg {
+  fill: none;
+  stroke: rgba(244, 242, 251, 0.14);
+  stroke-width: 3.4;
+}
+
+.bar {
+  fill: none;
+  stroke: url(#scroll-ring-grad);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: calc(100 - var(--p, 0) * 100);
+}
+
+.pct,
+.up {
+  position: absolute;
+  transition:
+    opacity 0.3s ease,
+    transform 0.4s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+.pct {
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.up {
+  width: 34%;
+  height: 34%;
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.end .pct {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+.end .up {
+  opacity: 1;
+  transform: none;
+}
+
+@media (max-width: 479px) {
+  .ring {
+    --size: 58px;
+  }
+
+  .pct {
+    font-size: 0.68rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring,
+  .pct,
+  .up {
+    transition: none;
+  }
+
+  .ring:hover {
+    transform: none;
+  }
+}
