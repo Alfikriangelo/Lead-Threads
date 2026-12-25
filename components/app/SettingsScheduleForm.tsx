@@ -57,7 +57,6 @@ function parseKeywordInput(value: string): string[] {
 }
 
 function isSelectableSource(item: ScheduleSourceOption): boolean {
-  if (item.source === "demo") return true;
   if (item.source === "threads") return item.state === "connected";
   if (item.source === "ckelepel_threads") return item.available;
   return false;

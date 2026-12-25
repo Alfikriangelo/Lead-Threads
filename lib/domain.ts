@@ -38,13 +38,15 @@ export function isPriority(value: unknown): value is Priority {
   return typeof value === "string" && (PRIORITIES as readonly string[]).includes(value);
 }
 
+/** Product data sources. "demo" remains as a legacy row value only. */
 export const DATA_SOURCES = [
-  "demo",
   "threads",
   "ckelepel_threads",
   "manual",
 ] as const;
-export type DataSource = (typeof DATA_SOURCES)[number];
+export const LEGACY_DATA_SOURCES = ["demo"] as const;
+export const ALL_DATA_SOURCES = [...LEGACY_DATA_SOURCES, ...DATA_SOURCES] as const;
+export type DataSource = (typeof ALL_DATA_SOURCES)[number];
 
 export const SEARCH_SOURCES = ["demo", "threads", "ckelepel_threads"] as const;
 export type SearchSource = (typeof SEARCH_SOURCES)[number];
@@ -82,7 +84,10 @@ export function normalizeDataSource(value: unknown): DataSource | null {
 }
 
 export function isDataSource(value: unknown): value is DataSource {
-  return typeof value === "string" && (DATA_SOURCES as readonly string[]).includes(value);
+  return (
+    typeof value === "string" &&
+    (ALL_DATA_SOURCES as readonly string[]).includes(value)
+  );
 }
 
 export function isSearchSource(value: unknown): value is SearchSource {

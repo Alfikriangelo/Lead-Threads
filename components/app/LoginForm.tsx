@@ -121,9 +121,9 @@ export default function LoginForm({
               Try the demo workspace
             </p>
             <p className="mt-1 text-[0.8125rem] leading-relaxed text-body">
-              Open a sample workspace with searches, analyzed posts, and a few
-              leads. Data stays in this demo workspace. New analysis uses the
-              AI model when available, otherwise the built-in analyzer.
+              Open a demo workspace to try the app. Data stays in this demo
+              workspace. New analysis uses the AI model when available,
+              otherwise the built-in analyzer.
             </p>
             <DemoWorkspaceButton />
           </div>

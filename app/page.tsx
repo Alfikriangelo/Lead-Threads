@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import BrandMark from "@/components/BrandMark";
+import ProductTour from "@/components/ProductTour";
 import ThreadField from "@/components/ThreadField";
 import { IconArrowRight } from "@/components/app/icons";
 import { CONTACT_EMAIL, privacyMailto } from "@/lib/site";
@@ -59,7 +60,7 @@ const details = [
   },
   {
     term: "Works with your sources",
-    body: "Use live Threads search, paste a post manually, or explore with sample data before connecting anything.",
+    body: "Use live Threads search for public posts, or paste a post manually whenever you find one yourself.",
   },
   {
     term: "Private by design",
@@ -87,6 +88,7 @@ export default function HomePage() {
           <nav className={styles.nav} aria-label="Primary">
             <div className={styles.navLinks}>
               <a href="#how-it-works">How it works</a>
+              <a href="#product-tour">Product tour</a>
               <a href="#features">Features</a>
               <Link href="/privacy-policy" prefetch={false}>
                 Privacy
@@ -179,6 +181,8 @@ export default function HomePage() {
             </ol>
           </div>
         </section>
+
+        <ProductTour />
 
         <section
           className={`${styles.section} ${styles.featuresSection}`}

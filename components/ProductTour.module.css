@@ -1,0 +1,460 @@
+/* --------------------------------------------------------------------------
+   Product tour: a quiet, editorial walkthrough of the workspace screenshots.
+   One accent, flat panels, hairline borders, and motion that stays out of the
+   way. Every transition is disabled when the user prefers reduced motion.
+   -------------------------------------------------------------------------- */
+
+.section {
+  position: relative;
+  z-index: 2;
+  padding: clamp(4.25rem, 9vh, 7rem) 0;
+}
+
+.container {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 clamp(20px, 4.2vw, 60px);
+}
+
+.head {
+  max-width: 760px;
+  margin-bottom: clamp(2.25rem, 4.6vw, 3.5rem);
+}
+
+.title {
+  margin: 0;
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-size: clamp(2.05rem, 4.1vw, 3.65rem);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+
+.lede {
+  max-width: 56ch;
+  margin: 18px 0 0;
+  color: var(--body);
+  font-size: clamp(1rem, 1.15vw, 1.1rem);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 250px) minmax(0, 1fr);
+  gap: clamp(1.5rem, 3.4vw, 3.5rem);
+  align-items: start;
+}
+
+.tabs {
+  position: sticky;
+  top: 92px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 15px 2px 15px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: color 220ms ease;
+}
+
+.tab::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: scaleY(0);
+  transform-origin: top center;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tab:hover {
+  color: var(--paper);
+}
+
+.tab:hover .tabLabel {
+  transform: translateX(3px);
+}
+
+.tabActive {
+  color: var(--paper);
+}
+
+.tabActive::before {
+  transform: scaleY(1);
+}
+
+.tabNumber {
+  flex: none;
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  transition: color 220ms ease;
+}
+
+.tabActive .tabNumber {
+  color: var(--accent);
+}
+
+.tabLabel {
+  min-width: 0;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.viewer {
+  min-width: 0;
+}
+
+.stage {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: #0b0b18;
+  box-shadow:
+    0 34px 80px -56px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(244, 242, 251, 0.06);
+}
+
+.chrome {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 14px;
+  border-bottom: 1px solid rgba(244, 242, 251, 0.08);
+  background: rgba(244, 242, 251, 0.025);
+}
+
+.dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(244, 242, 251, 0.18);
+}
+
+.chromeLabel {
+  overflow: hidden;
+  color: var(--body);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.chromeMeta {
+  flex: none;
+  margin-left: auto;
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.shot {
+  position: relative;
+  aspect-ratio: 1920 / 945;
+  overflow: hidden;
+  background: #0d0d1d;
+}
+
+.image {
+  object-fit: cover;
+  object-position: center top;
+}
+
+.progressTrack {
+  height: 2px;
+  overflow: hidden;
+  background: rgba(244, 242, 251, 0.07);
+}
+
+.progressFill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  animation-name: progress;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+.progressPaused {
+  animation-play-state: paused;
+}
+
+.caption {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 18px;
+}
+
+.captionText {
+  min-width: 0;
+  max-width: 68ch;
+}
+
+.captionTitle {
+  margin: 0;
+  color: var(--paper);
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 1.6vw, 1.5rem);
+  font-weight: 500;
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.captionBody {
+  margin: 8px 0 0;
+  color: var(--body);
+  font-size: 0.9375rem;
+  line-height: 1.62;
+  text-wrap: pretty;
+}
+
+.controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.iconButton,
+.autoplayButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--body);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 220ms ease,
+    background-color 220ms ease,
+    color 220ms ease,
+    transform 140ms ease;
+}
+
+.iconButton {
+  width: 40px;
+  padding: 0;
+}
+
+.iconButton svg {
+  width: 17px;
+  height: 17px;
+}
+
+.autoplayButton {
+  padding: 0 16px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.iconButton:hover,
+.autoplayButton:hover {
+  border-color: rgba(165, 150, 255, 0.55);
+  background: rgba(165, 150, 255, 0.08);
+  color: var(--paper);
+}
+
+.iconButton:active,
+.autoplayButton:active {
+  transform: scale(0.96);
+}
+
+.tab:focus-visible,
+.iconButton:focus-visible,
+.autoplayButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 960px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+  }
+
+  .tabs {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
+
+  .tab {
+    padding: 12px 2px 12px 14px;
+    font-size: 0.9rem;
+  }
+
+  .tab::before {
+    top: 10px;
+    bottom: 10px;
+  }
+
+  .caption {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+}
+
+@media (max-width: 600px) {
+  .section {
+    padding: clamp(3.75rem, 8vh, 5.25rem) 0;
+  }
+
+  .captionTitle {
+    font-size: 1.2rem;
+  }
+}
+
+@media (max-width: 479px) {
+  .container {
+    padding-inline: 16px;
+  }
+
+  .chrome {
+    height: 36px;
+    padding: 0 12px;
+  }
+}
+
+/* ------------------------------ Motion ------------------------------ */
+
+@keyframes progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes shotIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(1.008);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes captionIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes revealUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shot {
+    animation: shotIn 720ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .captionText {
+    animation: captionIn 460ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+  }
+
+  @supports (animation-timeline: view()) {
+    .head,
+    .tabs,
+    .viewer {
+      animation: revealUp linear both;
+      animation-timeline: view();
+      animation-range: entry 6% cover 26%;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .autoplayButton {
+    display: none;
+  }
+
+  .progressFill {
+    animation: none;
+  }
+
+  .tab,
+  .tabLabel,
+  .tabNumber,
+  .iconButton,
+  .iconButton:hover,
+  .iconButton:active,
+  .autoplayButton,
+  .autoplayButton:hover,
+  .autoplayButton:active {
+    transition: none;
+  }
+
+  .tab:hover .tabLabel,
+  .iconButton:active,
+  .autoplayButton:active {
+    transform: none;
+  }
+}

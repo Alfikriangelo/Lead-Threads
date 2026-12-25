@@ -25,9 +25,6 @@ import {
   SEARCH_DATE_PRESET_OPTIONS,
   type SearchDatePreset,
 } from "@/lib/search-date-range";
-import {
-  TestDataBadge,
-} from "./Badges";
 import SearchResultsSection from "./SearchResultsSection";
 import HistoryAnalysisResumer from "./HistoryAnalysisResumer";
 import {
@@ -88,8 +85,7 @@ function parseKeywordInput(value: string): string[] {
 function isSelectableSource(
   item: SearchSourceOption,
 ): item is SearchSourceOption & { source: SearchSource } {
-  if (item.source === "manual") return false;
-  if (item.source === "demo") return true;
+  if (item.source === "manual" || item.source === "demo") return false;
   if (item.source === "threads") return item.state !== "not_configured";
   if (item.source === "ckelepel_threads") return item.available;
   return false;
@@ -101,7 +97,6 @@ function sourceOptionLabel(item: ConnectorStatus): string {
     if (item.state === "expired") return `${item.label} account (expired)`;
     return `${item.label} account`;
   }
-  if (item.source === "demo") return "Sample data";
   return item.label;
 }
 
@@ -137,7 +132,7 @@ export default function SearchWorkbench({
   const [goalInput, setGoalInput] = useState(initialGoal);
   const [keywordInput, setKeywordInput] = useState(initialKeyword);
   const [source, setSource] = useState<SearchSource>(
-    selectableSources[0]?.source ?? "demo",
+    selectableSources[0]?.source ?? "ckelepel_threads",
   );
   const [limit, setLimit] = useState(String(defaultLimit));
   const [language, setLanguage] =
@@ -210,7 +205,9 @@ export default function SearchWorkbench({
   async function runSearch() {
     if (running) return;
     if (!selectedSource) {
-      setError("No data source is available right now.");
+      setError(
+        "No live search source is available right now. Connect Threads in Settings or paste a post manually.",
+      );
       return;
     }
 
@@ -392,20 +389,25 @@ export default function SearchWorkbench({
                 name="source"
                 value={selectedSource?.source ?? source}
                 onChange={(event) => changeSource(event.target.value)}
+                disabled={selectableSources.length === 0}
                 className={selectClass}
               >
-                {selectableSources.map((item) => (
-                  <option
-                    key={item.source}
-                    value={item.source}
-                    disabled={
-                      item.source === "threads" &&
-                      item.state !== "connected"
-                    }
-                  >
-                    {sourceOptionLabel(item)}
-                  </option>
-                ))}
+                {selectableSources.length === 0 ? (
+                  <option value={source}>No live source available</option>
+                ) : (
+                  selectableSources.map((item) => (
+                    <option
+                      key={item.source}
+                      value={item.source}
+                      disabled={
+                        item.source === "threads" &&
+                        item.state !== "connected"
+                      }
+                    >
+                      {sourceOptionLabel(item)}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           </div>
@@ -437,7 +439,6 @@ export default function SearchWorkbench({
           {selectedSource ? (
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                {selectedSource.testData ? <TestDataBadge /> : null}
                 <p className={hintClass}>
                   {selectedSource.source === "threads" &&
                   selectedSource.state !== "connected" ? (
@@ -455,12 +456,6 @@ export default function SearchWorkbench({
                   )}
                 </p>
               </div>
-              {selectedSource.testData ? (
-                <p className="text-xs leading-relaxed text-muted">
-                  Sample data returns built-in example posts for trying out
-                  searches. No live Threads data is used.
-                </p>
-              ) : null}
               {!selectedSource.capabilities.dateFilters ? (
                 <p className="text-xs leading-relaxed text-muted">
                   This source does not support date filters, so they are hidden
@@ -468,7 +463,18 @@ export default function SearchWorkbench({
                 </p>
               ) : null}
             </div>
-          ) : null}
+          ) : (
+            <p className="text-xs leading-relaxed text-muted">
+              No live search source is available right now. Connect Threads in{" "}
+              <Link
+                href="/settings"
+                className="font-medium text-accent underline-offset-4 hover:underline"
+              >
+                Settings
+              </Link>{" "}
+              or paste a post manually below.
+            </p>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

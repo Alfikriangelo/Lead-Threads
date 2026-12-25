@@ -3,7 +3,6 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { User } from "@/lib/domain";
 import { getAppMode, getSiteUrl, isCookieSecure } from "@/lib/env";
-import { seedDemoWorkspace } from "@/lib/services/demo-seed";
 import { getStore } from "@/lib/store";
 import {
   DEMO_SESSION_COOKIE,
@@ -213,8 +212,8 @@ export async function signOut(): Promise<void> {
 }
 
 /**
- * Demo mode only: signs into the shared local demo workspace (and seeds it on
- * first use). Disabled whenever Supabase auth is active.
+ * Demo mode only: signs into the shared local demo workspace. Disabled
+ * whenever Supabase auth is active.
  */
 export async function signInDemo(): Promise<AuthResult> {
   if (getAppMode() !== "demo") {
@@ -227,7 +226,6 @@ export async function signInDemo(): Promise<AuthResult> {
 
   try {
     const user = await ensureDemoUser();
-    await seedDemoWorkspace(user.id);
     const session = await createDemoSession(user.id);
     await setDemoSessionCookie(session.token, session.expiresAt);
     return { ok: true };

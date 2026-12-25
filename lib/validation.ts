@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getSearchLimits } from "./env";
+import { getAppMode, getSearchLimits } from "./env";
 import { THREADS_REPLY_MAX_CHARS } from "./site";
 import {
   LEAD_CATEGORIES,
@@ -124,7 +124,11 @@ const searchSourceSchema = z
   .trim()
   .transform((value, ctx) => {
     const normalized = normalizeDataSource(value);
-    if (!normalized || normalized === "manual") {
+    if (
+      !normalized ||
+      normalized === "manual" ||
+      (normalized === "demo" && getAppMode() !== "demo")
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "Choose a supported data source.",

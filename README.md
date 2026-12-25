@@ -19,11 +19,10 @@ hardening, and the fail-closed third-party connector adapter).
   sessions, profile name, sign out, and private per-user data.
 - **Two storage modes.** Supabase (Auth + PostgreSQL with row level security)
   in production, or a file-backed local demo mode for evaluation.
-- **Data sources.** Built-in sample data (clearly marked as Test data), manual
-  post import, and live Threads keyword search through the self-hosted
-  `ckelepel-threads` connector behind a fail-closed feature gate. The official
-  Meta Threads API connector stays in the codebase as an optional integration
-  that is disabled by default.
+- **Data sources.** Manual post import and live Threads keyword search through
+  the self-hosted `ckelepel-threads` connector behind a fail-closed feature
+  gate. The official Meta Threads API connector stays in the codebase as an
+  optional integration that is disabled by default.
 - **Optional Meta Threads OAuth.** When an operator explicitly enables the
   Meta API connector, it supports start, callback, state validation,
   long-lived token exchange, profile lookup, encrypted token storage, expiry
@@ -218,12 +217,10 @@ The mode is detected automatically:
 - Set `APP_MODE=demo` to force demo mode even when Supabase is configured.
 
 In demo mode, `/login` offers a one-click "Open demo workspace" button that
-signs into a shared seeded workspace (sample searches, saved leads, statuses, a
-note, and one reply draft), always built with the deterministic heuristic.
-Accounts registered through `/register` start empty. The seeded queries "web
-app", "online store", and "website" return useful sample results. As in
-Supabase mode, new analysis uses Groq when `GROQ_API_KEY` is set and the local
-analyzer when it is empty.
+signs into the shared local workspace. Both that workspace and accounts
+registered through `/register` start empty, and keep whatever you add in
+`.data/demo-db.json`. As in Supabase mode, new analysis uses Groq when
+`GROQ_API_KEY` is set and the local analyzer when it is empty.
 
 ### Environment variables
 
@@ -596,9 +593,9 @@ iterates enabled schedules:
   (`success`, `partial`, or `failed`), `last_run_error`, `last_fetched_count`,
   and `last_replied_count`, shown in Settings.
 
-Auto-send cannot be used with sample data or manual imports, and unreachable
-posts are skipped. If a run runs out of time while sending, the remaining
-eligible leads are retried on the next hourly run.
+Auto-send cannot be used with manual imports, and unreachable or legacy
+demo-sourced posts are skipped. If a run runs out of time while sending, the
+remaining eligible leads are retried on the next hourly run.
 
 ### Threads setup
 
@@ -618,8 +615,8 @@ To use the official Meta Threads API anyway:
    `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`).
 4. Search only works through the granted permissions and API access your app
    actually has. Live Threads search may require Meta App Review for
-   `threads_keyword_search`; until then, ckelepel, sample data, and manual
-   import work without connecting.
+   `threads_keyword_search`; until then, ckelepel and manual import work
+   without connecting.
 
 With `THREADS_META_API_ENABLED` unset or `false`, the Connect Threads flow,
 Meta OAuth routes, and the Threads account search source stay hidden or fail
@@ -738,10 +735,10 @@ lib/
   client.ts                   Client fetch wrapper for envelope responses
   rate-limit.ts               In-memory per-user endpoint rate limits
   auth/index.ts               Session helpers for demo and Supabase modes
-  connectors/                 Sample data, manual import, Threads API, fail-closed ckelepel adapter
+  connectors/                 Legacy demo data, manual import, Threads API, fail-closed ckelepel adapter
   ai/                         Groq client with retry/timeout, goal planner, heuristic, strict schema
   store/                      Store interface, demo JSON store, Supabase store
-  services/                   Search, lead, data-source workflows, demo seeding
+  services/                   Search, lead, data-source workflows
 proxy.ts                      Next 16 proxy: refreshes Supabase sessions
 supabase/migrations/          Init, v2.2, search-history-results, analysis-status, goal/post-intent, reply-send-tracking migrations
 tests/                        node:test unit and integration tests

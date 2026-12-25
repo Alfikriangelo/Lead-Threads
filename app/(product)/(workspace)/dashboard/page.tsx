@@ -6,7 +6,6 @@ import {
   ConnectorStateBadge,
   PriorityBadge,
   StatusBadge,
-  TestDataBadge,
 } from "@/components/app/Badges";
 import {
   IconArrowRight,
@@ -165,9 +164,8 @@ export default async function DashboardPage() {
             </h2>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
               Describe what you want to find to open Search and analyze
-              matching posts right away. It starts on Sample data; choose
-              another available source on the Search page for live posts you are
-              authorized to read.
+              matching posts right away with the live source available to your
+              account.
             </p>
           </div>
           <form
@@ -227,9 +225,9 @@ export default async function DashboardPage() {
               No leads yet
             </h2>
             <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
-              Run a goal search against Sample data, review the analyzed posts,
-              and save the ones worth pursuing. You can also paste a post
-              manually on the Search page.
+              Run a goal search, review the analyzed posts, and save the ones
+              worth pursuing. You can also paste a post manually on the Search
+              page.
             </p>
           </div>
           <Link href="/search" className={buttonPrimary}>
@@ -413,7 +411,6 @@ export default async function DashboardPage() {
                         <p className="text-sm font-medium text-ink">
                           {source.label}
                         </p>
-                        {source.testData ? <TestDataBadge /> : null}
                       </div>
                       <p className="mt-0.5 text-xs leading-relaxed text-body">
                         {source.message}

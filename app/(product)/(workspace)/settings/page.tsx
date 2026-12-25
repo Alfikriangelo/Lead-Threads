@@ -9,7 +9,7 @@ import SettingsScheduleForm, {
   type ScheduleSourceOption,
 } from "@/components/app/SettingsScheduleForm";
 import ThreadsDisconnectButton from "@/components/app/ThreadsDisconnectButton";
-import { ConnectorStateBadge, TestDataBadge } from "@/components/app/Badges";
+import { ConnectorStateBadge } from "@/components/app/Badges";
 import {
   IconAlert,
   IconArrowRight,
@@ -106,7 +106,9 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const searchLimits = getSearchLimits();
 
   const scheduleSources: ScheduleSourceOption[] = dataSources
-    .filter((source) => source.source !== "manual")
+    .filter(
+      (source) => source.source !== "manual" && source.source !== "demo",
+    )
     .map((source) => ({
       source: source.source as SearchSource,
       label: source.label,
@@ -120,13 +122,17 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
     scheduleSources.find(
       (source) => source.source === "threads" && source.state === "connected",
     )?.source ??
-    scheduleSources.find((source) => source.source === "demo")?.source ??
-    "demo";
+    scheduleSources[0]?.source ??
+    "ckelepel_threads";
+  const savedScheduleSource =
+    schedule?.source && schedule.source !== "demo"
+      ? schedule.source
+      : defaultScheduleSource;
   const initialSchedule: ScheduleFormValues = {
     enabled: schedule?.enabled ?? false,
     goal: schedule?.goal ?? "",
     keywords: schedule?.keywords ?? [],
-    source: schedule?.source ?? defaultScheduleSource,
+    source: savedScheduleSource,
     language: schedule?.language ?? "all",
     limit: Math.min(
       schedule?.limit ?? Math.min(20, searchLimits.maxResults),
@@ -212,8 +218,8 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
             </h2>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
               Choose where searches pull posts from. Live sources appear only
-              when they are available for your account. Sample data and manual
-              import work without connecting an account.
+              when they are available for your account. Manual import works
+              without connecting an account.
             </p>
 
             <ul className="mt-4 space-y-4">
@@ -265,7 +271,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                       <p className="mt-2 text-xs leading-relaxed text-body">
                         {threadsExpired
                           ? "Your Threads connection expired. Reconnect to keep searching live posts."
-                          : "Connect your Threads account to search live public posts. Sample data and manual import work without connecting."}
+                          : "Connect your Threads account to search live public posts. Manual import works without connecting an account."}
                       </p>
                     )}
 
@@ -326,7 +332,6 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                           {source.label}
                         </p>
                         <ConnectorStateBadge state={source.state} />
-                        {source.testData ? <TestDataBadge /> : null}
                       </div>
                       <p className="mt-2 text-xs leading-relaxed text-body">
                         {source.message}
