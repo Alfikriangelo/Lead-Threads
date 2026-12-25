@@ -12,7 +12,10 @@ import {
   type SearchScheduleRunTrigger,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
-import { getQuickSearchDateRange } from "@/lib/search-date-range";
+import {
+  getQuickSearchDateRange,
+  isWithinWibDateRange,
+} from "@/lib/search-date-range";
 import { matchesSearchItemCriteria } from "@/lib/search-plan";
 import { getAdminStore } from "@/lib/store";
 import type { DataStore } from "@/lib/store/types";
@@ -185,6 +188,18 @@ function isSendableLeadStatus(status: string): boolean {
 }
 
 /**
+ * Older scheduled histories may still contain posts fetched before the fresh
+ * 7-day window existed. Never save or auto-send those stale posts.
+ */
+function isInScheduleFreshnessWindow(
+  publishedAt: string | null | undefined,
+  now: Date,
+): boolean {
+  const { dateFrom, dateTo } = getQuickSearchDateRange("1w", now);
+  return isWithinWibDateRange(publishedAt, dateFrom, dateTo);
+}
+
+/**
  * Auto-send stays strict: a post must satisfy the goal plan criteria even if a
  * historical scheduled search was stored before strict filtering was enforced.
  */
@@ -301,6 +316,9 @@ async function ensureRelevantLeads(
         incomplete = true;
         break outer;
       }
+      if (!isInScheduleFreshnessWindow(item.post.publishedAt, ctx.now())) {
+        continue;
+      }
       if (!item.analysis?.isRelevant) continue;
       if (!matchesScheduleGoalStrictly(history, item)) continue;
       try {
@@ -362,6 +380,9 @@ async function sendScheduledReplies(
       continue;
     }
     for (const item of items) {
+      if (!isInScheduleFreshnessWindow(item.post.publishedAt, ctx.now())) {
+        continue;
+      }
       if (!item.analysis?.isRelevant) continue;
       if (!matchesScheduleGoalStrictly(history, item)) continue;
       // Auto-send is reserved for High priority leads (score 75+). Lower-scoring

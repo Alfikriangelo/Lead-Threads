@@ -396,6 +396,73 @@ describe("hourly search scheduler", () => {
     );
   });
 
+  it("does not auto-send or save leads from older scheduled histories once they leave the 7-day window", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-stale-history-user";
+    await seedConnection(store, userId);
+    const freshSchedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        enabled: false,
+        goal: "",
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        autoReply: false,
+      }),
+    );
+    const connector = new PoolConnector(connectorPosts(1), "threads");
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return jsonResponse({ id: `unexpected-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const first = await runScheduledSearches({
+      store,
+      connector,
+      schedules: [freshSchedule],
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      budgetMs: 30_000,
+    });
+    assert.equal(first.totalFetched, 1);
+    assert.equal(first.totalReplied, 0);
+    const lead = (await store.listLeads(userId))[0];
+    assert.ok(lead);
+    assert.equal(lead.status, "New");
+
+    // Weeks later the old scheduled history still matches the saved goal, but
+    // its post is outside the fresh 7-day window and must never be auto-sent.
+    await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        enabled: false,
+        goal: "",
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 3,
+      }),
+    );
+    const staleRun = await runScheduledSearches({
+      store,
+      connector,
+      schedules: [await store.getSearchSchedule(userId) as SearchSchedule],
+      now: () => new Date("2027-01-15T10:00:00.000Z"),
+      budgetMs: 30_000,
+    });
+    assert.equal(staleRun.totalFetched, 0);
+    assert.equal(staleRun.totalReplied, 0);
+    assert.equal(fetchCalls, 0);
+    const detail = await store.getLeadDetail(userId, lead.id);
+    assert.ok(detail);
+    assert.equal(detail.status, "New");
+    assert.equal(
+      detail.replies.some((reply) => Boolean(reply.sentAt)),
+      false,
+    );
+  });
+
   it("auto-sends only to leads scoring 75 or higher and still saves lower-scoring leads", async () => {
     setMetaEnv();
     const store = new DemoStore();
