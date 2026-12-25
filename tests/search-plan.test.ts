@@ -1095,6 +1095,26 @@ describe("heuristic pre-filter", () => {
           "Nyicil agenda tahunan sebelum lebaran, gas tuker uang biar nanti puasanya insyaAllah bisa lebih fokus guys hwehehe cepet banget prosesnya, dateng gak sampe 5 menit selesai.. tapi emang perlu book dulu lewat website pintar bank BI ya..",
         intent: "discussion",
       },
+      {
+        content:
+          "Xbox live went down right when I wanted to play some gta. Great. Explain to me why I need to be online to play a single player story mode? Even if Rockstar has an online store for the story mode it should just be “unavailable” until you reconnect to the internet.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Check outmy online store yall. Give me all the feedback. https://veteransoldier.myshopify.com/collections/all",
+        intent: "discussion",
+      },
+      {
+        content:
+          "AI BUILDERS!! 🎄🔥🔥 Drop your business or side hustle with links below! 👇 the goal is to help EVERYBODY grow their reach because there's enough opportunity for ALL OF US TO WIN! 💯 Follow, connect, and show some love! 🔥",
+        intent: "discussion",
+      },
+      {
+        content:
+          "If you’re a Christian business owner who believes God is going to do extraordinary things in your business in 2027… let’s connect! 🙏🏼",
+        intent: "discussion",
+      },
     ];
 
     for (const { content, intent } of nonBuyerPosts) {

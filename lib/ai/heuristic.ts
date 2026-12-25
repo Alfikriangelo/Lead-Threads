@@ -322,6 +322,20 @@ const NON_BUYER_DISCUSSION_GUARD_PATTERNS: readonly RegExp[] = [
   /\blooking for (?:creators?|influencers?|ugc|brand ambassadors?|affiliates?)\b/i,
   // AI tool chatter: "claude udah bisa bantu bikin online suatu app"
   /\b(?:claude|chatgpt|gemini|ai)\b[^.!?\n]{0,80}\b(?:udah bisa|bisa bantu|bisa|can)\b[^.!?\n]{0,40}\b(?:bikin|buat|membuat|create|build)\b[^.!?\n]{0,30}\b(?:online|website|web|app|aplikasi|web ?app)\b/i,
+  // "online" in a connectivity/gaming complaint ("I need to be online ...
+  // online store for the story mode"), not a store-building request.
+  /\b(?:need|needs|have|has)\s+to\s+be\s+online\b/i,
+  /\b(?:must|should)\s+be\s+online\s+to\s+play\b/i,
+  /\bonline store for (?:the )?(?:story|single player|game)\b/i,
+  // Store owners asking for feedback on their own existing store/site.
+  /^\s*check\s*out\s*(?:my|our)\s*(?:online\s+)?(?:store|shop|website|web ?site|site|shopify)\b/i,
+  /\bgive me (?:all )?(?:the )?(?:feedback|review|opinions?)\b[^.!?\n]{0,60}\bhttps?:\/\//i,
+  // Community engagement threads: "Drop your business or side hustle with
+  // links below! ... Follow, connect, and show some love!"
+  /\bdrop your (?:business|side hustle|store|shop|website|link)\b/i,
+  /\bfollow,\s*connect,\s*and show some love\b/i,
+  // Networking/community invitation, not a buying request.
+  /^\s*if you(?:'re| are)\b[^\n]{0,180}\blet'?s connect\b/i,
 ];
 
 export type NonBuyerGuard = {
