@@ -3,7 +3,7 @@ import Link from "next/link";
 import {
   CategoryBadge,
   PriorityBadge,
-  SourceBadge,
+  ResultOriginBadge,
   StatusBadge,
   TestDataBadge,
 } from "@/components/app/Badges";
@@ -290,7 +290,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
 
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           <CategoryBadge category={analysis.classification} />
-                          <SourceBadge source={post.source} />
+                          <ResultOriginBadge source={post.source} />
                           {post.source === "demo" ? <TestDataBadge /> : null}
                           <span className="text-xs text-muted">
                             Saved {formatDate(lead.createdAt)}

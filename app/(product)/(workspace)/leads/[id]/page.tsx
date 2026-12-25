@@ -6,7 +6,7 @@ import {
   CategoryBadge,
   PriorityBadge,
   ProviderBadge,
-  SourceBadge,
+  ResultOriginBadge,
   StatusBadge,
   TestDataBadge,
 } from "@/components/app/Badges";
@@ -80,7 +80,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
             <StatusBadge status={lead.status} />
             <PriorityBadge priority={analysis.priority} />
             <CategoryBadge category={analysis.classification} />
-            <SourceBadge source={post.source} />
+            <ResultOriginBadge source={post.source} />
             {post.source === "demo" ? <TestDataBadge /> : null}
           </div>
           <p className="mt-2.5 text-xs leading-relaxed text-muted">

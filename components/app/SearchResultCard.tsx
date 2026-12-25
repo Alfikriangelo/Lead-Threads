@@ -11,7 +11,7 @@ import {
   CategoryBadge,
   PriorityBadge,
   ProviderBadge,
-  SourceBadge,
+  ResultOriginBadge,
   TestDataBadge,
 } from "./Badges";
 import ScoreBars from "./ScoreBars";
@@ -75,7 +75,7 @@ export default function SearchResultCard({
   return (
     <article className={`${cardClass} ${cardPad}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <SourceBadge source={post.source} />
+        <ResultOriginBadge source={post.source} />
         {post.source === "demo" ? <TestDataBadge /> : null}
         {analysis ? (
           <>

@@ -13,8 +13,10 @@ import {
   IconAlert,
   IconCheck,
   IconClock,
+  IconHome,
   IconLink,
   IconRefresh,
+  IconSearch,
   IconShield,
   IconSparkles,
   IconTarget,
@@ -66,7 +68,7 @@ export function SourceBadge({ source }: { source: DataSource }) {
   const tone =
     source === "threads"
       ? "border-ink bg-ink text-white"
-      : source === "manual"
+      : source === "manual" || source === "threads_home_feed"
         ? "border-[#f0d49b] bg-warning-soft text-warning"
         : source === "ckelepel_threads"
           ? "border-accent-line bg-accent-soft text-accent-dark"
@@ -76,6 +78,8 @@ export function SourceBadge({ source }: { source: DataSource }) {
       <IconLink className="h-3.5 w-3.5" />
     ) : source === "manual" ? (
       <IconCheck className="h-3.5 w-3.5" />
+    ) : source === "threads_home_feed" ? (
+      <IconHome className="h-3.5 w-3.5" />
     ) : source === "ckelepel_threads" ? (
       <IconShield className="h-3.5 w-3.5" />
     ) : (
@@ -87,6 +91,37 @@ export function SourceBadge({ source }: { source: DataSource }) {
       {DATA_SOURCE_LABELS[source]}
     </span>
   );
+}
+
+/**
+ * Explicit result-origin badge for search result cards: distinguishes posts
+ * found through normal public Threads search from posts found on the owner's
+ * Threads home feed. Non-live sources fall back to their regular source badge.
+ */
+export function ResultOriginBadge({ source }: { source: DataSource }) {
+  if (source === "threads_home_feed") {
+    return (
+      <span
+        className={`${badgeBase} border-[#f0d49b] bg-warning-soft text-warning`}
+        title="Found through your Threads home feed"
+      >
+        <IconHome className="h-3.5 w-3.5" />
+        Home feed
+      </span>
+    );
+  }
+  if (source === "ckelepel_threads" || source === "threads") {
+    return (
+      <span
+        className={`${badgeBase} border-accent-line bg-accent-soft text-accent-dark`}
+        title="Found through normal public Threads search"
+      >
+        <IconSearch className="h-3.5 w-3.5" />
+        Normal search
+      </span>
+    );
+  }
+  return <SourceBadge source={source} />;
 }
 
 export function TestDataBadge() {
