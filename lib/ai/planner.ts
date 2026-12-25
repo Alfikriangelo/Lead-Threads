@@ -8,6 +8,7 @@ import {
   normalizeRawSearchPlan,
   planSearchWithRules,
   rotateQueriesDeterministically,
+  topUpBuyerPlanQueries,
 } from "@/lib/search-plan";
 import { AiError } from "./errors";
 import { planSearchWithGroq, type GroqDeps } from "./groq";
@@ -69,13 +70,18 @@ export async function planSearch(
     }
     const rulesPlan = planSearchWithRules(plannerInput);
     const balancedPlan = balancePlanCriteriaLanguages(
-      balancePlanLanguages(
-        plan,
+      topUpBuyerPlanQueries(
+        balancePlanLanguages(
+          plan,
+          rulesPlan,
+          input.goal,
+          input.maxQueries,
+          language,
+          input.keywords,
+        ),
         rulesPlan,
-        input.goal,
         input.maxQueries,
         language,
-        input.keywords,
       ),
       rulesPlan,
     );

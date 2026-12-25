@@ -8,6 +8,7 @@ import { AiError } from "./errors";
 import { analyzeWithGroq, generateReplyWithGroq, type GroqDeps } from "./groq";
 import {
   analyzeHeuristic,
+  applyContentAwareGuards,
   generateHeuristicReply,
   type AnalyzeInput,
 } from "./heuristic";
@@ -57,6 +58,22 @@ export type AnalyzePostResult = {
 };
 
 /**
+ * Applies learned calibration and then deterministic non-buyer guards so
+ * learned feedback or provider mistakes can never turn providers, ads, or
+ * discussion posts into buyer leads.
+ */
+function finalizeAnalysis(
+  analysis: AiAnalysis,
+  content: string,
+  learningPreferences: LearnedPreferences | null,
+): AiAnalysis {
+  return applyContentAwareGuards(
+    calibrateAnalysisWithLearning(analysis, content, learningPreferences),
+    content,
+  );
+}
+
+/**
  * Analyzes a post with Groq when GROQ_API_KEY is configured, otherwise with
  * the deterministic local heuristic. Demo seeding can force the heuristic.
  */
@@ -73,7 +90,7 @@ export async function analyzePost(
   const learningPreferences = options.learningPreferences ?? null;
   if (provider.kind === "heuristic" || options.forceHeuristic) {
     return {
-      analysis: calibrateAnalysisWithLearning(
+      analysis: finalizeAnalysis(
         analyzeHeuristic(input),
         input.content,
         learningPreferences,
@@ -104,7 +121,7 @@ export async function analyzePost(
       },
     );
     return {
-      analysis: calibrateAnalysisWithLearning(
+      analysis: finalizeAnalysis(
         normalizeAiAnalysis(raw),
         input.content,
         learningPreferences,
@@ -125,7 +142,7 @@ export async function analyzePost(
       recordMetric("ai_heuristic_fallbacks_total");
       recordMetric(`ai_heuristic_fallback_${error.code}_total`);
       return {
-        analysis: calibrateAnalysisWithLearning(
+        analysis: finalizeAnalysis(
           analyzeHeuristic(input),
           input.content,
           learningPreferences,

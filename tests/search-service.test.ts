@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -233,7 +233,7 @@ describe("search orchestration", () => {
       assert.ok(item.analysis);
       assert.equal(item.analysis.modelProvider, "demo-heuristic");
       assert.equal(item.analysis.modelName, "heuristic");
-      assert.equal(item.analysis.promptVersion, "v2.6");
+      assert.equal(item.analysis.promptVersion, "v2.7");
       assert.equal(item.analysisStatus, "completed");
       assert.equal(item.analysisError, null);
       assert.equal(item.analysisAttempts, 1);
@@ -338,7 +338,7 @@ describe("search orchestration", () => {
     assert.equal(summary.items.length, outcome.items.length);
     for (const item of summary.items) {
       assert.equal(item.analysisStatus, "completed");
-      assert.equal(item.analysis?.promptVersion, "v2.6");
+      assert.equal(item.analysis?.promptVersion, "v2.7");
     }
     const plan = outcome.history.parameters.plan;
     assert.ok(plan);
@@ -643,7 +643,7 @@ describe("search orchestration", () => {
       );
       assert.ok(detail);
       assert.equal(detail.analysis.modelProvider, "demo-heuristic");
-      assert.equal(detail.analysis.promptVersion, "v2.6");
+      assert.equal(detail.analysis.promptVersion, "v2.7");
       assert.equal(typeof detail.analysis.isRelevant, "boolean");
       assert.ok(detail.analysis.classification.length > 0);
       if (!detail.analysis.isRelevant) {

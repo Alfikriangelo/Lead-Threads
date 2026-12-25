@@ -39,7 +39,7 @@ const DEVELOPER_NEED =
   /\b(?:looking for|looking to hire|hiring|need|need to hire|searching for|recommend(?:ations?)? for|can anyone recommend|does anyone know|anyone know|know a|butuh|membutuhkan|perlu|cari|mencari|sedang cari|lagi cari|rekomendasi|minta rekomendasi)\b[^.!?]{0,60}\b(?:web developer|developer|pengembang web|pengembang aplikasi|programmer|pemrogram|freelancer|dev team|tim developer|dev shop|software developer|software engineer|web programmer|programmer web)\b/i;
 
 const NEED_THEN_WEBSITE =
-  /\b(?:need|needs|need help|looking for|looking to|want|wants|searching for|hire|hiring|recommend(?:ations?)? for|anyone know(?: a| any)?|is there anyone|who can|who should we talk to|butuh|membutuhkan|perlu|mau|ingin|pengen|pingin|cari|mencari|carikan|bikin|bikinin|bikinkan|buatkan)\b[^.!?]{0,70}\b(?:website|web site|landing page|company profile|profil perusahaan|webpage|web page|wordpress site|situs wordpress|situs|situs web|laman web|halaman web|aplikasi web|web app|webapp|toko online|online store)\b/i;
+  /\b(?:need|needs|need help|looking for|looking to|want|wants|searching for|hire|hiring|recommend(?:ations?)? for|anyone know(?: a| any)?|is there anyone|who can|who should we talk to|adakah|ada yang|bisa bantu|butuh|membutuhkan|perlu|mau|ingin|pengen|pingin|cari|mencari|carikan|bikin|bikinin|bikinkan|buatkan)\b[^.!?]{0,70}\b(?:website|web site|landing page|company profile|profil perusahaan|webpage|web page|wordpress site|situs wordpress|situs|situs web|laman web|halaman web|aplikasi web|web app|webapp|toko online|online store|web)\b/i;
 
 const WEBSITE_THEN_NEED =
   /\b(?:website|web site|landing page|site|situs|situs web|web ?apps?|aplikasi(?: web)?|sistem)\b[^.!?]{0,50}\b(?:needs?|looking for|help us|help me|butuh|membutuhkan|perlu|perlu dibuat|perlu dibuatkan|minta dibuatkan|minta bikin|mau dibuatkan|ingin dibuatkan|pengen dibuatkan|sedang dicari|dicari)\b/i;
@@ -184,6 +184,249 @@ const NEEDS_SERVICE_PATTERN =
 
 const DISCOURSE_PATTERN =
   /^(?:diskusi|apakah|menurut|pendapat|opini|hot take|bahas|membahas|info tentang)\b/i;
+
+/**
+ * A first-person buying request ("I need a website", "saya butuh jasa website").
+ * Content-aware guards must never downgrade a post with this direct request.
+ */
+const FIRST_PERSON_BUYER_NEED =
+  /(?<!["'])\b(?:i|we|saya|aku|kami|kita)(?:'m|'re|\s+(?:am|are))?\b(?:\s+(?:really|badly|urgently|also|just|only|cuma|lagi|sedang)){0,2}\s+(?:need|needs|want|wants|butuh|membutuhkan|perlu|ingin|mau|pengen|pingin|looking for|searching for|cari|mencari|bikinin|bikinkan|buatkan|buatin)\b(?!\s+(?:\d+\s+)?(?:clients?|customers?|work|projects?|orders?|leads?|klien|pelanggan|proyek|order|pesanan|freelancers?|partners?))[^.!?]{0,100}\b(?:website|web ?site|web ?apps?|aplikasi|landing page|online store|toko online|e-?commerce|situs|web|developer|designer|desainer|programmer|jasa)\b/i;
+
+/**
+ * Clear provider giveaways/offers that can still contain a first-person
+ * "bikinin website" or "mau buka jasa" phrase.
+ */
+const STRONG_OFFERING_OVERRIDE_PATTERN =
+  /\b(?:(?:bikinin|bikinkan|buatin|buatkan)\s+(?:website|web|landing page|aplikasi)\b[^.!?\n]{0,40}\bgratis\b|(?:buka|membuka)\s+jasa\b)/i;
+
+/** The author asks providers to send their portfolio/rates instead of selling. */
+const ASKING_FOR_PROVIDER_PATTERN =
+  /\b(?:dm|message|text|chat|contact|wa|whatsapp|hubungi|kirim|send)\b[^.!?\n]{0,25}\b(?:portfolio|portofolio|cv|resume|rate|rates|price|pricing|quote|penawaran|harga|estimasi)\b|\b(?:dm|message|text|contact|hubungi)\s+(?:me|us|aja)\s+(?:your|ur)\b|\b(?:dm|message|text|contact|hubungi)\s+(?:me|us|aja)\b[^.!?\n]{0,25}\b(?:if you can|if you'?re able|if available|to help|with (?:this|the) (?:project|job|build|website))\b/i;
+
+/**
+ * Provider self-promotion, ads, and lead-gen offers. These mention the exact
+ * buyer keywords but their author is selling, not buying, so they are never
+ * relevant website-buying leads regardless of AI misclassification or learned
+ * positive feedback.
+ */
+const SELLER_OFFERING_GUARD_PATTERNS: readonly RegExp[] = [
+  // "Anyone need a landing page? Just DM me!" / "Need a landing page? DM me"
+  /\b(?:need|needs|want|wants|looking for)\b[^.!?\n]{0,80}\?\s*(?:just\s+|pls\s+|please\s+)?(?:dm|message|text|inbox|chat|contact|wa|whatsapp|hubungi)\s+(?:me|us|now|for|aja)\b/i,
+  // "If you need a business website, DM me"
+  /\b(?:if|kalau|kalo)\s+(?:you|kamu|anda|kalian)\s+(?:need|needs|want|wants|butuh|mau|ingin|pengen|pingin)\b[^.!?\n]{0,100}\b(?:dm|message|text|inbox|chat|contact|wa|whatsapp|hubungi)\s+(?:me|us|kami|aja)\b/i,
+  // "I build fast, responsive websites ..." / "We create web apps ..."
+  /\b(?:i|we)\s+(?:build|create|design|develop|make)\b[^.!?\n]{0,60}\b(?:websites?|web ?apps?|landing pages?|online stores?|e-?commerce (?:sites?|websites?|stores?|shops?)|web applications?)\b/i,
+  // "Do you need a website for your business? Start with a link."
+  /\bdo you need (?:a |an )?(?:new )?(?:website|web ?site|web ?app|landing page|online store|e-?commerce(?: website)?)\b/i,
+  // "You need a new website for your business. We've got you covered."
+  /\bwe(?:'ve| have)?\s+got\s+(?:you|u)\s+covered\b/i,
+  // "Start your online store today. Let's build your online store."
+  /\bstart your (?:online store|online shop|e-?commerce|website|web ?site|web ?app|landing page)\b/i,
+  /\blet'?s build your (?:online store|online shop|e-?commerce|website|web ?site|web ?app|landing page)\b/i,
+  // "a company that builds websites ..." / agency self-description
+  /\b(?:company|agency|studio|team|business|freelancer)\s+that\s+(?:builds?|creates?|designs?|develops?|makes?)\s+(?:websites?|web ?sites?|web ?apps?|landing pages?|online stores?|e-?commerce)\b/i,
+  /\bwe(?:'re| are)\b[^.!?\n]{0,60}\b(?:digital marketing|web (?:design|development)|software|marketing|creative|design)\s+(?:agency|studio|company|firm)\b/i,
+  /\bwe help (?:local )?businesses (?:get|grow|reach|attract)\b/i,
+  // "What's stopping you from getting a website? If you need any, let's connect"
+  /\bwhat'?s stopping you from (?:getting|building|launching|starting)\b/i,
+  /\bif you need any,\s*let'?s connect\b/i,
+  // "Ingin buat website untuk perusahaan kamu? Konsultasi Gratis Disini"
+  /\bkonsultasi gratis\b/i,
+  // "aku mau bikinin website gratis buat 2 usaha" / "aku lagi mau buka jasa"
+  STRONG_OFFERING_OVERRIDE_PATTERN,
+  // "aku bantu lihat dulu masalahnya" / provider offering help
+  /\b(?:aku|saya|kami|kita)\s+bantu\b/i,
+  // "Looking for Web Projects? We have multiple projects..." / "we can help"
+  /\blooking for (?:web |website |design |development )?projects\b/i,
+  /\bwe can help\b/i,
+  // "silakan iklankan bisnis kamu di sini"
+  /\b(?:iklankan|promosikan)\s+(?:bisnis|usaha|produk)\b/i,
+  // "Punya ide aplikasi untuk bisnismu? Yuk diskusi dulu... DM aja"
+  /\bpunya ide (?:aplikasi|website|web|project|proyek)\b[^\n]{0,120}\bdm\b/i,
+  // "I'm opening up my Corporate Training Calendar"
+  /\b(?:i'?m|i am|we'?re|we are)\s+opening\s+up\b/i,
+  // MLM / referral promos: "Lemomo punya visi menuju pasar global... Tutorial daftar via DM"
+  /\bpunya visi (?:menuju|untuk|menjadi)\b/i,
+  /\b(?:tutorial )?daftar via dm\b/i,
+  // "I got a website developer who creates websites at $50 ..."
+  /\b(?:i|we)\s+(?:got|have|found)\b[^.!?\n]{0,50}\b(?:developer|designer|programmer|dev team|team)\b/i,
+  // "Aku bisa bantu hubungkan dengan tim pengembang" / "saya siap kerjakan"
+  /\b(?:aku|saya|kami|kita)\s+(?:bisa|siap)\s+(?:bantu|membantu|hubungkan|kerjakan|buatkan|bikinkan|bangunkan)\b/i,
+  // "Kami membuka jasa ..." / "menerima order ..."
+  /\b(?:aku|saya|kami|kita)\s+(?:buka|membuka|menerima|menyediakan|menawarkan)\s+(?:jasa|order|pesanan|proyek|project|commission)\b/i,
+  /\b(?:open|buka|terima|menerima)\s+(?:jasa|order|pesanan|commission|proyek|project)\b/i,
+  // "My client said this about my work ..." / client testimonial ads
+  /\b(?:my|our)\s+(?:client|clients|customers?)\b[^.!?\n]{0,120}\b(?:about (?:my|our) work|said|testimonial|review|results?)\b/i,
+  // "DM me if you're interested" (provider inviting buyers)
+  /\b(?:dm|message|chat|contact|hubungi)\s+(?:me|us)\s+if\s+(?:you'?re|you are|interested)\b/i,
+  // "I've got 70 businesses ... looking for web designers"
+  /\b(?:i'?ve|i have|we'?ve|we have)\s+(?:got|had)\b[^.!?\n]{0,20}\b\d+\s+(?:businesses|companies|clients|stores|shops|leads)\b/i,
+  // agency ads and business-growth hooks
+  /\blooking to (?:take|grow|scale|boost) your (?:business|brand|store|shop)\b/i,
+  /\b(?:is|are)\s+here\s+to\s+(?:help|turn|take|build|grow)\b/i,
+  /\b(?:whatsapp|wa|hubungi|contact)\b[^.!?\n]{0,15}\+?\d[\d\s()-]{7,}\b/i,
+];
+
+const JASA_OFFERING_PATTERN =
+  /\b(?:jasa|layanan)\s+(?:pembuatan\s+)?(?:website|web|landing page|desain|aplikasi|toko online)\b/i;
+
+const BUYER_INQUIRY_CUE =
+  /\b(?:butuh|membutuhkan|perlu|cari|mencari|dicari|rekomendasi|rekomendasiin|saran|ada(?: gak| ga|kah)? yang|adakah|ingin|mau|pengen|pingin|tolong|bisa bantu)\b/i;
+
+/**
+ * Advice, checklists, engagement questions, tool shares, and community-promo
+ * threads. These are discussion content, not buying requests.
+ */
+const NON_BUYER_DISCUSSION_GUARD_PATTERNS: readonly RegExp[] = [
+  /^(?:diskusi|menurut|pendapat|opini|hot take|bahas|membahas)\b/i,
+  /\bdid you (?:check|update|review|audit|test|lock|know)\b[^?]{0,100}\?/i,
+  /\bwhat happens (?:if|when)\b[^?]{0,120}\?/i,
+  /\bsupport (?:local|small)(?: and (?:local|small))? (?:businesses?|shops?)\b/i,
+  /\bpost a link to your (?:online )?(?:store|shop|website)\b/i,
+  /\bcheck out the thread\b/i,
+  /^\s*you need\s*:/i,
+  /\b\d+%\s+of\s+(?:devs?|developers?|founders?|people|business(?:es)?)\b/i,
+  /\bbuild\s*(?:→|->|>)\s*launch\s*(?:→|->|>)\s*sell\b/i,
+  /\bsebelum\s+(?:bikin|buat|membuat|membangun)\s+(?:website|web|landing page|aplikasi)\b[^.!?]{0,60}\b(?:coba|pikirkan|jawab|tanyakan|tentukan|susun)\b/i,
+  /\bcoba jawab\b/i,
+  /\bbelum tahu mulai dari mana\b/i,
+  /\bcobain\b/i,
+  /\btry (?:this|it) out\b/i,
+  /\bminta ai kalian\b/i,
+  /\b(?:gue|aku|saya)\s+modif\b/i,
+  /\b(?:biasanya|normalnya|dulu)\b[^.!?]{0,60}\b(?:butuh|perlu)\b[^.!?]{0,40}\b(?:sekarang|kini)\b[^.!?]{0,30}\b(?:cuman|hanya|cuma|menit)\b/i,
+  /\b(?:tips|cara|panduan)\s+(?:bikin|buat|membuat|membangun|memilih)\s+(?:website|web|landing page|aplikasi)\b/i,
+  // Asking whether an existing product exists, not hiring someone to build one:
+  // "Is there a website or app where old people need friends?"
+  /^\s*is there (?:a|an) (?:website|web ?app|app|platform|tool|service)\b[^?]{0,100}\b(?:where|that|which)\b/i,
+  // Career/education posts that happen to mention e-commerce tools.
+  /^\s*mau jadi\b/i,
+  // Tool/agency promo about testing or replacing a site.
+  /\bbuild the new (?:site|website) beside the old\b/i,
+  // Self-showcase / maker posts: "I just vibecoded a web app", "Aku? Bikin browser..."
+  /\b(?:i|we)\s+(?:just\s+)?(?:vibecoded|built|made|launched|shipped|created)\b[^.!?\n]{0,80}\b(?:web ?apps?|websites?|web ?sites?|apps?|sites?)\b/i,
+  /\b(?:aku|gue|saya)\?\s+(?:bikin|buat)\b/i,
+  /\b(?:bikin|buat|membuat)\s+(?:web|website|aplikasi|web ?app)\b[^.!?\n]{0,80}\b(?:pake|pakai|dengan)\s+(?:ai|chatgpt|claude|kotlin|flutter|react|next\.?js|laravel)\b/i,
+  // Asking for opinions: "Menurut kalian mending subscribe ChatGPT atau Claude?"
+  /\bmenurut (?:kalian|kamu|anda|lu|gue|kita)\b/i,
+  // Advice/article hooks: "Here's when a website starts paying for itself"
+  /\bhere'?s (?:when|why|how)\b/i,
+  // Hosting/billing advice: "Before your web hosting renews, check your invoice"
+  /\bbefore your .{0,40} renews\b/i,
+  /\bcheck your invoice\b/i,
+  // Appreciation for a site someone else built.
+  /\b(?:makasih|terima kasih)\b[^.!?]{0,50}\b(?:bikin|buat|membuat)\s+(?:website|web|aplikasi)\b/i,
+  // Existing-site anecdotes: "perlu book dulu lewat website pintar bank BI"
+  /\b(?:book|booking|daftar|order|pesan|beli|cek)\b[^.!?\n]{0,40}\b(?:lewat|via|di)\s+(?:website|aplikasi|web)\b/i,
+  // Creator/UGC recruitment is not a website-buying request.
+  /\blooking for (?:creators?|influencers?|ugc|brand ambassadors?|affiliates?)\b/i,
+  // AI tool chatter: "claude udah bisa bantu bikin online suatu app"
+  /\b(?:claude|chatgpt|gemini|ai)\b[^.!?\n]{0,80}\b(?:udah bisa|bisa bantu|bisa|can)\b[^.!?\n]{0,40}\b(?:bikin|buat|membuat|create|build)\b[^.!?\n]{0,30}\b(?:online|website|web|app|aplikasi|web ?app)\b/i,
+];
+
+export type NonBuyerGuard = {
+  kind: "offering_service" | "discussion" | "hiring";
+  classification: "Not Relevant" | "General Business Discussion";
+  reason: string;
+  explanation: string;
+};
+
+/**
+ * Deterministic content-aware override for posts that are clearly not buyer
+ * leads even though they contain website/service keywords. Runs before AI
+ * calls and again after AI/learning calibration so neither provider mistakes
+ * nor learned positive feedback can turn providers, ads, or advice into leads.
+ */
+export function detectNonBuyerGuard(content: string): NonBuyerGuard | null {
+  const text = normalizeText(content);
+  if (!text) return null;
+  const strongOffering = STRONG_OFFERING_OVERRIDE_PATTERN.test(text);
+  if (FIRST_PERSON_BUYER_NEED.test(text) && !strongOffering) return null;
+  const askingForProvider = ASKING_FOR_PROVIDER_PATTERN.test(text);
+
+  if (JOB_POSTING_PATTERN.test(text)) {
+    return {
+      kind: "hiring",
+      classification: "Not Relevant",
+      reason: "is a job opening or recruitment post, not a buyer request",
+      explanation:
+        "Not a buyer lead: the author is recruiting for a role instead of asking to buy a service.",
+    };
+  }
+
+  const matchesSeller =
+    SELLER_OFFERING_GUARD_PATTERNS.some((pattern) => pattern.test(text)) ||
+    (JASA_OFFERING_PATTERN.test(text) && !BUYER_INQUIRY_CUE.test(text)) ||
+    (!askingForProvider &&
+      (/\b(?:i|we)\s+(?:bisa|siap)\s+(?:bantu|kerjakan|buatkan)\b/i.test(text) ||
+        /\b(?:open for (?:work|project|projects|commission|freelance)|open commission|hire me|dm me for|available for (?:work|freelance|projects?))\b/i.test(
+          text,
+        )));
+  if (matchesSeller) {
+    return {
+      kind: "offering_service",
+      classification: "Not Relevant",
+      reason: "promotes or offers the author's own service instead of asking to buy",
+      explanation:
+        "Not a buyer lead: the author is offering or promoting a service, not requesting one for their own project.",
+    };
+  }
+
+  const matchesDiscussion = NON_BUYER_DISCUSSION_GUARD_PATTERNS.some(
+    (pattern) => pattern.test(text),
+  );
+  if (matchesDiscussion) {
+    return {
+      kind: "discussion",
+      classification: "General Business Discussion",
+      reason: "reads as advice, promotion, or discussion rather than a buying request",
+      explanation:
+        "Not a buyer lead: the post shares advice, promotion, or general discussion instead of asking to buy a service.",
+    };
+  }
+  return null;
+}
+
+export function applyContentAwareGuards(
+  analysis: AiAnalysis,
+  content: string,
+): AiAnalysis {
+  const guard = detectNonBuyerGuard(content);
+  if (!guard) return analysis;
+  if (
+    !analysis.isRelevant &&
+    (analysis.classification === "Not Relevant" ||
+      analysis.postIntent === guard.kind)
+  ) {
+    return analysis;
+  }
+  const intentScore = Math.min(20, clamp(analysis.intentScore));
+  const relevanceScore = Math.min(15, clamp(analysis.relevanceScore));
+  const specificityScore = Math.min(25, clamp(analysis.specificityScore));
+  const opportunityScore = Math.min(15, clamp(analysis.opportunityScore));
+  const weighted = computeLeadScore({
+    intentScore,
+    relevanceScore,
+    specificityScore,
+    opportunityScore,
+  });
+  return {
+    ...analysis,
+    isRelevant: false,
+    classification: guard.classification,
+    postIntent: guard.kind,
+    businessContext: null,
+    requirements: [],
+    intentScore,
+    relevanceScore,
+    specificityScore,
+    opportunityScore,
+    score: Math.min(weighted, 49),
+    priority: "Low",
+    explanation: `${guard.explanation} ${analysis.explanation}`.slice(0, 600),
+    suggestedReply: null,
+  };
+}
 
 const DEVELOPER_TERM =
   /\b(web developer|developer web|dev web|developer|pengembang web|pengembang aplikasi|programmer|programmer web|web programmer|pemrogram|software engineer|software developer|frontend|front-end|backend|back-end|full stack|fullstack|full-stack|tim developer|software house|agensi web)\b/i;
@@ -363,7 +606,7 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
       ? `Analysis: ${matched.join("; ")}. It reads as a general discussion rather than an active buying signal.`
       : `Analysis: ${matched.join("; ")}. No clear website development need is present.`;
 
-  return {
+  const analysis: AiAnalysis = {
     isRelevant,
     classification: category,
     postIntent: detectPostIntent(text, category),
@@ -380,6 +623,7 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
     explanation,
     suggestedReply: isRelevant ? generateHeuristicReply({ category, input }) : null,
   };
+  return applyContentAwareGuards(analysis, text);
 }
 
 /**
@@ -398,7 +642,13 @@ export function prefilterNonRelevant(input: AnalyzeInput): AiAnalysis | null {
   if (NEGATIVE_NEED.test(text)) return analysis;
   if (JOB_POSTING_PATTERN.test(text)) return analysis;
   if (OFFERING_SERVICE_PATTERN.test(text)) return analysis;
-  if (analysis.postIntent === "discussion") return analysis;
+  if (
+    analysis.postIntent === "discussion" ||
+    analysis.postIntent === "offering_service" ||
+    analysis.postIntent === "hiring"
+  ) {
+    return analysis;
+  }
 
   const hasBusinessOrWebSignal =
     BUSINESS_TERMS.test(text) ||

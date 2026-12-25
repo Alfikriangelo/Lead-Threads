@@ -1,6 +1,10 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { analyzeHeuristic, prefilterNonRelevant } from "@/lib/ai/heuristic";
+import {
+  analyzeHeuristic,
+  detectNonBuyerGuard,
+  prefilterNonRelevant,
+} from "@/lib/ai/heuristic";
 import { planSearch } from "@/lib/ai/planner";
 import type {
   LeadAnalysisRecord,
@@ -40,7 +44,7 @@ function makeAnalysis(
     suggestedReply: null,
     modelProvider: "test",
     modelName: null,
-    promptVersion: "v2.6",
+    promptVersion: "v2.7",
     feedback: null,
     createdAt: "2026-12-24T00:00:00.000Z",
     ...overrides,
@@ -91,7 +95,7 @@ describe("goal search planner", () => {
     assert.equal(plan.queries.length, 5);
     assert.ok(plan.queries.includes("need a website"));
     assert.ok(plan.queries.includes("bikinin website"));
-    assert.ok(plan.queries.includes("webapp"));
+    assert.ok(plan.queries.includes("butuh website"));
     assert.ok(plan.queries.includes("need a web app"));
     assert.deepEqual(plan.criteria.intents, ["needs_service"]);
     assert.ok(plan.criteria.includeKeywords.includes("website"));
@@ -110,7 +114,7 @@ describe("goal search planner", () => {
     assert.ok(indonesian.length >= 2);
     assert.ok(english.length >= 2);
     assert.ok(plan.queries.includes("bikinin website"));
-    assert.ok(plan.queries.includes("webapp"));
+    assert.ok(plan.queries.includes("butuh website"));
     assert.ok(plan.queries.includes("need a website"));
     assert.ok(plan.queries.includes("need a web app"));
     assert.ok(plan.criteria.includeKeywords.includes("website"));
@@ -125,8 +129,7 @@ describe("goal search planner", () => {
     });
     assert.deepEqual(plan.criteria.intents, ["needs_service"]);
     assert.ok(plan.queries.includes("bikinin website"));
-    assert.ok(plan.queries.includes("webapp"));
-    assert.ok(plan.queries.includes("e-commerce"));
+    assert.ok(plan.queries.includes("butuh website"));
     assert.ok(plan.queries.includes("need a website"));
     assert.ok(plan.queries.includes("need a web app"));
     assert.ok(plan.criteria.includeKeywords.includes("sistem"));
@@ -143,10 +146,10 @@ describe("goal search planner", () => {
     });
     assert.deepEqual(indonesian.queries, [
       "bikinin website",
-      "webapp",
-      "e-commerce",
-      "jasa bikin website",
-      "jasa website",
+      "butuh website",
+      "cari jasa website",
+      "butuh jasa website",
+      "butuh dibuatkan website",
     ]);
     assert.ok(indonesian.queries.every(hasIndonesianQuery));
 
@@ -160,7 +163,7 @@ describe("goal search planner", () => {
       "need a web app",
       "looking for web developer",
       "need a web developer",
-      "web developer",
+      "website developer needed",
     ]);
     assert.ok(english.queries.every((query) => !hasIndonesianQuery(query)));
   });
@@ -287,6 +290,7 @@ describe("goal search planner", () => {
           "jasa website",
           "hire web developer",
           "bikin website",
+          "website developer needed",
           "extra query",
         ],
         criteria: {
@@ -301,9 +305,43 @@ describe("goal search planner", () => {
     assert.ok(plan);
     assert.equal(plan.source, "ai");
     assert.equal(plan.queries.length, 4);
+    assert.ok(plan.queries.includes("need a website"));
+    assert.ok(plan.queries.includes("website developer needed"));
+    assert.ok(!plan.queries.includes("jasa website"));
+    assert.ok(!plan.queries.includes("bikin website"));
     assert.deepEqual(plan.criteria.intents, ["needs_service"]);
     assert.deepEqual(plan.criteria.includeKeywords, ["website"]);
     assert.equal(plan.criteria.relevantOnly, true);
+  });
+
+  it("drops seller and generic-topic queries from buyer plans", () => {
+    const plan = normalizeRawSearchPlan(
+      {
+        queries: [
+          "jasa website",
+          "jasa bikin website",
+          "bikin landing page",
+          "toko online",
+          "website for restaurant",
+          "butuh toko online",
+          "need a website",
+          "looking for web developer",
+        ],
+        criteria: {
+          intents: ["needs_service"],
+          include_keywords: ["website"],
+          exclude_keywords: [],
+          relevant_only: true,
+        },
+      },
+      { maxQueries: 10 },
+    );
+    assert.ok(plan);
+    assert.deepEqual(plan.queries, [
+      "butuh toko online",
+      "need a website",
+      "looking for web developer",
+    ]);
   });
 
   it("rejects an AI plan without usable queries", () => {
@@ -713,8 +751,9 @@ describe("AI planner with Groq fallback", () => {
     assert.equal(indonesian.source, "ai");
     assert.equal(indonesian.queries.length, 4);
     assert.ok(indonesian.queries.every(hasIndonesianQuery));
-    assert.ok(indonesian.queries.includes("jasa bikin website"));
+    assert.ok(indonesian.queries.includes("butuh jasa website"));
     assert.ok(indonesian.queries.includes("bikinin website"));
+    assert.ok(!indonesian.queries.includes("jasa bikin website"));
   });
 
   it("falls back to the rules planner when Groq fails", async () => {
@@ -864,5 +903,252 @@ describe("heuristic pre-filter", () => {
       }),
       null,
     );
+  });
+
+  it("guards provider ads, advice, and discussion posts from buyer results", () => {
+    const nonBuyerPosts: Array<{
+      content: string;
+      intent: "offering_service" | "discussion" | "hiring";
+    }> = [
+      {
+        content:
+          "Anyone need a landing page? Just DM me! I have slots open this week.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "My client from the USA said this about my work 🧡 Need a landing page? DM me 📩 #webdesign #landingpage",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "I build fast, responsive websites in React.js & Next.js. Figma to Code. If you need a Business Website or E-commerce Website, DM me.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Hey guys I got an website developer who creates website at $50 3 responsive pages html website anyone interested dm now limited time offer",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Looking for web designers. I've got 70 businesses and e-commerce stores that launched in the last 30 minutes with problems on their sites and no one working on them.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Sedang mencari jasa pembuatan website untuk bisnis? Aku bisa bantu hubungkan dengan tim pengembang website untuk berbagai kebutuhan. Tertarik mengembangkan bisnis secara digital? Feel free to DM!",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "🚀 Looking to take your business online? Need a professional website, eCommerce store, mobile app, or custom business software? NovaTek is here to turn your ideas into digital solutions. WhatsApp: +92 314 3049846",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "I'm looking for 5 freelancers to collaborate with. Web developers, funnel builders, automation specialists. There's no cost to participate. DM me if you're interested.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "You locked the door for the holidays. Did you check your ads? They can keep running while you're away. What happens if someone contacts your business while you're closed?",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Cyber Monday is tomorrow. Please support local and small businesses wherever possible. If you're a small business, feel free to post a link to your online store.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "You need: A landing page A simple product A Stripe account 90% of devs overcomplicate this",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Bikin landing page, konten iklan, set campaign iklan sampai publish biasanya butuh waktu 1-2 jam Sekarang cuman 10 menit zeahahah",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Cobain guys minta AI kalian bikin landing page / design UI pake design system ini 😬👇🏻",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Sebelum bikin website, coba jawab: pelanggan perlu ngapain di sana? Kalau belum tahu mulai dari mana, coba susun kebutuhan dan estimasinya.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Is there a website or app where old ppl need friends? Like I wanna go sit with a grandma or grandpa and just talk.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Hai warga Threads! 👋 Ada tambahan lowongan kerja nih buat warga-wargi yang punya pengalaman sebagai Leader Gudang! Diutamakan memiliki pengalaman di bidang e-commerce (Shopee, TikTok Shop, Tokopedia).",
+        intent: "hiring",
+      },
+      {
+        content:
+          "Do you need a website for your business? Start with a link. With 24 every business gets a free storefront in 47 languages. From the Plus plan that link becomes your own website.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "You need a new website for your business. We've got you covered. #theBlur #WebDevelopment #Branding",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "warga threads yang punya usaha, aku ada kado natal 🎄 aku mau bikinin website gratis buat 2 usaha. isinya halaman utama, katalog, tentang usaha, cara pesan, kontak, plus tombol order ke WA. imbalannya cuma satu, hasilnya boleh aku pajang di portofolio mau ikut?",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Our Portfolio! 🧐 Sistem Informasi Rekam Medis Klinik Gigi Bright Dental Bali Ingin buat website untuk perusahaan kamu? Konsultasi Gratis Disini Yuk ⤵️ 📲 0821-4732-7611 #jasapembuatanwebsite",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Start your online store today. Secure, responsive, easy to manage e-commerce websites. Let's build your online store. digiroxglobal.com Ecommerce #OnlineStore #DigiRox",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Everyone has an idea sitting in their notes app. Most of them never become a real website. We're Origin Tech. We build e-commerce sites for new brands and help students with their FYPs. What's the idea you've been sitting on?",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Hi Threads 👋 We're Kridlix, a digital marketing agency in Rajkot. We help local businesses get more customers through four roads: 01 Get found on Google 02 Ads that reach buyers 03 A speedy website that opens fast on any phone 04 Reels that get seen.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "“What's stopping you from getting a website for your business?” If you need any, let’s connect",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Web hasil AI error atau berantakan di HP? Nggak usah bongkar dari nol, kirim screenshot error-nya aja. ✅ Bug, form & layout responsif ✅ Landing page simpel 💬 DM “CEK”, aku bantu lihat dulu masalahnya.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Redesigned D'Sweet's homepage for a cleaner look, featuring product slides and quick add-to-cart. Built with WordPress + Elementor. Open for freelance work. DM me! #WebDesign #UIUX",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "You’d think a company that builds websites would be a little more excited when someone says, “We need a website.” We are. We just have one question first. Okay, a few. 😅 Swipe to see why we ask. →",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "The slow month is the worst time to test a new website. Nobody's sending real requests. In July you know exactly what the form has to handle. Build the new site beside the old one in Revamp, send it one test request, and switch when it lands.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Mau jadi CS e-commerce? Pahami dapurnya. 🛒 Shopify: cek order, edit alamat, proses refund, cancel pesanan, bikin kode diskon. 📦 3PL (gudang pihak ketiga): order masuk → dipick → dipack → dikirim → sampai.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Bikin website buat bisnis kecil nggak harus selalu mahal, kan? Aku lagi mau buka jasa pembuatan landing page dengan harga ekonomis, khususnya buat teman-teman yang punya UMKM. Siapa tahu ada yang lagi butuh buat bisnisnya. Kalau mau tanya-tanya dulu soal harga, langsung DM aja ya!",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Redesign, accessibility audit, branding, e-commerce, or digital marketing: if it lives online, we can help you plan the next version. DM us \"Website\" for next steps. https://slab.digital",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Setiap bisnis punya alur yang berbeda, jadi aplikasinya pun harus beda 💡 ✅ Pulsa & PPOB otomatis ✅ Website perumahan dengan denah interaktif. Punya ide aplikasi untuk bisnismu? Yuk diskusi dulu, tidak perlu rancangan lengkap 🤝 DM aja! #jasapembuatanaplikasi",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Before your web hosting renews, check your invoice and renewal screen. The next charge date can come before the plan ends. You may not need to move your website at all. https://www.logicde.com/blog/small-business-website-hosting-costs/ #WebHosting",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Hey everyone, I just vibecoded a web app that translates books and emails you the translated EPUB. It currently supports translating into Vietnamese and English. It's all free, so feel free to use it whenever you need it.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "🚀 Looking for Web Projects? We have multiple web development projects and opportunities available for anyone interested in collaborating or working with us. If you're looking for web projects, freelance opportunities, or potential business collaborations, feel free to reach out!",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Lagi pengen nyobain bikin project web app sama konten video pakai AI. Menurut kalian mending subscribe ChatGPT atau Claude? Kasih alasannya dong, thx",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Nyicil agenda tahunan sebelum lebaran, gas tuker uang biar nanti puasanya insyaAllah bisa lebih fokus guys hwehehe cepet banget prosesnya, dateng gak sampe 5 menit selesai.. tapi emang perlu book dulu lewat website pintar bank BI ya..",
+        intent: "discussion",
+      },
+    ];
+
+    for (const { content, intent } of nonBuyerPosts) {
+      const analysis = analyzeHeuristic({ content });
+      assert.equal(
+        analysis.isRelevant,
+        false,
+        `should not be relevant: ${content}`,
+      );
+      assert.equal(analysis.postIntent, intent, content);
+      assert.equal(analysis.suggestedReply, null, content);
+      assert.ok(analysis.score < 50, content);
+
+      const prefiltered = prefilterNonRelevant({ content });
+      assert.ok(prefiltered, `should prefilter locally: ${content}`);
+      assert.equal(prefiltered.isRelevant, false, content);
+
+      const stored = makeItem({
+        content,
+        analysis: makeAnalysis({
+          isRelevant: true,
+          postIntent: "needs_service",
+          classification: "Website Development Needed",
+          score: 87,
+          priority: "High",
+        }),
+      });
+      assert.equal(
+        matchesSearchItemCriteria(stored, buyerCriteria),
+        false,
+        `stored analysis must not satisfy buyer criteria: ${content}`,
+      );
+    }
+  });
+
+  it("keeps genuine buyer posts, including low-intent ones, out of the guard", () => {
+    const genuine = [
+      "I need somebody to create an online store for me asap on my website",
+      "Halo warga, adakah yg freelance bikin web untuk jualan. Budget umkm ya, dm aja portofolio nya🤗",
+      "Need a landing page. If anyone interested message me. thanks -low budget",
+      "Ada yang bisa bikinin website toko online (e-commerce) seperti gambar dibawah ini? Boleh spill portofolio, estimasi waktu, dan range budget-nya di reply or dm ya.",
+      "I'm looking for a web developer to build a company profile site. DM me your portfolio.",
+      "We're looking for a web designer for our clinic website. Please share your portfolio.",
+      "I want to start my online store and need a website. Any recommendations?",
+    ];
+    for (const content of genuine) {
+      assert.equal(detectNonBuyerGuard(content), null, content);
+      assert.equal(analyzeHeuristic({ content }).isRelevant, true, content);
+    }
+
+    const item = makeItem({
+      content: genuine[0],
+      analysis: makeAnalysis({ score: 87, priority: "High" }),
+    });
+    assert.equal(matchesSearchItemCriteria(item, buyerCriteria), true);
   });
 });

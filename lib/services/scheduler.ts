@@ -12,6 +12,7 @@ import {
   type SearchScheduleRunTrigger,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
+import { getQuickSearchDateRange } from "@/lib/search-date-range";
 import { matchesSearchItemCriteria } from "@/lib/search-plan";
 import { getAdminStore } from "@/lib/store";
 import type { DataStore } from "@/lib/store/types";
@@ -249,14 +250,21 @@ function buildScheduleSearchInput(
     SearchSchedule,
     "goal" | "keywords" | "source" | "language" | "limit"
   >,
+  now: Date,
 ) {
   const limits = getSearchLimits();
+  // Hourly automation should find current buying signals, not years-old posts
+  // that accumulate stale matches. Use the same inclusive WIB 7-day window as
+  // the search form's "1 week" preset.
+  const freshnessWindow = getQuickSearchDateRange("1w", now);
   return searchSchema.parse({
     goal: schedule.goal || undefined,
     keywords: schedule.keywords,
     source: schedule.source,
     limit: Math.min(schedule.limit, limits.maxResults),
     language: schedule.language,
+    dateFrom: freshnessWindow.dateFrom,
+    dateTo: freshnessWindow.dateTo,
     analyze: true,
   });
 }
@@ -493,14 +501,19 @@ async function runOneSchedule(
       !analysisPending &&
       ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS
     ) {
-      const rotationSeed = Math.floor(ctx.now().getTime() / 3_600_000);
-      const outcome = await runSearch(userId, buildScheduleSearchInput(schedule), {
-        store: ctx.store,
-        connector: ctx.connector,
-        scheduled: true,
-        rotationSeed,
-        deadlineAt: deadlineMs,
-      });
+      const searchStart = ctx.now();
+      const rotationSeed = Math.floor(searchStart.getTime() / 3_600_000);
+      const outcome = await runSearch(
+        userId,
+        buildScheduleSearchInput(schedule, searchStart),
+        {
+          store: ctx.store,
+          connector: ctx.connector,
+          scheduled: true,
+          rotationSeed,
+          deadlineAt: deadlineMs,
+        },
+      );
       fetchedCount = outcome.items.length;
       searchHistoryId = outcome.history.id;
       histories = [

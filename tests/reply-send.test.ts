@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -103,7 +103,7 @@ async function seedReply(
     suggestedReply: "Halo, siap bantu buat website-nya.",
     modelProvider: "demo-heuristic",
     modelName: "heuristic",
-    promptVersion: "v2.6",
+    promptVersion: "v2.7",
   });
   const lead = await store.createLead(userId, post.id, analysis.id);
   const reply = await store.createReply({

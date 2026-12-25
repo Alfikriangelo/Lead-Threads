@@ -1,3 +1,4 @@
+import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
 import {
   isPlanCriteriaActive,
   isPostIntent,
@@ -37,6 +38,38 @@ const NEEDS_SERVICE_PATTERN =
 
 const DISCOURSE_PATTERN =
   /^(?:diskusi|apakah|menurut|pendapat|opini|hot take|bahas|membahas|info tentang)\b/i;
+
+/**
+ * A buyer-intent query must sound like someone asking for help, not like a
+ * provider advertising services or a bare topic noun that mostly matches
+ * sellers, catalogs, and advice posts. Used to sanitize AI-planned queries.
+ */
+const BUYER_QUERY_INTENT_PATTERN =
+  /\b(?:need|needs|needed|want|wants|wanting|looking for|searching for|seeking|hire|hiring|who can|anyone know|know any|recommend(?:ation|ations|ed)?|help me|adakah|ada yang bisa|bisa bikin|bisa bikinin|bisa buatkan|bisa bantu|butuh|membutuhkan|perlu|dicari|cari|mencari|carikan|ingin|mau|pengen|pingin|bikinin|bikinkan|buatin|buatkan|dibuatkan|dibikinin|dibuatin|rekomendasi|rekomendasiin)\b/i;
+
+const SELLER_QUERY_PATTERN =
+  /\b(?:hire me|dm me|message me|contact me|hubungi (?:saya|kami)|open (?:for )?(?:work|commission|projects?|orders?)|available for (?:work|freelance|projects?)|looking for (?:work|clients?|projects?|customers?)|seeking (?:work|clients?|projects?)|need (?:clients?|work|projects?)|we build|i build|jasa saya|layanan kami|open order|terima (?:order|jasa|proyek)|menerima (?:order|jasa|proyek)|siap (?:menerima|mengerjakan))\b/i;
+
+const JOB_QUERY_PATTERN =
+  /\b(?:lowongan|loker|hiring|vacanc(?:y|ies)|job opening|job|rekrutmen|recruitment|career|karir|kirim cv|send (?:your )?cv)\b/i;
+
+export function isBuyerIntentPlan(
+  plan: Pick<SearchPlan, "criteria">,
+): boolean {
+  return (
+    plan.criteria.intents.length > 0 &&
+    plan.criteria.intents.every((intent) => intent === "needs_service")
+  );
+}
+
+export function isBuyerIntentQuery(query: string): boolean {
+  const cleaned = cleanPhrase(query);
+  if (!cleaned) return false;
+  if (SELLER_QUERY_PATTERN.test(cleaned) || JOB_QUERY_PATTERN.test(cleaned)) {
+    return false;
+  }
+  return BUYER_QUERY_INTENT_PATTERN.test(cleaned);
+}
 
 const STOP_WORDS = new Set([
   "saya",
@@ -836,31 +869,31 @@ export function planSearchWithRules(input: {
       candidatePair = {
         id: [
           "bikinin website",
-          "webapp",
-          "e-commerce",
-          "jasa bikin website",
-          "jasa website",
           "butuh website",
           "cari jasa website",
-          "buat website",
-          "jasa pembuatan website",
-          "website toko online",
           "butuh jasa website",
+          "butuh dibuatkan website",
+          "butuh landing page",
+          "butuh company profile",
           "cari web developer",
+          "butuh web developer",
+          "cari jasa landing page",
+          "butuh website untuk bisnis",
+          "cari jasa pembuatan website",
         ],
         en: [
           "need a website",
           "need a web app",
           "looking for web developer",
           "need a web developer",
-          "web developer",
           "website developer needed",
           "need website for business",
           "looking for website developer",
           "custom website needed",
-          "build a website",
           "need a landing page",
           "looking for web designer",
+          "need a company profile",
+          "need website for my business",
         ],
       };
     } else if (hasDeveloperTopic) {
@@ -868,12 +901,12 @@ export function planSearchWithRules(input: {
         id: [
           "cari web developer",
           "butuh web developer",
-          "jasa web developer",
+          "butuh jasa web developer",
           "cari developer website",
           "butuh developer aplikasi",
           "butuh programmer",
           "cari programmer website",
-          "jasa pembuatan aplikasi",
+          "butuh dibuatkan aplikasi",
           "butuh frontend developer",
           "cari fullstack developer",
         ],
@@ -882,7 +915,7 @@ export function planSearchWithRules(input: {
           "need a web developer",
           "need a website",
           "need a web app",
-          "web developer",
+          "need a website developer",
           "hire web developer",
           "looking for website developer",
           "need a programmer",
@@ -895,22 +928,22 @@ export function planSearchWithRules(input: {
         id: [
           `butuh ${genericTopic}`,
           `cari ${genericTopic}`,
-          `jasa ${genericTopic}`,
-          `jasa pembuatan ${genericTopic}`,
           `butuh jasa ${genericTopic}`,
           `cari jasa ${genericTopic}`,
           `rekomendasi ${genericTopic}`,
-          `bikin ${genericTopic}`,
+          `butuh dibuatkan ${genericTopic}`,
+          `butuh bantuan ${genericTopic}`,
+          `mencari ${genericTopic}`,
         ],
         en: [
           `need ${englishGenericTopic}`,
           `looking for ${englishGenericTopic}`,
-          `${englishGenericTopic} services`,
           `need a ${englishGenericTopic}`,
           `hire ${englishGenericTopic}`,
           `${englishGenericTopic} needed`,
-          `${englishGenericTopic} recommendation`,
+          `recommendation for ${englishGenericTopic}`,
           `anyone know ${englishGenericTopic}`,
+          `who can help with ${englishGenericTopic}`,
         ],
       };
     } else {
@@ -918,14 +951,16 @@ export function planSearchWithRules(input: {
         id: [
           ...(goal ? [goal.slice(0, 100)] : []),
           "bikinin website",
-          "webapp",
-          "jasa bikin website",
-          "jasa website",
+          "butuh website",
+          "cari jasa website",
+          "butuh landing page",
+          "butuh web developer",
         ],
         en: [
           "need a website",
           "need a web app",
           "looking for web developer",
+          "need a landing page",
         ],
       };
     }
@@ -1003,9 +1038,6 @@ export function normalizeRawSearchPlan(
   const rawQueries = Array.isArray(raw.queries)
     ? raw.queries.filter((item): item is string => typeof item === "string")
     : [];
-  const leading = cleanKeywords(options.keywords ?? [], maxQueries);
-  const queries = cleanQueries(rawQueries, maxQueries, leading);
-  if (queries.length === 0) return null;
 
   const criteriaRaw =
     raw.criteria && typeof raw.criteria === "object" ? raw.criteria : {};
@@ -1018,6 +1050,14 @@ export function normalizeRawSearchPlan(
         ),
       )
     : [];
+  const buyerPlan =
+    intents.length > 0 && intents.every((intent) => intent === "needs_service");
+  const usableRawQueries = buyerPlan
+    ? rawQueries.filter(isBuyerIntentQuery)
+    : rawQueries;
+  const leading = cleanKeywords(options.keywords ?? [], maxQueries);
+  const queries = cleanQueries(usableRawQueries, maxQueries, leading);
+  if (queries.length === 0) return null;
   const includeKeywords = Array.isArray(criteriaRaw.include_keywords)
     ? cleanKeywords(
         criteriaRaw.include_keywords.filter(
@@ -1070,6 +1110,7 @@ export function balancePlanLanguages(
   const limit = Math.max(1, Math.floor(maxQueries));
   const queries = plan.queries.slice(0, limit);
   if (queries.length === 0) return plan;
+  const buyerPlan = isBuyerIntentPlan(plan);
 
   if (language === "id" || language === "en") {
     const matchesLanguage =
@@ -1098,11 +1139,13 @@ export function balancePlanLanguages(
     }
     for (const query of rulesPlan.queries) {
       if (enforced.length >= limit) break;
+      if (buyerPlan && !isBuyerIntentQuery(query)) continue;
       if (matchesLanguage(query)) pushQuery(query);
     }
     if (enforced.length === 0) {
       for (const query of rulesPlan.queries) {
         if (enforced.length >= limit) break;
+        if (buyerPlan && !isBuyerIntentQuery(query)) continue;
         pushQuery(query);
       }
     }
@@ -1130,8 +1173,10 @@ export function balancePlanLanguages(
   if (hasIndonesian && hasEnglish) return plan;
 
   const missingIndonesian = !hasIndonesian;
-  const extras = rulesPlan.queries.filter((query) =>
-    missingIndonesian ? hasIndonesianQuery(query) : !hasIndonesianQuery(query),
+  const extras = rulesPlan.queries.filter(
+    (query) =>
+      (missingIndonesian ? hasIndonesianQuery(query) : !hasIndonesianQuery(query)) &&
+      (!buyerPlan || isBuyerIntentQuery(query)),
   );
   if (extras.length === 0) return plan;
 
@@ -1159,6 +1204,42 @@ export function balancePlanLanguages(
     added += 1;
   }
   return added > 0 ? { ...plan, queries: balanced } : plan;
+}
+
+/**
+ * Restores the query fan-out for buyer plans when the AI proposed fewer usable
+ * buyer-intent queries than the configured maximum. Only buyer-intent rules
+ * phrasings in the selected post language are added, deduplicated against the
+ * AI wording so its phrasing stays first.
+ */
+export function topUpBuyerPlanQueries(
+  plan: SearchPlan,
+  rulesPlan: SearchPlan,
+  maxQueries: number,
+  language: SearchPostLanguage = "all",
+): SearchPlan {
+  if (!isBuyerIntentPlan(plan)) return plan;
+  const limit = Math.max(1, Math.floor(maxQueries));
+  const queries = plan.queries.slice(0, limit);
+  if (queries.length >= limit) return plan;
+  const seen = new Set(queries.map((query) => query.trim().toLowerCase()));
+  const matchesLanguage = (query: string) =>
+    language === "id"
+      ? hasIndonesianQuery(query)
+      : language === "en"
+        ? !hasIndonesianQuery(query)
+        : true;
+  let added = 0;
+  for (const query of rulesPlan.queries) {
+    if (queries.length >= limit) break;
+    if (!isBuyerIntentQuery(query) || !matchesLanguage(query)) continue;
+    const key = query.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    queries.push(query);
+    added += 1;
+  }
+  return added > 0 ? { ...plan, queries } : plan;
 }
 
 /**
@@ -1286,6 +1367,13 @@ export function matchesSearchItemCriteria(
   }
   const analysis = item.analysis;
   if (criteria.relevantOnly && !analysis.isRelevant) return false;
+  const wantsBuyers = criteria.intents.includes("needs_service");
+  if (wantsBuyers && detectNonBuyerGuard(item.post.content)) {
+    // Safety net for stored analyses produced before non-buyer guards existed:
+    // provider ads, informational posts, and discussions must never satisfy a
+    // buyer-lead goal or be auto-contacted by the hourly scheduler.
+    return false;
+  }
   if (criteria.intents.length > 0) {
     const intent = inferPostIntent(analysis, item.post.content);
     if (!criteria.intents.includes(intent)) return false;

@@ -45,7 +45,7 @@ function makeAnalysis(
     suggestedReply: "Happy to help!",
     modelProvider: "demo-heuristic",
     modelName: "heuristic",
-    promptVersion: "v2.6",
+    promptVersion: "v2.7",
     postIntent: "needs_service",
     topics: ["website", "landing page"],
     feedback: null,

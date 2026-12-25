@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -74,7 +74,7 @@ function analysisInput(
     suggestedReply: "Happy to help!",
     modelProvider: "demo-heuristic",
     modelName: "heuristic",
-    promptVersion: "v2.6",
+    promptVersion: "v2.7",
     ...overrides,
   };
 }

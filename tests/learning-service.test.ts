@@ -63,7 +63,7 @@ function analysisInput(
     suggestedReply: "Happy to help!",
     modelProvider: "demo-heuristic",
     modelName: "heuristic",
-    promptVersion: "v2.6",
+    promptVersion: "v2.7",
     ...overrides,
   };
 }

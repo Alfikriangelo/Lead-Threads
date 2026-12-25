@@ -1,7 +1,10 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { AI_PROMPT_VERSION, analyzePost, generateReply } from "@/lib/ai";
-import { analyzeHeuristic } from "@/lib/ai/heuristic";
+import {
+  analyzeHeuristic,
+  applyContentAwareGuards,
+} from "@/lib/ai/heuristic";
 import { ApiError } from "@/lib/api";
 import {
   canResolveCkelepelThreadsReplyTarget,
@@ -109,14 +112,17 @@ export async function saveLeadForUser(
       // Failed or skipped posts stay saveable: attach a deterministic local
       // relevant/not-relevant classification before creating the lead.
       const learningProfile = await store.getUserLearningProfile(userId);
-      const heuristic = calibrateAnalysisWithLearning(
-        analyzeHeuristic({
-          content: post.content,
-          authorIdentifier: post.authorIdentifier,
-          publishedAt: post.publishedAt,
-        }),
+      const heuristic = applyContentAwareGuards(
+        calibrateAnalysisWithLearning(
+          analyzeHeuristic({
+            content: post.content,
+            authorIdentifier: post.authorIdentifier,
+            publishedAt: post.publishedAt,
+          }),
+          post.content,
+          learningProfile?.preferences,
+        ),
         post.content,
-        learningProfile?.preferences,
       );
       analysis = await savePostAnalysis(store, userId, postId, heuristic, {
         modelProvider: "demo-heuristic",

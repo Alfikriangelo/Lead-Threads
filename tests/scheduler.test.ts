@@ -13,6 +13,7 @@ import {
 } from "@/lib/connectors/types";
 import { encryptSecret } from "@/lib/crypto";
 import type { DataSource, SearchSchedule } from "@/lib/domain";
+import { isWithinWibDateRange } from "@/lib/search-date-range";
 import {
   runScheduledSearches,
   runSearchSchedule,
@@ -96,6 +97,7 @@ class PoolConnector extends AuthorizedDataConnector {
     testData: false,
   };
   readonly requestedLimits: number[] = [];
+  readonly requestedInputs: ConnectorSearchInput[] = [];
 
   constructor(
     private readonly posts: ConnectorPost[],
@@ -121,9 +123,13 @@ class PoolConnector extends AuthorizedDataConnector {
 
   async search(input: ConnectorSearchInput): Promise<ConnectorSearchResult> {
     this.requestedLimits.push(input.limit);
+    this.requestedInputs.push(input);
+    const matching = this.posts.filter((post) =>
+      isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo),
+    );
     return {
-      posts: this.posts.slice(0, input.limit),
-      hasMore: this.posts.length > input.limit,
+      posts: matching.slice(0, input.limit),
+      hasMore: matching.length > input.limit,
     };
   }
 }
@@ -209,6 +215,10 @@ describe("hourly search scheduler", () => {
     assert.ok(firstHistory);
     assert.equal(firstHistory.parameters.schedule, true);
     assert.equal(firstHistory.parameters.keywords?.join(","), "website");
+    assert.equal(firstHistory.parameters.dateFrom, "2026-12-19");
+    assert.equal(firstHistory.parameters.dateTo, "2026-12-25");
+    assert.equal(connector.requestedInputs[0].dateFrom, "2026-12-19");
+    assert.equal(connector.requestedInputs[0].dateTo, "2026-12-25");
 
     const leads = await store.listLeads(userId);
     assert.equal(leads.length, 3);
@@ -323,6 +333,67 @@ describe("hourly search scheduler", () => {
     const histories = await store.listSearchHistory(userId, 10, 0);
     assert.equal(histories.length, 3);
     assert.ok(histories.every((item) => item.parameters.schedule === true));
+  });
+
+  it("limits hourly searches to the recent WIB week so stale posts are ignored", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-freshness-user";
+    await seedConnection(store, userId);
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        enabled: false,
+        goal: "",
+        keywords: ["website"],
+        source: "threads",
+        limit: 5,
+        autoReply: false,
+      }),
+    );
+    const base = connectorPosts(1)[0];
+    const connector = new PoolConnector(
+      [
+        {
+          ...base,
+          externalPostId: "fresh-post",
+          content:
+            "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan. Rekomendasi ada?",
+          publishedAt: "2026-12-24T02:00:00.000Z",
+        },
+        {
+          ...base,
+          externalPostId: "stale-post",
+          content:
+            "Need a landing page. If anyone interested message me. thanks -low budget",
+          publishedAt: "2025-01-10T12:00:00.000Z",
+        },
+      ],
+      "threads",
+    );
+
+    const summary = await runScheduledSearches({
+      store,
+      connector,
+      schedules: [schedule],
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      budgetMs: 30_000,
+    });
+
+    assert.equal(summary.totalFetched, 1);
+    assert.equal(connector.requestedInputs[0].dateFrom, "2026-12-19");
+    assert.equal(connector.requestedInputs[0].dateTo, "2026-12-25");
+    const histories = await store.listSearchHistory(userId, 10, 0);
+    assert.equal(histories.length, 1);
+    assert.equal(histories[0].parameters.dateFrom, "2026-12-19");
+    assert.equal(histories[0].parameters.dateTo, "2026-12-25");
+    const results = await store.getSearchHistoryResults(
+      userId,
+      histories[0].id,
+    );
+    assert.deepEqual(
+      results.map((item) => item.post.externalPostId),
+      ["fresh-post"],
+    );
   });
 
   it("auto-sends only to leads scoring 75 or higher and still saves lower-scoring leads", async () => {

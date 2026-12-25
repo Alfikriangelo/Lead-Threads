@@ -1,6 +1,9 @@
 import "server-only";
 import { AiError, AI_PROMPT_VERSION, analyzePost, planSearch } from "@/lib/ai";
-import { prefilterNonRelevant } from "@/lib/ai/heuristic";
+import {
+  applyContentAwareGuards,
+  prefilterNonRelevant,
+} from "@/lib/ai/heuristic";
 import {
   ConnectorError,
   getConnector,
@@ -371,10 +374,13 @@ async function processClaimedItem(
     // classified locally with the deterministic heuristic before any AI call.
     const prefiltered = prefilterNonRelevant(analysisInput);
     if (prefiltered) {
-      const calibrated = calibrateAnalysisWithLearning(
-        prefiltered,
+      const calibrated = applyContentAwareGuards(
+        calibrateAnalysisWithLearning(
+          prefiltered,
+          post.content,
+          learningPreferences,
+        ),
         post.content,
-        learningPreferences,
       );
       if (!calibrated.isRelevant) {
         await savePostAnalysis(store, userId, post.id, calibrated, {
