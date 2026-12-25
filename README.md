@@ -556,7 +556,9 @@ the run is skipped. Supabase mode requires `SUPABASE_SECRET_KEY` (service role)
 for the cron endpoints and `CRON_SECRET` to authorize scheduled cron calls
 (sent as `Authorization: Bearer <CRON_SECRET>` by GitHub Actions). Vercel
 Hobby only permits daily cron, so the hourly cadence runs through
-`.github/workflows/learn.yml` (cron `0 * * * *`), which calls both
+`.github/workflows/learn.yml` (cron `7 * * * *`, offset from the top of the
+hour because GitHub often delays or drops minute-0 scheduled jobs under load),
+which calls both
 `/api/cron/learn` and `/api/cron/schedule`. See
 `supabase/migrations/20261224000006_feedback_learning.sql` for the
 `feedback_updated_at` column and `user_learning_profiles` table with RLS.
