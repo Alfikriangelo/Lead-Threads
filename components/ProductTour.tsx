@@ -9,7 +9,7 @@ const TOUR_STEPS = [
   {
     id: "dashboard",
     label: "Dashboard",
-    image: "/landing/app-dashboard.webp",
+    image: "/landing/app-dashboard.png",
     alt: "Dashboard showing total leads, High priority count, pipeline by status, and priority mix.",
     title: "Your pipeline at a glance.",
     body: "See total leads, High priority opportunities, and every status from New to Converted. Quick search and recent leads keep the next step close.",
@@ -17,7 +17,7 @@ const TOUR_STEPS = [
   {
     id: "search-plan",
     label: "Search plan",
-    image: "/landing/app-search-plan.webp",
+    image: "/landing/app-search-plan.png",
     alt: "Search history page showing a saved search plan, query list, result filters, and matching posts.",
     title: "One goal becomes a clear search plan.",
     body: "Every search turns your goal into focused bilingual queries, keeps the post language, and stores the plan with its results so you can revisit it later.",
@@ -25,7 +25,7 @@ const TOUR_STEPS = [
   {
     id: "leads",
     label: "Leads",
-    image: "/landing/app-leads.webp",
+    image: "/landing/app-leads.png",
     alt: "Leads page with filters for status, priority, category, and source above a list of saved leads.",
     title: "Every match, organized for follow-up.",
     body: "Browse saved leads with status, priority, category, source, and notes. Filter the list to focus on the posts that deserve a reply today.",
@@ -33,7 +33,7 @@ const TOUR_STEPS = [
   {
     id: "lead-detail",
     label: "Lead detail",
-    image: "/landing/app-lead-detail.webp",
+    image: "/landing/app-lead-detail.png",
     alt: "Lead detail page showing the original post beside pipeline status and reply draft controls.",
     title: "The full post and next step together.",
     body: "Read the original post beside its pipeline status, notes, and reply drafts. Update the lead or open the source post without losing context.",
@@ -41,7 +41,7 @@ const TOUR_STEPS = [
   {
     id: "ai-analysis",
     label: "AI analysis",
-    image: "/landing/app-lead-analysis.webp",
+    image: "/landing/app-lead-analysis.png",
     alt: "Lead analysis with a lead score, intent, relevance, specificity, and opportunity scores, plus a generated reply draft.",
     title: "See why a lead scored before you reply.",
     body: "Intent, relevance, specificity, and opportunity add up to a clear score and priority. Edit the suggested draft, copy it, or send it from your connected Threads account.",
@@ -49,7 +49,7 @@ const TOUR_STEPS = [
   {
     id: "settings",
     label: "Settings",
-    image: "/landing/app-settings.webp",
+    image: "/landing/app-settings.png",
     alt: "Settings page with profile details, data sources, AI analysis summary, and feedback learning controls.",
     title: "Tune sources, analysis, and feedback.",
     body: "Manage your profile, review connected sources and analysis details, and retrain the profile from your Relevant and Not relevant feedback.",
@@ -190,7 +190,7 @@ export default function ProductTour() {
                   src={step.image}
                   alt={step.alt}
                   fill
-                  sizes="(max-width: 900px) 94vw, (max-width: 1360px) 68vw, 960px"
+                  unoptimized
                   className={styles.image}
                 />
               </div>
