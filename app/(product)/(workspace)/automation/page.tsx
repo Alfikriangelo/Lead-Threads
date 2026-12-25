@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ScheduleRunStatusBadge } from "@/components/app/Badges";
+import {
+  PriorityBadge,
+  ScheduleRunStatusBadge,
+  StatusBadge,
+} from "@/components/app/Badges";
 import RunScheduleButton from "@/components/app/RunScheduleButton";
 import {
   IconAlert,
@@ -8,6 +12,8 @@ import {
   IconBolt,
   IconCheck,
   IconClock,
+  IconExternal,
+  IconSend,
 } from "@/components/app/icons";
 import {
   alertSuccessClass,
@@ -26,10 +32,12 @@ import {
 import { requireUser } from "@/lib/auth";
 import {
   DATA_SOURCE_LABELS,
+  REPLY_SEND_SOURCE_LABELS,
+  type AutomationSentReply,
   type SearchSchedule,
   type SearchScheduleRun,
 } from "@/lib/domain";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, truncate } from "@/lib/format";
 import { getStore } from "@/lib/store";
 
 export const metadata: Metadata = {
@@ -45,10 +53,133 @@ type AutomationPageProps = {
 const pillEnabled = `${badgeBase} border-[#bfe3d2] bg-positive-soft text-positive`;
 const pillPaused = `${badgeBase} border-line bg-paper text-muted`;
 
+type SentTriggerFilter = "all" | "hourly" | "manual";
+
 function parsePage(value: string | string[] | undefined): number {
   const raw = Array.isArray(value) ? value[0] : value;
   if (!raw || !/^\d+$/.test(raw)) return 1;
   return Math.min(10_000, Math.max(1, Number(raw)));
+}
+
+function parseSentTrigger(
+  value: string | string[] | undefined,
+): SentTriggerFilter {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw === "hourly" || raw === "manual" ? raw : "all";
+}
+
+function automationHref(input: {
+  page?: number;
+  sentTrigger?: SentTriggerFilter;
+  sentPage?: number;
+}): string {
+  const params = new URLSearchParams();
+  if (input.page && input.page > 1) params.set("page", String(input.page));
+  if (input.sentTrigger && input.sentTrigger !== "all") {
+    params.set("sentTrigger", input.sentTrigger);
+  }
+  if (input.sentPage && input.sentPage > 1) {
+    params.set("sentPage", String(input.sentPage));
+  }
+  const query = params.toString();
+  return query ? `/automation?${query}` : "/automation";
+}
+
+function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
+  const authorLabel = insight.post.authorIdentifier
+    ? `@${insight.post.authorIdentifier}`
+    : "Unknown author";
+  const sentLabel = REPLY_SEND_SOURCE_LABELS[insight.sendSource];
+  const hourly = insight.sendSource === "hourly_automation";
+
+  return (
+    <li className="py-5 first:pt-0 last:pb-0">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="break-all text-sm font-semibold text-ink">
+              {authorLabel}
+            </span>
+            <span
+              className={`${badgeBase} ${
+                hourly
+                  ? "border-accent-line bg-accent-soft text-accent-dark"
+                  : "border-line bg-paper text-body"
+              }`}
+            >
+              {sentLabel}
+            </span>
+            <PriorityBadge priority={insight.analysis.priority} />
+            <StatusBadge status={insight.leadStatus} />
+          </div>
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+            <span>
+              Sent{" "}
+              <time dateTime={insight.sentAt}>
+                {formatDateTime(insight.sentAt)}
+              </time>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Lead score {insight.analysis.score}/100</span>
+            {insight.remoteReplyId ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="break-all">
+                  Threads reply ID {insight.remoteReplyId}
+                </span>
+              </>
+            ) : null}
+          </p>
+
+          <div className="mt-3 rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-muted">
+              Post
+            </p>
+            <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+              {truncate(insight.post.content, 320)}
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              {insight.analysis.classification}
+              {insight.post.publishedAt
+                ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
+                : ""}
+            </p>
+          </div>
+
+          <div className="mt-2.5 rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5">
+            <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-accent-dark">
+              Reply sent
+            </p>
+            <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+              {insight.replyContent}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-stretch">
+          <Link
+            href={`/leads/${insight.leadId}`}
+            className={`${buttonSmall} h-8 px-3 text-xs`}
+            aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
+          >
+            Open lead
+            <IconArrowRight className="h-3.5 w-3.5" />
+          </Link>
+          {insight.post.permalink ? (
+            <a
+              href={insight.post.permalink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
+            >
+              Open post
+              <IconExternal className="h-3.5 w-3.5" />
+            </a>
+          ) : null}
+        </div>
+      </div>
+    </li>
+  );
 }
 
 function scheduleLabel(
@@ -109,16 +240,51 @@ export default async function AutomationPage({
   const page = parsePage(params.page);
   const limit = 20;
   const offset = (page - 1) * limit;
+  const sentPage = parsePage(params.sentPage);
+  const sentTrigger = parseSentTrigger(params.sentTrigger);
+  const sentLimit = 10;
+  const sentOffset = (sentPage - 1) * sentLimit;
 
-  const [schedule, runs, latestRuns, totalRuns] = await Promise.all([
+  const [
+    schedule,
+    runs,
+    latestRuns,
+    totalRuns,
+    sentReplies,
+    sentTotal,
+    hourlySentTotal,
+    manualSentTotal,
+  ] = await Promise.all([
     store.getSearchSchedule(user.id),
     store.listSearchScheduleRuns(user.id, limit, offset).catch(() => []),
     store.listSearchScheduleRuns(user.id, 1, 0).catch(() => []),
     store.countSearchScheduleRuns(user.id).catch(() => 0),
+    store
+      .listAutomationSentReplies(user.id, {
+        trigger: sentTrigger,
+        limit: sentLimit,
+        offset: sentOffset,
+      })
+      .catch(() => []),
+    store.countAutomationSentReplies(user.id, sentTrigger).catch(() => 0),
+    store.countAutomationSentReplies(user.id, "hourly").catch(() => 0),
+    store.countAutomationSentReplies(user.id, "manual").catch(() => 0),
   ]);
   const hasMore = offset + runs.length < totalRuns;
   const totalPages = Math.max(1, Math.ceil(totalRuns / limit));
   const latestRun = latestRuns[0] ?? null;
+  const allSentTotal = hourlySentTotal + manualSentTotal;
+  const sentHasMore = sentOffset + sentReplies.length < sentTotal;
+  const sentTotalPages = Math.max(1, Math.ceil(sentTotal / sentLimit));
+  const sentTriggerOptions: Array<{
+    value: SentTriggerFilter;
+    label: string;
+    count: number;
+  }> = [
+    { value: "all", label: "All auto-sent", count: allSentTotal },
+    { value: "hourly", label: "Hourly automation", count: hourlySentTotal },
+    { value: "manual", label: "Manual Run now", count: manualSentTotal },
+  ];
 
   const now = new Date();
   const upcomingRun = nextHour(now);
@@ -369,6 +535,172 @@ export default async function AutomationPage({
 
       <section
         className={`${cardClass} ${cardPad} mt-6`}
+        aria-labelledby="automation-sent-title"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <IconSend className="h-4 w-4" />
+            </span>
+            <h2 id="automation-sent-title" className={sectionTitleClass}>
+              Auto-sent post insights
+            </h2>
+          </div>
+          <p className="text-xs text-muted" role="status">
+            {allSentTotal} {allSentTotal === 1 ? "post" : "posts"} auto-sent
+          </p>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-muted">
+          See exactly which posts received replies from hourly automation or a
+          manual Run now, including the post text, sent reply, score, and sent
+          time. Replies you send by hand from a lead page are not included.
+        </p>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5">
+            <p className="text-xs font-medium text-accent-dark">
+              Hourly automation
+            </p>
+            <p className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-accent-dark">
+              {hourlySentTotal}
+            </p>
+            <p className="mt-1.5 text-xs leading-relaxed text-body">
+              {hourlySentTotal === 1 ? "post auto-sent" : "posts auto-sent"} by
+              scheduled hourly runs
+            </p>
+          </div>
+          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <p className="text-xs font-medium text-muted">Manual Run now</p>
+            <p className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-ink">
+              {manualSentTotal}
+            </p>
+            <p className="mt-1.5 text-xs leading-relaxed text-body">
+              {manualSentTotal === 1 ? "post auto-sent" : "posts auto-sent"} by
+              manual automation runs
+            </p>
+          </div>
+          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <p className="text-xs font-medium text-muted">
+              Total auto-sent posts
+            </p>
+            <p className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-ink">
+              {allSentTotal}
+            </p>
+            <p className="mt-1.5 text-xs leading-relaxed text-body">
+              Newest sends appear first; manual sends are excluded
+            </p>
+          </div>
+        </div>
+
+        <nav
+          aria-label="Filter auto-sent posts"
+          className="mt-4 flex flex-wrap items-center gap-2"
+        >
+          {sentTriggerOptions.map((option) => {
+            const active = sentTrigger === option.value;
+            return (
+              <Link
+                key={option.value}
+                href={automationHref({ sentTrigger: option.value })}
+                aria-current={active ? "page" : undefined}
+                className={
+                  active
+                    ? "inline-flex h-8 items-center gap-1.5 rounded-full border border-accent bg-accent px-3 text-xs font-medium text-white"
+                    : `${buttonSmall} h-8 px-3 text-xs`
+                }
+              >
+                {option.label}
+                <span
+                  className={
+                    active
+                      ? "rounded-full bg-white/20 px-1.5 py-0.5 text-[0.6875rem] leading-none"
+                      : "rounded-full bg-paper px-1.5 py-0.5 text-[0.6875rem] leading-none text-muted"
+                  }
+                >
+                  {option.count}
+                </span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        {sentReplies.length === 0 ? (
+          <div className={`${emptyStateClass} mt-4`}>
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <IconSend className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-medium text-ink">
+                {allSentTotal === 0
+                  ? "No auto-sent posts yet"
+                  : "No auto-sent posts for this filter"}
+              </p>
+              <p className="mt-1 text-[0.8125rem] leading-relaxed text-muted">
+                {allSentTotal === 0
+                  ? "When hourly automation or Run now publishes a reply, the post and its sent reply will appear here."
+                  : "Try All auto-sent to see posts sent by the other automation trigger."}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <>
+            {sentTotal > sentReplies.length ? (
+              <p className="mt-4 text-xs text-muted" role="status">
+                Showing posts {sentOffset + 1}-
+                {sentOffset + sentReplies.length} of {sentTotal}
+              </p>
+            ) : null}
+            <ul className="mt-4 divide-y divide-line">
+              {sentReplies.map((insight) => (
+                <SentPostInsight key={insight.replyId} insight={insight} />
+              ))}
+            </ul>
+          </>
+        )}
+
+        {sentPage > 1 || sentHasMore ? (
+          <nav
+            aria-label="Auto-sent post insights pagination"
+            className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4"
+          >
+            {sentPage > 1 ? (
+              <Link
+                href={automationHref({
+                  page,
+                  sentTrigger,
+                  sentPage: sentPage - 1,
+                })}
+                className={buttonSecondary}
+              >
+                Previous posts
+              </Link>
+            ) : (
+              <span />
+            )}
+            <span className="text-xs text-muted">
+              Page {sentPage} of {sentTotalPages}
+            </span>
+            {sentHasMore ? (
+              <Link
+                href={automationHref({
+                  page,
+                  sentTrigger,
+                  sentPage: sentPage + 1,
+                })}
+                className={buttonSecondary}
+              >
+                Next posts
+                <IconArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <span />
+            )}
+          </nav>
+        ) : null}
+      </section>
+
+      <section
+        className={`${cardClass} ${cardPad} mt-6`}
         aria-labelledby="automation-history-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -477,7 +809,11 @@ export default async function AutomationPage({
           >
             {page > 1 ? (
               <Link
-                href={page === 2 ? "/automation" : `/automation?page=${page - 1}`}
+                href={automationHref({
+                  page: page - 1,
+                  sentTrigger,
+                  sentPage,
+                })}
                 className={buttonSecondary}
               >
                 Previous
@@ -490,7 +826,11 @@ export default async function AutomationPage({
             </span>
             {hasMore ? (
               <Link
-                href={`/automation?page=${page + 1}`}
+                href={automationHref({
+                  page: page + 1,
+                  sentTrigger,
+                  sentPage,
+                })}
                 className={buttonSecondary}
               >
                 Next

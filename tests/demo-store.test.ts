@@ -519,17 +519,20 @@ describe("DemoStore lead lifecycle", () => {
       content: "Final sent text",
       sentAt: "2026-12-24T03:00:00.000Z",
       remoteReplyId: "remote-reply-1",
+      sendSource: "manual",
     });
     assert.ok(sent);
     assert.equal(sent.generatedContent, "Final sent text");
     assert.equal(sent.sentAt, "2026-12-24T03:00:00.000Z");
     assert.equal(sent.remoteReplyId, "remote-reply-1");
+    assert.equal(sent.sendSource, "manual");
 
     assert.equal(
       await store.markReplySent("send-a", reply.id, {
         content: "Duplicate",
         sentAt: "2026-12-24T04:00:00.000Z",
         remoteReplyId: "remote-reply-2",
+        sendSource: "manual",
       }),
       null,
     );
@@ -538,6 +541,7 @@ describe("DemoStore lead lifecycle", () => {
         content: "Wrong owner",
         sentAt: "2026-12-24T04:00:00.000Z",
         remoteReplyId: "remote-reply-3",
+        sendSource: "manual",
       }),
       null,
     );

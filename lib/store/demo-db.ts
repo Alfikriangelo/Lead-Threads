@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   isAnalysisStatus,
   isPostIntent,
+  isReplySendSource,
   isScheduleRunStatus,
   isScheduleRunTrigger,
   isSearchPostLanguage,
@@ -195,6 +196,9 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
             typeof item.remoteReplyId === "string" && item.remoteReplyId
               ? item.remoteReplyId
               : null,
+          sendSource: isReplySendSource(item.sendSource)
+            ? item.sendSource
+            : "manual",
         }))
     : [];
   const learningProfiles: UserLearningProfile[] = Array.isArray(

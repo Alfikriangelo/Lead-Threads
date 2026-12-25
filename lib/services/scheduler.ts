@@ -399,7 +399,15 @@ async function sendScheduledReplies(
           schedule.userId,
           draft.id,
           draft.generatedContent,
-          { store: ctx.store, now: ctx.now, deadlineAt: deadlineMs },
+          {
+            store: ctx.store,
+            now: ctx.now,
+            deadlineAt: deadlineMs,
+            sendSource:
+              ctx.trigger === "hourly"
+                ? "hourly_automation"
+                : "manual_automation",
+          },
         );
         replied += 1;
         try {

@@ -146,7 +146,7 @@ Product pages (all require a signed-in session except auth pages):
 | `/dashboard` | Overview, stats, distributions, recent activity, source statuses, quick search |
 | `/search` | Goal search, optional topic keywords, source queries, filters, results, recent search history, manual import |
 | `/history` | Full search history with pagination and per-entry delete |
-| `/automation` | Hourly automation status, latest run, Run now, and paginated run history with timestamps and links to matching search results |
+| `/automation` | Hourly automation status, latest run, Run now, auto-sent post insights (hourly vs manual-run filter, post/reply details, lead links), and paginated run history with timestamps and links to matching search results |
 | `/leads` | Saved lead list with filters, source filter, and pagination |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
 | `/settings` | Profile, data sources, hourly automation, AI status, privacy and deletion, session |
@@ -294,6 +294,10 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261225000001_search_schedules.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261225000002_search_schedule_runs.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261225000003_hourly_pg_cron.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261225000004_reply_send_source.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -328,11 +332,17 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    `updated_at` trigger. The tenth migration adds `search_schedule_runs` for
    the Automation page history, with RLS, a user/start-time index, and a
    nullable link to `search_history` that is cleared when a history entry is
-   deleted. Preserve all migrations; do not replace them. Existing deployments
-   must apply the third through tenth migrations before using search history
+   deleted. The eleventh migration installs `pg_cron` + `pg_net` and schedules
+   the hourly learn/schedule HTTP jobs using the `lead_threads_cron_secret`
+   Vault entry. The twelfth migration adds `reply_suggestions.send_source`
+   (`manual`, `hourly_automation`, or `manual_automation`) plus an index for
+   the Automation page's auto-sent post insights. Existing sent replies keep
+   the `manual` default because their original trigger was not stored.
+   Preserve all migrations; do not replace them. Existing deployments must
+   apply the third through twelfth migrations before using search history
    details, per-post analysis states, goal filtering, reply send tracking,
    cross-search result deduplication, feedback learning, hourly automation,
-   and Automation run history.
+   Automation run history, and auto-sent post insights.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
    `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
    confirmation and recovery links through `/api/auth/confirm`.
@@ -623,6 +633,13 @@ iterates enabled schedules:
   schedule immediately with trigger `manual`. It uses the same search,
   analysis, lead saving, and optional auto-send rules as the hourly sweep and
   records its result in the same history.
+- **Auto-sent post insights.** Every published reply stores `send_source`
+  (`manual`, `hourly_automation`, or `manual_automation`) in
+  `reply_suggestions`. The Automation page shows separate counts for hourly
+  and manual-run auto-sends plus a filterable, paginated list of those posts
+  with post text, lead score/priority/status, sent reply text, sent timestamp,
+  Threads reply ID, and links to the lead and original post. Replies sent by
+  hand from a lead page stay marked `manual` and are excluded.
 
 Auto-send cannot be used with manual imports, and unreachable or legacy
 demo-sourced posts are skipped. If a run runs out of time while sending, the
@@ -777,7 +794,7 @@ lib/
   store/                      Store interface, demo JSON store, Supabase store
   services/                   Search, lead, data-source workflows
 proxy.ts                      Next 16 proxy: refreshes Supabase sessions
-supabase/migrations/          Init, v2.2, search-history-results, analysis-status, goal/post-intent, reply-send-tracking migrations
+supabase/migrations/          Init, v2.2, search-history-results, analysis-status, goal/post-intent, reply-send-tracking, send-source insight migrations
 tests/                        node:test unit and integration tests
 next.config.ts                Redirects and security headers
 ```
@@ -947,9 +964,12 @@ credentials and the latest migrations.
   learning and the ninth `20261225000001_search_schedules.sql` before hourly
   automation. The tenth migration
   `20261225000002_search_schedule_runs.sql` must be applied before the
-  Automation page and run history are used, and the eleventh
+  Automation page and run history are used, the eleventh
   `20261225000003_hourly_pg_cron.sql` installs the hourly Postgres cron jobs
-  (after storing `CRON_SECRET` in Vault as `lead_threads_cron_secret`).
+  (after storing `CRON_SECRET` in Vault as `lead_threads_cron_secret`), and
+  the twelfth `20261225000004_reply_send_source.sql` must be applied before
+  sending replies so auto-sent post insights can classify hourly vs manual-run
+  sends.
 - Replies are never sent automatically unless the user enables auto-send in
   the hourly scheduler. Manual Send needs the optional Meta Threads API
   enabled, a connected Threads account with `threads_content_publish`, and a
@@ -960,5 +980,7 @@ credentials and the latest migrations.
   plus, in Supabase mode, `SUPABASE_SECRET_KEY`. The ninth migration
   `20261225000001_search_schedules.sql` must be applied before using hourly
   automation, the tenth `20261225000002_search_schedule_runs.sql` before
-  opening the Automation page, and the eleventh
-  `20261225000003_hourly_pg_cron.sql` to enable the hourly cron jobs.
+  opening the Automation page, the eleventh
+  `20261225000003_hourly_pg_cron.sql` to enable the hourly cron jobs, and the
+  twelfth `20261225000004_reply_send_source.sql` before sending replies so the
+  auto-sent post insights on the Automation page can classify hourly sends.

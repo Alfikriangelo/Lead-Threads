@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client";
 import { copyText } from "@/lib/clipboard";
-import type { ReplySuggestionRecord } from "@/lib/domain";
+import {
+  REPLY_SEND_SOURCE_LABELS,
+  type ReplySuggestionRecord,
+} from "@/lib/domain";
 import { formatDateTime } from "@/lib/format";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { ProviderBadge } from "./Badges";
@@ -255,7 +258,9 @@ function ReplyDraftCard({
           <time dateTime={reply.createdAt}>{formatDateTime(reply.createdAt)}</time>
         </span>
         {reply.sentAt ? (
-          <span className="text-xs font-medium text-positive">Sent</span>
+          <span className="text-xs font-medium text-positive">
+            Sent via {REPLY_SEND_SOURCE_LABELS[reply.sendSource]}
+          </span>
         ) : null}
       </div>
 
@@ -321,7 +326,8 @@ function ReplyDraftCard({
         <p className={`${alertSuccessClass} mt-3`} role="status">
           <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Sent to Threads {formatDateTime(reply.sentAt)}.
+            Sent to Threads {formatDateTime(reply.sentAt)} via{" "}
+            {REPLY_SEND_SOURCE_LABELS[reply.sendSource]}.
             {reply.remoteReplyId
               ? ` Threads reply ID: ${reply.remoteReplyId}.`
               : ""}

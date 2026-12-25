@@ -222,6 +222,7 @@ describe("hourly search scheduler", () => {
         if (!reply.sentAt) continue;
         sentReplies += 1;
         assert.equal(reply.sentAt, currentTime);
+        assert.equal(reply.sendSource, "hourly_automation");
         assert.ok(reply.remoteReplyId);
         assert.ok(reply.generatedContent.length <= THREADS_REPLY_MAX_CHARS);
         assert.equal(
@@ -233,6 +234,30 @@ describe("hourly search scheduler", () => {
     }
     assert.equal(contacted, 2);
     assert.equal(sentReplies, 2);
+
+    const insights = await store.listAutomationSentReplies(userId, {
+      trigger: "hourly",
+    });
+    assert.equal(insights.length, 2);
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "hourly"),
+      2,
+    );
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "manual"),
+      0,
+    );
+    assert.equal(
+      await store.countAutomationSentReplies(userId),
+      2,
+    );
+    for (const insight of insights) {
+      assert.equal(insight.sendSource, "hourly_automation");
+      assert.ok(insight.post.content.includes("website"));
+      assert.ok(insight.replyContent.length > 0);
+      assert.equal(insight.sentAt, currentTime);
+      assert.ok(insight.leadId);
+    }
 
     const schedule = await store.getSearchSchedule(userId);
     assert.equal(schedule?.lastRunStatus, "success");
@@ -272,6 +297,15 @@ describe("hourly search scheduler", () => {
       (lead) => lead.status === "Contacted",
     );
     assert.equal(contactsAfterSecond.length, 3);
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "hourly"),
+      3,
+    );
+    const allInsights = await store.listAutomationSentReplies(userId, {
+      limit: 2,
+    });
+    assert.equal(allInsights.length, 2);
+    assert.equal(allInsights[0].sentAt, currentTime);
 
     // Third hour: nothing left to send, so no Meta API calls happen.
     currentTime = "2026-12-25T12:00:00.000Z";
@@ -655,5 +689,57 @@ describe("hourly search scheduler", () => {
     assert.equal(runs[0].fetchedCount, 2);
     assert.equal(runs[0].leadsSavedCount, 2);
     assert.ok(runs[0].searchHistoryId);
+  });
+
+  it("labels manual Run now auto-sends separately from hourly sends", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-manual-send-user";
+    await seedConnection(store, userId);
+    await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        autoReply: true,
+        maxRepliesPerRun: 1,
+        limit: 1,
+      }),
+    );
+    const connector = new PoolConnector(connectorPosts(1), "threads");
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const schedule = await store.getSearchSchedule(userId);
+    assert.ok(schedule);
+    const result = await runSearchSchedule(schedule, {
+      store,
+      connector,
+      trigger: "manual",
+      now: () => new Date("2026-12-25T13:15:00.000Z"),
+      budgetMs: 30_000,
+    });
+
+    assert.equal(result.status, "success", result.errorMessage);
+    assert.equal(result.repliedCount, 1);
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "manual"),
+      1,
+    );
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "hourly"),
+      0,
+    );
+    const insights = await store.listAutomationSentReplies(userId, {
+      trigger: "manual",
+    });
+    assert.equal(insights.length, 1);
+    assert.equal(insights[0].sendSource, "manual_automation");
+    assert.equal(insights[0].sentAt, "2026-12-25T13:15:00.000Z");
   });
 });

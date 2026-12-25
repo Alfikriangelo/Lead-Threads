@@ -229,6 +229,35 @@ export function isScheduleRunTrigger(
   );
 }
 
+export const REPLY_SEND_SOURCES = [
+  "manual",
+  "hourly_automation",
+  "manual_automation",
+] as const;
+export type ReplySendSource = (typeof REPLY_SEND_SOURCES)[number];
+
+export function isReplySendSource(value: unknown): value is ReplySendSource {
+  return (
+    typeof value === "string" &&
+    (REPLY_SEND_SOURCES as readonly string[]).includes(value)
+  );
+}
+
+export const REPLY_SEND_SOURCE_LABELS: Record<ReplySendSource, string> = {
+  manual: "Manual send",
+  hourly_automation: "Hourly automation",
+  manual_automation: "Manual Run now",
+};
+
+/** Reply sources produced by an automation trigger, for insight filtering. */
+export function replySendSourcesForTrigger(
+  trigger: SearchScheduleRunTrigger | "all",
+): ReplySendSource[] {
+  if (trigger === "hourly") return ["hourly_automation"];
+  if (trigger === "manual") return ["manual_automation"];
+  return ["hourly_automation", "manual_automation"];
+}
+
 /** One recorded execution of a user's hourly automation schedule. */
 export type SearchScheduleRun = {
   id: string;
@@ -454,8 +483,23 @@ export type ReplySuggestionRecord = {
   sentAt: string | null;
   /** Threads reply ID returned by the Meta API after publishing. */
   remoteReplyId: string | null;
+  /** Whether the reply was sent by hand, hourly automation, or a manual run. */
+  sendSource: ReplySendSource;
   createdAt: string;
   updatedAt: string;
+};
+
+/** One auto-sent post shown as an insight on the Automation page. */
+export type AutomationSentReply = {
+  replyId: string;
+  leadId: string;
+  leadStatus: LeadStatus;
+  sendSource: ReplySendSource;
+  sentAt: string;
+  remoteReplyId: string | null;
+  replyContent: string;
+  post: PostRecord;
+  analysis: LeadAnalysisRecord;
 };
 
 /**

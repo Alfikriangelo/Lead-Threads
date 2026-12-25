@@ -1,11 +1,14 @@
 import "server-only";
 import {
   isPostIntent,
+  isReplySendSource,
   isScheduleRunStatus,
   isSearchPostLanguage,
   isSearchSource,
+  replySendSourcesForTrigger,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
+  type AutomationSentReply,
   type ConnectedAccount,
   type ConnectionStatus,
   type DataSource,
@@ -23,6 +26,7 @@ import {
   type SearchResultItem,
   type SearchSchedule,
   type SearchScheduleRun,
+  type SearchScheduleRunTrigger,
   type SearchStatus,
   type User,
   type UserLearningProfile,
@@ -34,6 +38,7 @@ import type {
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
+  ListAutomationSentRepliesOptions,
   MarkReplySentInput,
   SaveConnectionInput,
   SearchHistoryResultInput,
@@ -268,6 +273,9 @@ function mapReply(row: Row): ReplySuggestionRecord {
     modelProvider: asString(row.model_provider),
     sentAt: asNullableString(row.sent_at),
     remoteReplyId: asNullableString(row.remote_reply_id),
+    sendSource: isReplySendSource(row.send_source)
+      ? row.send_source
+      : "manual",
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
   };
@@ -1138,6 +1146,76 @@ export class SupabaseStore implements DataStore {
     return count ?? 0;
   }
 
+  async listAutomationSentReplies(
+    userId: string,
+    options: ListAutomationSentRepliesOptions = {},
+  ): Promise<AutomationSentReply[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 20)));
+    const start = Math.max(0, Math.floor(options.offset ?? 0));
+    const { data, error } = await this.supabase
+      .from("reply_suggestions")
+      .select("*")
+      .eq("user_id", userId)
+      .not("sent_at", "is", null)
+      .in(
+        "send_source",
+        replySendSourcesForTrigger(options.trigger ?? "all"),
+      )
+      .order("sent_at", { ascending: false })
+      .order("created_at", { ascending: false })
+      .range(start, start + safeLimit - 1);
+    if (error) fail("Could not load auto-sent replies", error);
+
+    const replies = asRows(data).map(mapReply);
+    if (replies.length === 0) return [];
+    const leadIds = [...new Set(replies.map((reply) => reply.leadId))];
+    const { data: leadData, error: leadError } = await this.supabase
+      .from("leads")
+      .select("*, post:posts(*), analysis:lead_analysis(*)")
+      .eq("user_id", userId)
+      .in("id", leadIds);
+    if (leadError) fail("Could not load auto-sent leads", leadError);
+
+    const leadById = new Map<string, LeadListItem>();
+    for (const row of asRows(leadData)) {
+      const mapped = mapLeadJoin(row);
+      if (mapped) leadById.set(mapped.id, mapped);
+    }
+
+    const items: AutomationSentReply[] = [];
+    for (const reply of replies) {
+      if (!reply.sentAt) continue;
+      const lead = leadById.get(reply.leadId);
+      if (!lead) continue;
+      items.push({
+        replyId: reply.id,
+        leadId: lead.id,
+        leadStatus: lead.status,
+        sendSource: reply.sendSource,
+        sentAt: reply.sentAt,
+        remoteReplyId: reply.remoteReplyId,
+        replyContent: reply.generatedContent,
+        post: lead.post,
+        analysis: lead.analysis,
+      });
+    }
+    return items;
+  }
+
+  async countAutomationSentReplies(
+    userId: string,
+    trigger: SearchScheduleRunTrigger | "all" = "all",
+  ): Promise<number> {
+    const { count, error } = await this.supabase
+      .from("reply_suggestions")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .not("sent_at", "is", null)
+      .in("send_source", replySendSourcesForTrigger(trigger));
+    if (error) fail("Could not count auto-sent replies", error);
+    return count ?? 0;
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -1306,6 +1384,7 @@ export class SupabaseStore implements DataStore {
         generated_content: input.content,
         sent_at: input.sentAt,
         remote_reply_id: input.remoteReplyId,
+        send_source: input.sendSource,
       })
       .eq("id", replyId)
       .eq("user_id", userId)

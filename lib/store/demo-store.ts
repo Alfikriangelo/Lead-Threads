@@ -1,8 +1,10 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import {
+  replySendSourcesForTrigger,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
+  type AutomationSentReply,
   type ConnectedAccount,
   type ConnectionStatus,
   type DataSource,
@@ -16,6 +18,7 @@ import {
   type SearchResultItem,
   type SearchSchedule,
   type SearchScheduleRun,
+  type SearchScheduleRunTrigger,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -26,6 +29,7 @@ import type {
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
+  ListAutomationSentRepliesOptions,
   MarkReplySentInput,
   SaveConnectionInput,
   SearchHistoryResultInput,
@@ -725,6 +729,77 @@ export class DemoStore implements DataStore {
     );
   }
 
+  async listAutomationSentReplies(
+    userId: string,
+    options: ListAutomationSentRepliesOptions = {},
+  ): Promise<AutomationSentReply[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 20)));
+    const start = Math.max(0, Math.floor(options.offset ?? 0));
+    const allowed = new Set(
+      replySendSourcesForTrigger(options.trigger ?? "all"),
+    );
+    return withDemoDb((db) => {
+      const replies = db.replies
+        .filter(
+          (reply) =>
+            reply.userId === userId &&
+            Boolean(reply.sentAt) &&
+            allowed.has(reply.sendSource),
+        )
+        .sort(
+          (a, b) =>
+            (b.sentAt ?? "").localeCompare(a.sentAt ?? "") ||
+            b.createdAt.localeCompare(a.createdAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .slice(start, start + safeLimit);
+
+      const items: AutomationSentReply[] = [];
+      for (const reply of replies) {
+        if (!reply.sentAt) continue;
+        const lead = db.leads.find(
+          (item) => item.id === reply.leadId && item.userId === userId,
+        );
+        if (!lead) continue;
+        const post = db.posts.find(
+          (item) => item.id === lead.postId && item.userId === userId,
+        );
+        const analysis = db.analyses.find(
+          (item) => item.id === lead.analysisId && item.userId === userId,
+        );
+        if (!post || !analysis) continue;
+        items.push({
+          replyId: reply.id,
+          leadId: lead.id,
+          leadStatus: lead.status,
+          sendSource: reply.sendSource,
+          sentAt: reply.sentAt,
+          remoteReplyId: reply.remoteReplyId,
+          replyContent: reply.generatedContent,
+          post: { ...post },
+          analysis: { ...analysis },
+        });
+      }
+      return items;
+    });
+  }
+
+  async countAutomationSentReplies(
+    userId: string,
+    trigger: SearchScheduleRunTrigger | "all" = "all",
+  ): Promise<number> {
+    const allowed = new Set(replySendSourcesForTrigger(trigger));
+    return withDemoDb(
+      (db) =>
+        db.replies.filter(
+          (reply) =>
+            reply.userId === userId &&
+            Boolean(reply.sentAt) &&
+            allowed.has(reply.sendSource),
+        ).length,
+    );
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -856,6 +931,7 @@ export class DemoStore implements DataStore {
         ...input,
         sentAt: null,
         remoteReplyId: null,
+        sendSource: "manual",
         createdAt: timestamp,
         updatedAt: timestamp,
       };
@@ -905,6 +981,7 @@ export class DemoStore implements DataStore {
       reply.generatedContent = input.content;
       reply.sentAt = input.sentAt;
       reply.remoteReplyId = input.remoteReplyId;
+      reply.sendSource = input.sendSource;
       reply.updatedAt = input.sentAt;
       return { ...reply };
     });

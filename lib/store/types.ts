@@ -1,6 +1,7 @@
 import type {
   AnalysisFeedback,
   AnalysisStatus,
+  AutomationSentReply,
   ConnectedAccount,
   ConnectionStatus,
   DataSource,
@@ -13,6 +14,7 @@ import type {
   PostRecord,
   PostIntent,
   Priority,
+  ReplySendSource,
   ReplySuggestionRecord,
   SearchHistoryRecord,
   SearchParameters,
@@ -20,6 +22,7 @@ import type {
   SearchSchedule,
   SearchScheduleRun,
   SearchScheduleRunStatus,
+  SearchScheduleRunTrigger,
   SearchStatus,
   User,
   UserLearningProfile,
@@ -123,6 +126,13 @@ export type MarkReplySentInput = {
   content: string;
   sentAt: string;
   remoteReplyId: string;
+  sendSource: ReplySendSource;
+};
+
+export type ListAutomationSentRepliesOptions = {
+  trigger?: SearchScheduleRunTrigger | "all";
+  limit?: number;
+  offset?: number;
 };
 
 export type UpdateSearchScheduleRunInput = {
@@ -258,6 +268,15 @@ export interface DataStore {
     offset?: number,
   ): Promise<SearchScheduleRun[]>;
   countSearchScheduleRuns(userId: string): Promise<number>;
+  /** Posts whose reply was sent by hourly automation or a manual Run now. */
+  listAutomationSentReplies(
+    userId: string,
+    options?: ListAutomationSentRepliesOptions,
+  ): Promise<AutomationSentReply[]>;
+  countAutomationSentReplies(
+    userId: string,
+    trigger?: SearchScheduleRunTrigger | "all",
+  ): Promise<number>;
 
   createLead(
     userId: string,

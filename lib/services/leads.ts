@@ -19,6 +19,7 @@ import {
   type LeadListItem,
   type LeadRecord,
   type PostRecord,
+  type ReplySendSource,
   type ReplySuggestionRecord,
 } from "@/lib/domain";
 import { getThreadsConfig, isThreadsConfigured } from "@/lib/env";
@@ -339,7 +340,12 @@ export async function sendReplyForUser(
   userId: string,
   replyId: string,
   content: string,
-  options: { store?: DataStore; now?: () => Date; deadlineAt?: number } = {},
+  options: {
+    store?: DataStore;
+    now?: () => Date;
+    deadlineAt?: number;
+    sendSource?: ReplySendSource;
+  } = {},
 ): Promise<ReplySuggestionRecord> {
   const store = options.store ?? (await getStore());
   const reply = await store.getReply(userId, replyId);
@@ -458,6 +464,7 @@ export async function sendReplyForUser(
     content: text,
     sentAt: (options.now?.() ?? new Date()).toISOString(),
     remoteReplyId,
+    sendSource: options.sendSource ?? "manual",
   });
   if (!sent) {
     throw new ApiError(
