@@ -19,6 +19,7 @@ import {
   type SearchHistoryRecord,
   type SearchSchedule,
   type SearchScheduleRun,
+  type ThreadsHomeFeedCookie,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -52,6 +53,7 @@ export type DemoDatabase = {
   users: DemoUserRecord[];
   sessions: DemoSessionRecord[];
   connectedAccounts: ConnectedAccount[];
+  threadsHomeFeedCookies: ThreadsHomeFeedCookie[];
   searchHistory: SearchHistoryRecord[];
   searchHistoryResults: DemoSearchHistoryResultLink[];
   posts: PostRecord[];
@@ -69,6 +71,7 @@ export function emptyDemoDatabase(): DemoDatabase {
     users: [],
     sessions: [],
     connectedAccounts: [],
+    threadsHomeFeedCookies: [],
     searchHistory: [],
     searchHistoryResults: [],
     posts: [],
@@ -359,6 +362,28 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     sessions: Array.isArray(value.sessions) ? value.sessions : [],
     connectedAccounts: Array.isArray(value.connectedAccounts)
       ? value.connectedAccounts
+      : [],
+    threadsHomeFeedCookies: Array.isArray(value.threadsHomeFeedCookies)
+      ? (value.threadsHomeFeedCookies as unknown[])
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === "object",
+          )
+          .map((item) => ({
+            userId: typeof item.userId === "string" ? item.userId : "",
+            cookieEncrypted:
+              typeof item.cookieEncrypted === "string"
+                ? item.cookieEncrypted
+                : "",
+            createdAt:
+              typeof item.createdAt === "string" ? item.createdAt : "",
+            updatedAt:
+              typeof item.updatedAt === "string" ? item.updatedAt : "",
+          }))
+          .filter(
+            (item) =>
+              item.userId.length > 0 && item.cookieEncrypted.length > 0,
+          )
       : [],
     searchHistory: Array.isArray(value.searchHistory) ? value.searchHistory : [],
     searchHistoryResults,

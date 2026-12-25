@@ -10,7 +10,12 @@ import {
   type DataSource,
 } from "@/lib/domain";
 import { getThreadsConfig } from "@/lib/env";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getStore } from "@/lib/store";
+import {
+  getThreadsHomeFeedCookieStatusForUser,
+  requireHomeFeedOwner,
+} from "./threads-home-feed";
 
 function threadConnectionStatus(
   base: ConnectorStatus,
@@ -48,14 +53,54 @@ function threadConnectionStatus(
   };
 }
 
+async function homeFeedStatus(
+  store: Awaited<ReturnType<typeof getStore>>,
+  userId: string,
+  isOwner: boolean,
+): Promise<ConnectorStatus | null> {
+  if (!isOwner) return null;
+  const base = getConnector("threads_home_feed").getStatus();
+  let status: { hasCookie: boolean };
+  try {
+    status = await getThreadsHomeFeedCookieStatusForUser(userId, store);
+  } catch {
+    status = { hasCookie: false };
+  }
+  if (!status.hasCookie) {
+    return {
+      ...base,
+      state: "not_connected",
+      available: false,
+      message:
+        "Save your Threads session cookie below to add home-feed posts alongside public Threads search in hourly automation.",
+    };
+  }
+  return {
+    ...base,
+    state: "connected",
+    available: true,
+    message:
+      "Saved Threads session cookie is ready. Home-feed posts supplement public Threads search when this source runs.",
+  };
+}
+
 /** Safe source status for the signed-in user. Never includes secrets or evidence. */
 export async function listDataSourcesForUser(
   userId: string,
 ): Promise<ConnectorStatus[]> {
   const store = await getStore();
-  const connection = await store.getConnection(userId, "threads");
+  const [connection, user] = await Promise.all([
+    store.getConnection(userId, "threads"),
+    store.getUser(userId),
+  ]);
+  const isOwner = isThreadsHomeFeedOwner(user);
   const statuses: ConnectorStatus[] = [];
   for (const source of DATA_SOURCES) {
+    if (source === "threads_home_feed") {
+      const status = await homeFeedStatus(store, userId, isOwner);
+      if (status) statuses.push(status);
+      continue;
+    }
     if (source === "threads") {
       statuses.push(
         threadConnectionStatus(getConnector("threads").getStatus(), connection),
@@ -71,6 +116,21 @@ export async function getDataSourceForUser(
   userId: string,
   source: DataSource,
 ): Promise<ConnectorStatus> {
+  if (source === "threads_home_feed") {
+    const store = await getStore();
+    const user = await store.getUser(userId);
+    try {
+      requireHomeFeedOwner(user);
+    } catch {
+      throw new ApiError(
+        "SOURCE_NOT_AUTHORIZED",
+        "Threads home feed is only available to the workspace owner.",
+        403,
+      );
+    }
+    const status = await homeFeedStatus(store, userId, true);
+    if (status) return status;
+  }
   const statuses = await listDataSourcesForUser(userId);
   return statuses.find((item) => item.source === source) ?? getSourceConnector(source).getStatus();
 }

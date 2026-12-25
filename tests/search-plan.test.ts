@@ -12,6 +12,8 @@ import type {
   SearchResultItem,
 } from "@/lib/domain";
 import {
+  DEFAULT_GENERIC_BUYER_QUERIES,
+  ensureGenericBuyerQueries,
   filterSearchResultsByCriteria,
   hasIndonesianQuery,
   inferPostIntent,
@@ -649,6 +651,101 @@ describe("AI planner with Groq fallback", () => {
     assert.equal(plan.queries.length, 10);
     assert.ok(plan.queries.some(hasIndonesianQuery));
     assert.ok(plan.queries.some((query) => !hasIndonesianQuery(query)));
+  });
+
+  it("keeps a generic buyer-intent query inside a full ten-query AI plan", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    const queries = [
+      "need website redesign",
+      "looking for ecommerce developer",
+      "need online store builder",
+      "want landing page help",
+      "need web app developer",
+      "butuh jasa toko online",
+      "cari pembuat aplikasi web",
+      "ingin website company profile",
+      "mau bikin landing page",
+      "butuh bantuan payment gateway",
+    ];
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Buyers who need a website.",
+                  queries,
+                  criteria: {
+                    intents: ["needs_service"],
+                    include_keywords: ["website"],
+                    exclude_keywords: [],
+                    relevant_only: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    const plan = await planSearch(
+      { goal: "saya ingin mencari customer yang butuh website", maxQueries: 10 },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(plan.source, "ai");
+    assert.equal(plan.queries.length, 10);
+    assert.ok(
+      plan.queries.some((query) =>
+        DEFAULT_GENERIC_BUYER_QUERIES.some(
+          (generic) => generic.toLowerCase() === query.toLowerCase(),
+        ),
+      ),
+      `expected a generic buyer query in ${JSON.stringify(plan.queries)}`,
+    );
+  });
+
+  it("reserves generic buyer slots by replacing only the tail of a full plan", () => {
+    const aiQueries = [
+      "need website redesign",
+      "looking for ecommerce developer",
+      "need online store builder",
+      "want landing page help",
+      "need web app developer",
+      "butuh jasa toko online",
+      "cari pembuat aplikasi web",
+      "ingin website company profile",
+      "mau bikin landing page",
+      "butuh bantuan payment gateway",
+    ];
+    const result = ensureGenericBuyerQueries(
+      aiQueries,
+      ["butuh website", "need a website"],
+      10,
+      "all",
+    );
+    assert.equal(result.length, 10);
+    assert.deepEqual(result.slice(0, 8), aiQueries.slice(0, 8));
+    assert.ok(result.includes("butuh website"));
+    assert.ok(result.includes("need a website"));
+    assert.ok(
+      result.every((query) => typeof query === "string" && query.length > 0),
+    );
+
+    const alreadyGeneric = [
+      "need website redesign",
+      "butuh website",
+      ...aiQueries.slice(0, 8),
+    ];
+    assert.deepEqual(
+      ensureGenericBuyerQueries(
+        alreadyGeneric,
+        ["butuh website", "need a website"],
+        10,
+        "all",
+      ),
+      alreadyGeneric,
+    );
   });
 
   it("balances English-only Groq plans with Indonesian queries and criteria", async () => {

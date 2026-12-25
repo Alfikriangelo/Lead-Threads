@@ -4,6 +4,7 @@ import { CkelepelThreadsConnector } from "./ckelepel";
 import { DemoConnector } from "./demo";
 import { ManualImportConnector } from "./manual";
 import { ThreadsConnector } from "./threads";
+import { ThreadsHomeFeedConnector } from "./threads-home-feed";
 import type { AuthorizedDataConnector } from "./types";
 
 export type { SearchSource };
@@ -12,6 +13,7 @@ const SEARCH_CONNECTORS: Record<SearchSource, () => AuthorizedDataConnector> = {
   demo: () => new DemoConnector(),
   threads: () => new ThreadsConnector(),
   ckelepel_threads: () => new CkelepelThreadsConnector(),
+  threads_home_feed: () => new ThreadsHomeFeedConnector(),
 };
 
 export function getConnector(source: SearchSource): AuthorizedDataConnector {
@@ -32,6 +34,7 @@ export {
   DemoConnector,
   ManualImportConnector,
   ThreadsConnector,
+  ThreadsHomeFeedConnector,
 };
 export {
   AuthorizedDataConnector,

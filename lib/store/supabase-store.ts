@@ -28,6 +28,7 @@ import {
   type SearchScheduleRun,
   type SearchScheduleRunTrigger,
   type SearchStatus,
+  type ThreadsHomeFeedCookie,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -105,6 +106,15 @@ function mapConnection(row: Row): ConnectedAccount {
     tokenExpiresAt: asNullableString(row.token_expires_at),
     connectionStatus: (asString(row.connection_status, "connected") ||
       "connected") as ConnectionStatus,
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapThreadsHomeFeedCookie(row: Row): ThreadsHomeFeedCookie {
+  return {
+    userId: asString(row.user_id),
+    cookieEncrypted: asString(row.cookie_encrypted),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
   };
@@ -382,6 +392,45 @@ export class SupabaseStore implements DataStore {
       .eq("user_id", userId)
       .eq("provider", provider);
     if (error) fail("Could not delete connection", error);
+  }
+
+  async getThreadsHomeFeedCookie(
+    userId: string,
+  ): Promise<ThreadsHomeFeedCookie | null> {
+    const { data, error } = await this.supabase
+      .from("threads_home_feed_cookies")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) fail("Could not load Threads home-feed cookie", error);
+    return data ? mapThreadsHomeFeedCookie(asRow(data)) : null;
+  }
+
+  async saveThreadsHomeFeedCookie(input: {
+    userId: string;
+    cookieEncrypted: string;
+  }): Promise<ThreadsHomeFeedCookie> {
+    const { data, error } = await this.supabase
+      .from("threads_home_feed_cookies")
+      .upsert(
+        {
+          user_id: input.userId,
+          cookie_encrypted: input.cookieEncrypted,
+        },
+        { onConflict: "user_id" },
+      )
+      .select("*")
+      .single();
+    if (error) fail("Could not save Threads home-feed cookie", error);
+    return mapThreadsHomeFeedCookie(asRow(data));
+  }
+
+  async deleteThreadsHomeFeedCookie(userId: string): Promise<void> {
+    const { error } = await this.supabase
+      .from("threads_home_feed_cookies")
+      .delete()
+      .eq("user_id", userId);
+    if (error) fail("Could not delete Threads home-feed cookie", error);
   }
 
   async createSearchHistory(
@@ -1423,6 +1472,7 @@ export class SupabaseStore implements DataStore {
       { table: "posts", label: "posts" },
       { table: "search_history", label: "search history" },
       { table: "connected_accounts", label: "connections" },
+      { table: "threads_home_feed_cookies", label: "Threads home-feed cookie" },
       { table: "user_learning_profiles", label: "learned preferences" },
       { table: "search_schedule_runs", label: "automation history" },
       { table: "search_schedules", label: "search schedules" },

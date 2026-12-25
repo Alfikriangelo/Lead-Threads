@@ -9,6 +9,7 @@ import SettingsScheduleForm, {
   type ScheduleSourceOption,
 } from "@/components/app/SettingsScheduleForm";
 import ThreadsDisconnectButton from "@/components/app/ThreadsDisconnectButton";
+import ThreadsHomeFeedCookieForm from "@/components/app/ThreadsHomeFeedCookieForm";
 import { ConnectorStateBadge } from "@/components/app/Badges";
 import {
   IconAlert,
@@ -36,8 +37,10 @@ import { requireUser } from "@/lib/auth";
 import type { SearchSource } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { CONTACT_EMAIL, privacyMailto } from "@/lib/site";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
+import { getThreadsHomeFeedCookieStatusForUser } from "@/lib/services/threads-home-feed";
 import { getStore } from "@/lib/store";
 
 export const metadata: Metadata = {
@@ -89,7 +92,8 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const store = await getStore();
   const params = await searchParams;
 
-  const [connection, dataSources, schedule, learningProfile] =
+  const isOwner = isThreadsHomeFeedOwner(user);
+  const [connection, dataSources, schedule, learningProfile, homeFeedCookie] =
     await Promise.all([
       store.getConnection(user.id, "threads"),
       listDataSourcesForUser(user.id),
@@ -97,6 +101,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
       // Settings must still render if the learning profile table has not been
       // migrated yet; the Retrain button surfaces the safe error instead.
       store.getUserLearningProfile(user.id).catch(() => null),
+      isOwner
+        ? getThreadsHomeFeedCookieStatusForUser(user.id, store, user).catch(
+            () => ({ hasCookie: false, updatedAt: null }),
+          )
+        : Promise.resolve({ hasCookie: false, updatedAt: null }),
     ]);
   const threadsConfigured = isThreadsConfigured();
   const otherSources = dataSources.filter(
@@ -344,6 +353,9 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                           Open Search
                           <IconArrowRight className="h-3.5 w-3.5" />
                         </Link>
+                      ) : null}
+                      {source.source === "threads_home_feed" && isOwner ? (
+                        <ThreadsHomeFeedCookieForm initial={homeFeedCookie} />
                       ) : null}
                     </div>
                   </div>

@@ -584,3 +584,58 @@ describe("Threads media ID resolution", () => {
     }
   });
 });
+
+describe("Threads home-feed fail-closed replies", () => {
+  it("keeps home-feed replies unsent and fails closed until target resolution is verified", async () => {
+    setMetaEnv();
+    const userId = "send-user-home-feed";
+    const { store, post, reply } = await seedReply(userId, {
+      source: "threads_home_feed",
+      externalPostId: "4058907362031199220",
+      permalink: "https://www.threads.com/@owner/post/DhUIr2iFmP0",
+    });
+    const readiness = await getReplySendReadinessForUser(userId, post, {
+      store,
+    });
+    assert.equal(readiness.ready, false);
+    assert.equal(readiness.postSendable, false);
+    assert.match(readiness.reason ?? "", /not verified/i);
+
+    let calls = 0;
+    const unexpectedFetch = (async () => {
+      calls += 1;
+      return jsonResponse({ id: "unexpected" });
+    }) as typeof fetch;
+    globalThis.fetch = unexpectedFetch;
+    await assert.rejects(
+      sendReplyForUser(userId, reply.id, "Halo, siap bantu buat website-nya.", {
+        store,
+      }),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.code === "REPLY_NOT_SENDABLE" &&
+        error.status === 422 &&
+        /not verified/i.test(error.message),
+    );
+    assert.equal(calls, 0);
+    const reloaded = await store.getReply(userId, reply.id);
+    assert.equal(reloaded?.sentAt, null);
+    assert.equal(reloaded?.remoteReplyId, null);
+
+    await assert.rejects(
+      resolveThreadsReplyTargetId(
+        {
+          source: "threads_home_feed",
+          externalPostId: "4058907362031199220",
+          permalink: "https://www.threads.com/@owner/post/DhUIr2iFmP0",
+        },
+        { fetchImpl: unexpectedFetch },
+      ),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.code === "provider_error" &&
+        /not verified/i.test(error.message),
+    );
+    assert.equal(calls, 0);
+  });
+});

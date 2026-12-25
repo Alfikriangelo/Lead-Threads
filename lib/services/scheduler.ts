@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { ApiError } from "@/lib/api";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import {
   AUTO_REPLY_MIN_SCORE,
@@ -10,6 +11,7 @@ import {
   type SearchScheduleRunTrigger,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getQuickSearchDateRange } from "@/lib/search-date-range";
 import { getAdminStore } from "@/lib/store";
 import type { DataStore } from "@/lib/store/types";
@@ -55,6 +57,8 @@ export type ScheduledSearchSummary = {
 export type RunScheduleOptions = {
   store?: DataStore;
   connector?: AuthorizedDataConnector;
+  /** Public Threads connector used when an owner schedule runs the home feed. */
+  publicConnector?: AuthorizedDataConnector;
   now?: () => Date;
   budgetMs?: number;
   /** Whether the execution came from the hourly sweep or a manual run. */
@@ -68,6 +72,7 @@ export type RunScheduledSearchesOptions = RunScheduleOptions & {
 type ScheduleContext = {
   store: DataStore;
   connector?: AuthorizedDataConnector;
+  publicConnector?: AuthorizedDataConnector;
   now: () => Date;
   scheduleBudgetMs: number;
   trigger: SearchScheduleRunTrigger;
@@ -376,6 +381,16 @@ async function runOneSchedule(
   const errors: string[] = [];
 
   try {
+    if (schedule.source === "threads_home_feed") {
+      const user = await ctx.store.getUser(userId);
+      if (!isThreadsHomeFeedOwner(user)) {
+        throw new ApiError(
+          "SOURCE_NOT_AUTHORIZED",
+          "Threads home feed is only available to the workspace owner.",
+          403,
+        );
+      }
+    }
     let histories = await listScheduledHistories(ctx.store, userId);
     const active = histories.find(isActiveHistory);
 
@@ -394,21 +409,26 @@ async function runOneSchedule(
       if (!drained.done) analysisPending = true;
     }
 
-    if (
-      !analysisPending &&
-      ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS
-    ) {
+    // Discovery is decoupled from the analysis backlog: drain what fits in the
+    // budget, then still start a new search when enough time remains so queued
+    // analyses never stop fresh posts from being discovered.
+    if (ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS) {
       const searchStart = ctx.now();
       const rotationSeed = Math.floor(searchStart.getTime() / 3_600_000);
+      // runSearch and connectors compare deadlines against the real clock, so
+      // translate the scheduler's remaining budget onto Date.now().
+      const searchDeadlineAt =
+        Date.now() + Math.max(0, deadlineMs - searchStart.getTime());
       const outcome = await runSearch(
         userId,
         buildScheduleSearchInput(schedule, searchStart),
         {
           store: ctx.store,
           connector: ctx.connector,
+          publicConnector: ctx.publicConnector,
           scheduled: true,
           rotationSeed,
-          deadlineAt: deadlineMs,
+          deadlineAt: searchDeadlineAt,
         },
       );
       fetchedCount = outcome.items.length;
@@ -557,6 +577,7 @@ export async function runSearchSchedule(
     {
       store,
       connector: options.connector,
+      publicConnector: options.publicConnector,
       now: options.now ?? (() => new Date()),
       scheduleBudgetMs: budgetMs,
       trigger: options.trigger ?? "hourly",
@@ -584,6 +605,7 @@ export async function runScheduledSearches(
   const ctx: ScheduleContext = {
     store,
     connector: options.connector,
+    publicConnector: options.publicConnector,
     now: options.now ?? (() => new Date()),
     scheduleBudgetMs: sweepBudgetMs,
     trigger: "hourly",

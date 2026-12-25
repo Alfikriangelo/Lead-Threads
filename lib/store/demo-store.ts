@@ -19,6 +19,7 @@ import {
   type SearchSchedule,
   type SearchScheduleRun,
   type SearchScheduleRunTrigger,
+  type ThreadsHomeFeedCookie,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -135,6 +136,50 @@ export class DemoStore implements DataStore {
     await withDemoDb((db) => {
       db.connectedAccounts = db.connectedAccounts.filter(
         (item) => !(item.userId === userId && item.provider === provider),
+      );
+    });
+  }
+
+  async getThreadsHomeFeedCookie(
+    userId: string,
+  ): Promise<ThreadsHomeFeedCookie | null> {
+    return withDemoDb((db) => {
+      const record = db.threadsHomeFeedCookies.find(
+        (item) => item.userId === userId,
+      );
+      return record ? { ...record } : null;
+    });
+  }
+
+  async saveThreadsHomeFeedCookie(input: {
+    userId: string;
+    cookieEncrypted: string;
+  }): Promise<ThreadsHomeFeedCookie> {
+    return withDemoDb((db) => {
+      const timestamp = now();
+      const existing = db.threadsHomeFeedCookies.find(
+        (item) => item.userId === input.userId,
+      );
+      if (existing) {
+        existing.cookieEncrypted = input.cookieEncrypted;
+        existing.updatedAt = timestamp;
+        return { ...existing };
+      }
+      const created: ThreadsHomeFeedCookie = {
+        userId: input.userId,
+        cookieEncrypted: input.cookieEncrypted,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      db.threadsHomeFeedCookies.push(created);
+      return { ...created };
+    });
+  }
+
+  async deleteThreadsHomeFeedCookie(userId: string): Promise<void> {
+    await withDemoDb((db) => {
+      db.threadsHomeFeedCookies = db.threadsHomeFeedCookies.filter(
+        (item) => item.userId !== userId,
       );
     });
   }
@@ -1008,6 +1053,9 @@ export class DemoStore implements DataStore {
   async deleteWorkspaceData(userId: string): Promise<void> {
     await withDemoDb((db) => {
       db.connectedAccounts = db.connectedAccounts.filter(
+        (item) => item.userId !== userId,
+      );
+      db.threadsHomeFeedCookies = db.threadsHomeFeedCookies.filter(
         (item) => item.userId !== userId,
       );
       db.searchHistory = db.searchHistory.filter(

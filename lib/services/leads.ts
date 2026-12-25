@@ -16,6 +16,7 @@ import { decryptSecret } from "@/lib/crypto";
 import {
   applyLeadFilters,
   isThreadsReplyTarget,
+  isUnverifiedHomeFeedReplyTarget,
   type ConnectedAccount,
   type LeadAnalysisRecord,
   type LeadDetail,
@@ -244,22 +245,36 @@ export async function importManualLead(
 export async function generateDraftReplyForLead(
   userId: string,
   leadId: string,
-  options: { store?: DataStore; deadlineAt?: number } = {},
+  options: {
+    store?: DataStore;
+    now?: () => Date;
+    deadlineAt?: number;
+  } = {},
 ): Promise<ReplySuggestionRecord> {
   const store = options.store ?? (await getStore());
   const lead = await store.getLeadDetail(userId, leadId);
   if (!lead) {
     throw new ApiError("NOT_FOUND", "Lead not found.", 404);
   }
+  // Callers may inject a simulated clock; translate the remaining budget onto
+  // the real clock used by provider timeout/deadline checks.
+  const realDeadlineAt =
+    options.deadlineAt === undefined
+      ? undefined
+      : Date.now() +
+        Math.max(
+          0,
+          options.deadlineAt - (options.now?.() ?? new Date()).getTime(),
+        );
   const draft = await generateReply(
     {
       content: lead.post.content,
       authorIdentifier: lead.post.authorIdentifier,
       analysis: lead.analysis,
     },
-    options.deadlineAt === undefined
+    realDeadlineAt === undefined
       ? {}
-      : { groqDeps: { deadlineAt: options.deadlineAt } },
+      : { groqDeps: { deadlineAt: realDeadlineAt } },
   );
   return store.createReply({
     userId,
@@ -296,6 +311,14 @@ export async function getReplySendReadinessForUser(
       postSendable: false,
       reason:
         "This post is from demo data or a manual import, so it cannot be sent directly. Copy the reply and post it yourself.",
+    };
+  }
+  if (isUnverifiedHomeFeedReplyTarget(post)) {
+    return {
+      ready: false,
+      postSendable: false,
+      reason:
+        "Replies to Threads home-feed posts cannot be sent directly yet because reply-target resolution is not verified. The lead stays available for manual review.",
     };
   }
   if (
@@ -388,6 +411,13 @@ export async function sendReplyForUser(
       422,
     );
   }
+  if (isUnverifiedHomeFeedReplyTarget(lead.post)) {
+    throw new ApiError(
+      "REPLY_NOT_SENDABLE",
+      "Replies to Threads home-feed posts cannot be sent directly yet because reply-target resolution is not verified. Copy the reply and post it yourself.",
+      422,
+    );
+  }
   if (
     lead.post.source === "ckelepel_threads" &&
     !canResolveCkelepelThreadsReplyTarget(lead.post.permalink)
@@ -434,26 +464,29 @@ export async function sendReplyForUser(
     );
   }
 
-  if (
-    options.deadlineAt !== undefined &&
-    Date.now() >= options.deadlineAt
-  ) {
+  const nowMs = (options.now?.() ?? new Date()).getTime();
+  if (options.deadlineAt !== undefined && nowMs >= options.deadlineAt) {
     throw new ConnectorError(
       "timeout",
       "Sending ran out of time for this run. It will continue on the next run.",
     );
   }
+  // Deadlines are expressed in the caller's clock domain (which may be an
+  // injected simulated clock in tests), while connector timeouts run on the
+  // real clock. Translate the remaining budget exactly once.
+  const remainingMs =
+    options.deadlineAt === undefined
+      ? undefined
+      : Math.max(1, options.deadlineAt - nowMs);
+  const realDeadlineAt =
+    remainingMs === undefined ? undefined : Date.now() + remainingMs;
   const replyToId = await resolveThreadsReplyTargetId(
     {
       source: lead.post.source,
       externalPostId: lead.post.externalPostId,
       permalink: lead.post.permalink,
     },
-    options.deadlineAt === undefined
-      ? {}
-      : {
-          timeoutMs: Math.max(1, options.deadlineAt - Date.now()),
-        },
+    realDeadlineAt === undefined ? {} : { timeoutMs: remainingMs },
   );
   const { remoteReplyId } = await publishThreadsReply(
     {
@@ -462,9 +495,7 @@ export async function sendReplyForUser(
       text,
       replyToId,
     },
-    options.deadlineAt === undefined
-      ? {}
-      : { deadlineAt: options.deadlineAt },
+    realDeadlineAt === undefined ? {} : { deadlineAt: realDeadlineAt },
   );
   const sent = await store.markReplySent(userId, reply.id, {
     content: text,

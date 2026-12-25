@@ -42,19 +42,26 @@ export function isPriority(value: unknown): value is Priority {
 export const DATA_SOURCES = [
   "threads",
   "ckelepel_threads",
+  "threads_home_feed",
   "manual",
 ] as const;
 export const LEGACY_DATA_SOURCES = ["demo"] as const;
 export const ALL_DATA_SOURCES = [...LEGACY_DATA_SOURCES, ...DATA_SOURCES] as const;
 export type DataSource = (typeof ALL_DATA_SOURCES)[number];
 
-export const SEARCH_SOURCES = ["demo", "threads", "ckelepel_threads"] as const;
+export const SEARCH_SOURCES = [
+  "demo",
+  "threads",
+  "ckelepel_threads",
+  "threads_home_feed",
+] as const;
 export type SearchSource = (typeof SEARCH_SOURCES)[number];
 
 export const DATA_SOURCE_LABELS: Record<DataSource, string> = {
   demo: "Sample data",
   threads: "Threads",
   ckelepel_threads: "Live Threads search",
+  threads_home_feed: "Threads home feed",
   manual: "Manual import",
 };
 
@@ -71,6 +78,9 @@ export const DATA_SOURCE_ALIASES: Record<string, DataSource> = {
   threads: "threads",
   ckelepel_threads: "ckelepel_threads",
   ckpelel_threads: "ckelepel_threads",
+  threads_home_feed: "threads_home_feed",
+  threads_homefeed: "threads_home_feed",
+  home_feed: "threads_home_feed",
   manual_import: "manual",
   manual: "manual",
 };
@@ -359,6 +369,17 @@ export type ConnectedAccount = {
   updatedAt: string;
 };
 
+/**
+ * Owner-only Threads session cookie used for home-feed scraping. The cookie is
+ * always stored encrypted and never returned through APIs or UI.
+ */
+export type ThreadsHomeFeedCookie = {
+  userId: string;
+  cookieEncrypted: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type SearchParameters = {
   keywords?: string[];
   /** Natural-language goal the user typed; when set, the plan drove the search. */
@@ -516,6 +537,17 @@ export function isThreadsReplyTarget(post: {
     post.source !== "manual" &&
     /^\d+$/.test(post.externalPostId)
   );
+}
+
+/**
+ * Home-feed posts carry a web post id that has not been verified against the
+ * Meta Threads reply API. Auto-send must fail closed to manual review until
+ * that mapping is live-verified.
+ */
+export function isUnverifiedHomeFeedReplyTarget(post: {
+  source: DataSource;
+}): boolean {
+  return post.source === "threads_home_feed";
 }
 
 export type LeadListItem = LeadRecord & {

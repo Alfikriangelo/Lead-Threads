@@ -6,6 +6,7 @@ import {
   unauthorizedResponse,
 } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { runSearch } from "@/lib/services/search";
 import {
@@ -40,6 +41,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (
+      parsed.data.source === "threads_home_feed" &&
+      !isThreadsHomeFeedOwner(user)
+    ) {
+      return jsonError(
+        "SOURCE_NOT_AUTHORIZED",
+        "Threads home feed is only available to the workspace owner.",
+        403,
+      );
+    }
     enforceRateLimit(user.id, "search", { limit: 30, windowMs: 60_000 });
     const outcome = await runSearch(user.id, parsed.data);
     return jsonSuccess({

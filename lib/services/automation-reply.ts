@@ -222,6 +222,7 @@ export async function sendAutomatedReplyForScheduledItem(input: {
       detail.replies.find((reply) => !reply.sentAt) ??
       (await generateDraftReplyForLead(userId, lead.id, {
         store,
+        now,
         deadlineAt,
       }));
     if (now().getTime() >= deadlineAt) {

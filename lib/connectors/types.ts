@@ -31,6 +31,14 @@ export type ConnectorSearchInput = {
   cursor?: string;
   /** Required by providers that act on behalf of a user (Threads). */
   accessToken?: string;
+  /**
+   * Explicit per-user session cookie. Used only by servers that already
+   * decrypted the owner's saved cookie; connectors never fall back to env
+   * cookies when this is required.
+   */
+  cookie?: string;
+  /** Server-verified owner authorization for owner-only connectors. */
+  ownerAuthorized?: boolean;
   /** Absolute epoch-ms deadline shared by multi-step connector requests. */
   deadlineAt?: number;
 };

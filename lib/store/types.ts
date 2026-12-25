@@ -24,6 +24,7 @@ import type {
   SearchScheduleRunStatus,
   SearchScheduleRunTrigger,
   SearchStatus,
+  ThreadsHomeFeedCookie,
   User,
   UserLearningProfile,
 } from "@/lib/domain";
@@ -165,6 +166,16 @@ export interface DataStore {
     status: ConnectionStatus,
   ): Promise<void>;
   deleteConnection(userId: string, provider: "threads"): Promise<void>;
+
+  /** Encrypted owner-only Threads session cookie for home-feed scraping. */
+  getThreadsHomeFeedCookie(
+    userId: string,
+  ): Promise<ThreadsHomeFeedCookie | null>;
+  saveThreadsHomeFeedCookie(input: {
+    userId: string;
+    cookieEncrypted: string;
+  }): Promise<ThreadsHomeFeedCookie>;
+  deleteThreadsHomeFeedCookie(userId: string): Promise<void>;
 
   createSearchHistory(
     input: CreateSearchHistoryInput,

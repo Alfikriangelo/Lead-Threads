@@ -5,6 +5,7 @@ import { recordMetric } from "@/lib/observability";
 import {
   balancePlanCriteriaLanguages,
   balancePlanLanguages,
+  isBuyerIntentQuery,
   normalizeRawSearchPlan,
   planSearchWithRules,
   rotateQueriesDeterministically,
@@ -58,9 +59,12 @@ export async function planSearch(
       providerErrorMaxAttempts: 1,
       ...options.groqDeps,
     });
+    const rulesPlan = planSearchWithRules(plannerInput);
     const plan = normalizeRawSearchPlan(raw, {
       maxQueries: input.maxQueries,
       keywords: input.keywords,
+      language,
+      genericQueries: rulesPlan.queries.filter(isBuyerIntentQuery),
     });
     if (!plan) {
       throw new AiError(
@@ -68,7 +72,6 @@ export async function planSearch(
         "The AI returned a search plan in an unexpected format. Please try again.",
       );
     }
-    const rulesPlan = planSearchWithRules(plannerInput);
     const balancedPlan = balancePlanCriteriaLanguages(
       topUpBuyerPlanQueries(
         balancePlanLanguages(

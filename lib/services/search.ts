@@ -12,6 +12,7 @@ import {
 import type {
   ConnectorDiagnostic,
   ConnectorPost,
+  ConnectorSearchResult,
 } from "@/lib/connectors/types";
 import { decryptSecret } from "@/lib/crypto";
 import {
@@ -59,6 +60,7 @@ import {
   type ImmediateAutomationContext,
   type ScheduledAutomationOptions,
 } from "./automation-reply";
+import { loadThreadsHomeFeedCookieForSearch } from "./threads-home-feed";
 
 export type SearchOutcome = {
   history: SearchHistoryRecord;
@@ -958,6 +960,8 @@ export type RunSearchOptions = {
   store?: DataStore;
   /** Connector override for tests and scheduled runs. */
   connector?: AuthorizedDataConnector;
+  /** Public Threads connector used alongside the owner home-feed source. */
+  publicConnector?: AuthorizedDataConnector;
   /** Marks the search as created by the hourly automation schedule. */
   scheduled?: boolean;
   /** Deterministic seed (e.g. current hour) for rotating planner queries. */
@@ -973,6 +977,10 @@ export async function runSearch(
 ): Promise<SearchOutcome> {
   const store = options.store ?? (await getStore());
   const connector = options.connector ?? getConnector(input.source);
+  const isHomeFeedSource = input.source === "threads_home_feed";
+  const publicConnector = isHomeFeedSource
+    ? options.publicConnector ?? getConnector("ckelepel_threads")
+    : null;
 
   const parameters: SearchParameters = {
     keywords: input.keywords,
@@ -1010,6 +1018,28 @@ export async function runSearch(
       errorCode: code,
       completedAt,
     });
+
+  let homeFeedCookie: string | undefined;
+  if (isHomeFeedSource) {
+    try {
+      homeFeedCookie = (
+        await loadThreadsHomeFeedCookieForSearch({ userId, store })
+      ).cookie;
+    } catch (error) {
+      const status: SearchStatus =
+        error instanceof ConnectorError && error.code === "rate_limited"
+          ? "rate_limited"
+          : "failed";
+      await recordHistory(
+        status,
+        0,
+        errorMessage(error, "Threads home feed is not available."),
+        errorCode(error),
+      );
+      recordMetric(`search_status_${status}_total`);
+      throw error;
+    }
+  }
 
   if (input.source === "threads" && !isThreadsConfigured()) {
     const message =
@@ -1126,7 +1156,11 @@ export async function runSearch(
   // Fetch a larger candidate pool than the requested result limit so seen and
   // learned-suppressed posts can be skipped without leaving the search short.
   const candidateLimit = getSearchCandidateLimit(input.limit);
-  let connectorResult;
+  type SourceTaggedPost = ConnectorPost & { originSource: SearchSource };
+  type SourceTaggedResult = Omit<ConnectorSearchResult, "posts"> & {
+    posts: SourceTaggedPost[];
+  };
+  let connectorResult: SourceTaggedResult;
   try {
     if (
       options.deadlineAt !== undefined &&
@@ -1137,16 +1171,124 @@ export async function runSearch(
         "The search ran out of time. It will continue on the next run.",
       );
     }
-    connectorResult = await connector.search({
+    const baseInput = {
       keywords: effectiveKeywords,
       limit: candidateLimit,
       dateFrom: input.dateFrom,
       dateTo: input.dateTo,
       language: input.language,
       cursor: input.cursor,
-      accessToken,
       deadlineAt: options.deadlineAt,
-    });
+    };
+    if (isHomeFeedSource && publicConnector) {
+      // Home feed supplements public Threads search: always attempt both and
+      // merge per-post origin sources instead of replacing public search.
+      const [publicSettled, homeSettled] = await Promise.allSettled([
+        publicConnector.search({
+          ...baseInput,
+          cookie: homeFeedCookie,
+        }),
+        connector.search({
+          ...baseInput,
+          cookie: homeFeedCookie,
+          ownerAuthorized: true,
+        }),
+      ]);
+      const publicResult =
+        publicSettled.status === "fulfilled" ? publicSettled.value : null;
+      const homeResult =
+        homeSettled.status === "fulfilled" ? homeSettled.value : null;
+      if (!publicResult && !homeResult) {
+        throw homeSettled.status === "rejected"
+          ? homeSettled.reason
+          : publicSettled.status === "rejected"
+            ? publicSettled.reason
+            : new ConnectorError(
+                "provider_error",
+                "The search could not be completed.",
+              );
+      }
+
+      const notes: string[] = [];
+      const diagnostics: ConnectorDiagnostic[] = [];
+      if (!publicResult) {
+        notes.push(
+          `Public Threads search was unavailable: ${errorMessage(
+            publicSettled.status === "rejected"
+              ? publicSettled.reason
+              : null,
+            "The public search could not be completed.",
+          )}`,
+        );
+      } else {
+        if (publicResult.note) notes.push(publicResult.note);
+        diagnostics.push(...(publicResult.diagnostics ?? []));
+      }
+      if (!homeResult) {
+        notes.push(
+          `Home-feed posts were skipped: ${errorMessage(
+            homeSettled.status === "rejected" ? homeSettled.reason : null,
+            "The home feed could not be loaded.",
+          )}`,
+        );
+      } else {
+        if (homeResult.note) notes.push(homeResult.note);
+        diagnostics.push(...(homeResult.diagnostics ?? []));
+      }
+
+      const tagPosts = (
+        result: ConnectorSearchResult | null,
+        source: SearchSource,
+      ): SourceTaggedPost[] =>
+        result
+          ? sortByPublishedAtDesc(result.posts, (post) => post.publishedAt).map(
+              (post) => ({ ...post, originSource: source }),
+            )
+          : [];
+      // Public results come first so a post returned by both sources keeps the
+      // verified public origin and only one stored identity.
+      const publicOriginSource: SearchSource =
+        publicConnector.source === "threads" ? "threads" : "ckelepel_threads";
+      const publicPosts = tagPosts(publicResult, publicOriginSource);
+      const homePosts = tagPosts(homeResult, "threads_home_feed");
+      const mergedSeen = new Set<string>();
+      const merged: SourceTaggedPost[] = [];
+      let duplicates = 0;
+      for (const post of [...publicPosts, ...homePosts]) {
+        if (mergedSeen.has(post.externalPostId)) {
+          duplicates += 1;
+          continue;
+        }
+        mergedSeen.add(post.externalPostId);
+        merged.push(post);
+      }
+      if (duplicates > 0) {
+        const message = `Merged ${duplicates} duplicate record${
+          duplicates === 1 ? "" : "s"
+        } across public Threads search and the home feed.`;
+        notes.push(message);
+        diagnostics.push({ code: "duplicate_record", message });
+      }
+      connectorResult = {
+        posts: sortByPublishedAtDesc(merged, (post) => post.publishedAt),
+        hasMore: Boolean(publicResult?.hasMore || homeResult?.hasMore),
+        note: notes.length > 0 ? notes.join(" ") : undefined,
+        diagnostics:
+          diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
+      };
+    } else {
+      const result = await connector.search({
+        ...baseInput,
+        accessToken,
+      });
+      connectorResult = {
+        ...result,
+        posts: result.posts.map((post) => ({
+          ...post,
+          originSource: input.source,
+        })),
+      };
+    }
   } catch (error) {
     const status: SearchStatus =
       error instanceof ConnectorError && error.code === "rate_limited"
@@ -1177,11 +1319,33 @@ export async function runSearch(
       batchSeen.add(post.externalPostId);
       return true;
     });
-    const previouslySeen = await store.findSeenExternalPostIds(
-      userId,
-      input.source,
-      uniqueSourcePosts.map((post) => post.externalPostId),
+    const uniqueExternalIds = uniqueSourcePosts.map(
+      (post) => post.externalPostId,
     );
+    let previouslySeen: Set<string>;
+    if (isHomeFeedSource) {
+      // Cross-source dedupe: a post seen under public Threads search (either
+      // the live scraper or the Meta keyword API) or the home feed must not
+      // reappear under another source.
+      const seenSourceSets = await Promise.all(
+        (
+          [
+            "ckelepel_threads",
+            "threads",
+            "threads_home_feed",
+          ] as const satisfies readonly SearchSource[]
+        ).map((source) =>
+          store.findSeenExternalPostIds(userId, source, uniqueExternalIds),
+        ),
+      );
+      previouslySeen = new Set(seenSourceSets.flatMap((set) => [...set]));
+    } else {
+      previouslySeen = await store.findSeenExternalPostIds(
+        userId,
+        input.source,
+        uniqueExternalIds,
+      );
+    }
     const freshSourcePosts = uniqueSourcePosts.filter(
       (post) => !previouslySeen.has(post.externalPostId),
     );
@@ -1220,7 +1384,7 @@ export async function runSearch(
       const sourcePost = sourcePosts[index];
       const savedPost = await store.upsertPost({
         userId,
-        source: input.source,
+        source: sourcePost.originSource,
         externalPostId: sourcePost.externalPostId,
         authorIdentifier: sourcePost.authorIdentifier,
         content: sourcePost.content,

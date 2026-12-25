@@ -186,6 +186,12 @@ export async function resolveThreadsReplyTargetId(
   },
   deps: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<string> {
+  if (input.source === "threads_home_feed") {
+    throw new ConnectorError(
+      "provider_error",
+      "Threads home-feed reply-target resolution is not verified yet, so this reply was not sent automatically. Copy the reply and post it yourself.",
+    );
+  }
   if (input.source !== "ckelepel_threads") return input.externalPostId;
 
   const target = threadsPostTargetFromPermalink(input.permalink);

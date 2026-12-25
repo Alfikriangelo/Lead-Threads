@@ -450,6 +450,23 @@ export const profileSchema = z.object({
 
 export const signOutSchema = z.object({});
 
+/** Owner-only Threads session cookie paste payload. Never echoed back. */
+export const threadsHomeFeedCookieSchema = z
+  .object({
+    cookie: z
+      .string()
+      .trim()
+      .min(8, "Paste the full Threads session cookie.")
+      .max(20_000, "Keep the cookie under 20,000 characters.")
+      .refine((value) => !/[\r\n\u0000-\u001f\u007f]/.test(value), {
+        message: "The cookie contains invalid characters.",
+      })
+      .refine((value) => value.includes("="), {
+        message: "Paste the cookie in name=value format.",
+      }),
+  })
+  .strict();
+
 export function firstIssue(error: z.ZodError): string {
   return error.issues[0]?.message ?? "Please check the form and try again.";
 }

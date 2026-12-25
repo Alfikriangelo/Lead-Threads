@@ -491,6 +491,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
               limit: fetchLimit,
               expand: true,
               strict,
+              ...(input.cookie ? { cookie: input.cookie } : {}),
             }),
           ),
           new Promise<never>((_, reject) => {

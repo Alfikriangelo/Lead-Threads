@@ -71,6 +71,120 @@ export function isBuyerIntentQuery(query: string): boolean {
   return BUYER_QUERY_INTENT_PATTERN.test(cleaned);
 }
 
+/** Deterministic generic buyer phrasings used when AI plans omit them. */
+export const DEFAULT_GENERIC_BUYER_QUERIES = [
+  "butuh website",
+  "need a website",
+  "bikinin website",
+  "looking for web developer",
+  "butuh jasa website",
+  "need a web app",
+  "cari jasa website",
+  "website developer needed",
+] as const;
+
+function sameQuery(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+function prepareGenericCandidates(
+  candidates: readonly string[],
+  language: SearchPostLanguage,
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const cleaned = cleanPhrase(candidate);
+    if (!cleaned || !isBuyerIntentQuery(cleaned)) continue;
+    if (language === "id" && !hasIndonesianQuery(cleaned)) continue;
+    if (language === "en" && hasIndonesianQuery(cleaned)) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+function selectGenericTargets(
+  candidates: readonly string[],
+  limit: number,
+  language: SearchPostLanguage,
+): string[] {
+  if (candidates.length === 0) return [];
+  if (language === "id" || language === "en") return candidates.slice(0, 1);
+  const reserve = limit >= 6 ? 2 : 1;
+  const firstIndonesian = candidates.find(hasIndonesianQuery);
+  const firstEnglish = candidates.find((query) => !hasIndonesianQuery(query));
+  const targets: string[] = [];
+  const push = (value: string | undefined) => {
+    if (!value) return;
+    if (targets.some((existing) => sameQuery(existing, value))) return;
+    targets.push(value);
+  };
+  if (reserve >= 2) {
+    push(firstIndonesian);
+    push(firstEnglish);
+  } else {
+    push(firstIndonesian ?? firstEnglish);
+  }
+  for (const candidate of candidates) {
+    if (targets.length >= reserve) break;
+    push(candidate);
+  }
+  return targets.slice(0, reserve);
+}
+
+/**
+ * Guarantees generic buyer-intent queries keep a slot inside the query limit.
+ * When the plan is full, the last non-reserved query is replaced so the AI's
+ * wording stays first while generic discovery coverage is never crowded out.
+ */
+export function ensureGenericBuyerQueries(
+  queries: readonly string[],
+  rawCandidates: readonly string[],
+  limit: number,
+  language: SearchPostLanguage = "all",
+): string[] {
+  const safeLimit = Math.max(1, Math.floor(limit));
+  const result = queries.slice(0, safeLimit);
+  const candidates = prepareGenericCandidates(rawCandidates, language);
+  if (candidates.length === 0) return [...result];
+  // If the plan already contains any generic buyer phrasing, let the AI's own
+  // wording survive instead of forcing additional replacements.
+  if (result.some((query) => candidates.some((candidate) => sameQuery(candidate, query)))) {
+    return [...result];
+  }
+  const targets = selectGenericTargets(candidates, safeLimit, language);
+  if (targets.length === 0) return [...result];
+  const missing = targets.filter(
+    (target) => !result.some((query) => sameQuery(query, target)),
+  );
+  if (missing.length === 0) return [...result];
+  let changed = false;
+  for (const target of missing) {
+    if (result.some((query) => sameQuery(query, target))) continue;
+    if (result.length < safeLimit) {
+      result.push(target);
+      changed = true;
+      continue;
+    }
+    let replaceIndex = -1;
+    for (let index = result.length - 1; index >= 0; index -= 1) {
+      if (!targets.some((reserved) => sameQuery(reserved, result[index]))) {
+        replaceIndex = index;
+        break;
+      }
+    }
+    if (replaceIndex >= 0) {
+      result[replaceIndex] = target;
+      changed = true;
+    }
+  }
+  return changed ? result : [...result];
+}
+
 const STOP_WORDS = new Set([
   "saya",
   "aku",
@@ -1032,7 +1146,13 @@ export type RawSearchPlan = {
  */
 export function normalizeRawSearchPlan(
   raw: RawSearchPlan,
-  options: { maxQueries: number; keywords?: readonly string[] },
+  options: {
+    maxQueries: number;
+    keywords?: readonly string[];
+    language?: SearchPostLanguage;
+    /** Rules-plan queries used as the generic buyer-intent safety net. */
+    genericQueries?: readonly string[];
+  },
 ): SearchPlan | null {
   const maxQueries = Math.max(1, Math.floor(options.maxQueries));
   const rawQueries = Array.isArray(raw.queries)
@@ -1056,8 +1176,18 @@ export function normalizeRawSearchPlan(
     ? rawQueries.filter(isBuyerIntentQuery)
     : rawQueries;
   const leading = cleanKeywords(options.keywords ?? [], maxQueries);
-  const queries = cleanQueries(usableRawQueries, maxQueries, leading);
+  let queries = cleanQueries(usableRawQueries, maxQueries, leading);
   if (queries.length === 0) return null;
+  if (buyerPlan && queries.length >= maxQueries) {
+    queries = ensureGenericBuyerQueries(
+      queries,
+      options.genericQueries && options.genericQueries.length > 0
+        ? options.genericQueries
+        : DEFAULT_GENERIC_BUYER_QUERIES,
+      maxQueries,
+      options.language ?? "all",
+    );
+  }
   const includeKeywords = Array.isArray(criteriaRaw.include_keywords)
     ? cleanKeywords(
         criteriaRaw.include_keywords.filter(
@@ -1111,6 +1241,18 @@ export function balancePlanLanguages(
   const queries = plan.queries.slice(0, limit);
   if (queries.length === 0) return plan;
   const buyerPlan = isBuyerIntentPlan(plan);
+  const genericCandidates = buyerPlan
+    ? rulesPlan.queries.filter(isBuyerIntentQuery)
+    : [];
+  const finalizeQueries = (nextQueries: string[]): string[] =>
+    buyerPlan
+      ? ensureGenericBuyerQueries(
+          nextQueries,
+          genericCandidates,
+          limit,
+          language,
+        )
+      : nextQueries;
 
   if (language === "id" || language === "en") {
     const matchesLanguage =
@@ -1150,7 +1292,7 @@ export function balancePlanLanguages(
       }
     }
     return enforced.length > 0
-      ? { ...plan, queries: enforced.slice(0, limit) }
+      ? { ...plan, queries: finalizeQueries(enforced.slice(0, limit)) }
       : plan;
   }
 
@@ -1161,16 +1303,32 @@ export function balancePlanLanguages(
     const wantsIndonesian = isLikelyIndonesianGoal(goal);
     if (wantsIndonesian && !hasIndonesian) {
       const replacement = rulesPlan.queries.find(hasIndonesianQuery);
-      if (replacement) return { ...plan, queries: [replacement] };
+      if (replacement) {
+        return {
+          ...plan,
+          queries: finalizeQueries([replacement]),
+        };
+      }
     } else if (!wantsIndonesian && hasIndonesian) {
       const replacement = rulesPlan.queries.find(
         (query) => !hasIndonesianQuery(query),
       );
-      if (replacement) return { ...plan, queries: [replacement] };
+      if (replacement) {
+        return {
+          ...plan,
+          queries: finalizeQueries([replacement]),
+        };
+      }
     }
-    return plan;
+    return buyerPlan
+      ? { ...plan, queries: finalizeQueries(queries) }
+      : plan;
   }
-  if (hasIndonesian && hasEnglish) return plan;
+  if (hasIndonesian && hasEnglish) {
+    return buyerPlan
+      ? { ...plan, queries: finalizeQueries(queries) }
+      : plan;
+  }
 
   const missingIndonesian = !hasIndonesian;
   const extras = rulesPlan.queries.filter(
@@ -1203,7 +1361,11 @@ export function balancePlanLanguages(
     }
     added += 1;
   }
-  return added > 0 ? { ...plan, queries: balanced } : plan;
+  return added > 0
+    ? { ...plan, queries: finalizeQueries(balanced) }
+    : buyerPlan
+      ? { ...plan, queries: finalizeQueries(queries) }
+      : plan;
 }
 
 /**
@@ -1221,7 +1383,6 @@ export function topUpBuyerPlanQueries(
   if (!isBuyerIntentPlan(plan)) return plan;
   const limit = Math.max(1, Math.floor(maxQueries));
   const queries = plan.queries.slice(0, limit);
-  if (queries.length >= limit) return plan;
   const seen = new Set(queries.map((query) => query.trim().toLowerCase()));
   const matchesLanguage = (query: string) =>
     language === "id"
@@ -1239,7 +1400,15 @@ export function topUpBuyerPlanQueries(
     queries.push(query);
     added += 1;
   }
-  return added > 0 ? { ...plan, queries } : plan;
+  const finalQueries = ensureGenericBuyerQueries(
+    queries,
+    rulesPlan.queries.filter(isBuyerIntentQuery),
+    limit,
+    language,
+  );
+  const changed =
+    added > 0 || finalQueries.some((query, index) => query !== queries[index]);
+  return changed ? { ...plan, queries: finalQueries } : plan;
 }
 
 /**
