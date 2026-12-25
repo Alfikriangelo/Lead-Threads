@@ -13,7 +13,10 @@ import {
 } from "@/lib/connectors/types";
 import { encryptSecret } from "@/lib/crypto";
 import type { DataSource, SearchSchedule } from "@/lib/domain";
-import { runScheduledSearches } from "@/lib/services/scheduler";
+import {
+  runScheduledSearches,
+  runSearchSchedule,
+} from "@/lib/services/scheduler";
 import { DemoStore } from "@/lib/store/demo-store";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 
@@ -236,6 +239,20 @@ describe("hourly search scheduler", () => {
     assert.equal(schedule?.lastFetchedCount, 3);
     assert.equal(schedule?.lastRepliedCount, 2);
     assert.equal(schedule?.lastRunAt, currentTime);
+
+    const runsAfterFirst = await store.listSearchScheduleRuns(userId);
+    assert.equal(runsAfterFirst.length, 1);
+    assert.equal(runsAfterFirst[0].trigger, "hourly");
+    assert.equal(runsAfterFirst[0].status, "success");
+    assert.equal(runsAfterFirst[0].startedAt, currentTime);
+    assert.equal(runsAfterFirst[0].finishedAt, currentTime);
+    assert.equal(runsAfterFirst[0].fetchedCount, 3);
+    assert.equal(runsAfterFirst[0].leadsSavedCount, 3);
+    assert.equal(runsAfterFirst[0].repliedCount, 2);
+    assert.equal(runsAfterFirst[0].analysisPending, false);
+    assert.equal(runsAfterFirst[0].searchHistoryId, firstHistory.id);
+    assert.deepEqual(runsAfterFirst[0].keywords, ["website"]);
+    assert.equal(runsAfterFirst[0].errorMessage, null);
 
     // Next hour: the same posts are skipped as already seen, and the third
     // eligible lead is sent without double-sending the first two.
@@ -521,5 +538,44 @@ describe("hourly search scheduler", () => {
       historiesAfterRepeat[1].parameters.plan?.queries,
       "hourly scheduled goal searches rotate query variations deterministically",
     );
+  });
+
+  it("records a manual run separately from the hourly sweep and keeps its timestamps", async () => {
+    const store = new DemoStore();
+    const userId = "sched-manual-user";
+    const schedule = scheduleFor(userId, {
+      goal: "Find website buyers",
+      keywords: [],
+      source: "ckelepel_threads",
+      limit: 2,
+      autoReply: false,
+    });
+    await store.saveSearchSchedule(schedule);
+    const connector = new PoolConnector(
+      connectorPosts(2),
+      "ckelepel_threads",
+    );
+
+    const result = await runSearchSchedule(schedule, {
+      store,
+      connector,
+      now: () => new Date("2026-12-25T13:15:00.000Z"),
+      budgetMs: 30_000,
+      trigger: "manual",
+    });
+
+    assert.equal(result.status, "success", result.errorMessage);
+    assert.equal(result.fetchedCount, 2);
+    const runs = await store.listSearchScheduleRuns(userId);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].trigger, "manual");
+    assert.equal(runs[0].status, "success");
+    assert.equal(runs[0].goal, "Find website buyers");
+    assert.equal(runs[0].autoReply, false);
+    assert.equal(runs[0].startedAt, "2026-12-25T13:15:00.000Z");
+    assert.equal(runs[0].finishedAt, "2026-12-25T13:15:00.000Z");
+    assert.equal(runs[0].fetchedCount, 2);
+    assert.equal(runs[0].leadsSavedCount, 2);
+    assert.ok(runs[0].searchHistoryId);
   });
 });

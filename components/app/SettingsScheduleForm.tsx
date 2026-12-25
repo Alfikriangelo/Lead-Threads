@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { apiRequest } from "@/lib/client";
@@ -11,7 +12,7 @@ import {
   type SearchSource,
 } from "@/lib/domain";
 import { formatDateTime } from "@/lib/format";
-import { IconAlert, IconCheck, IconClock } from "./icons";
+import { IconAlert, IconArrowRight, IconCheck, IconClock } from "./icons";
 import {
   alertErrorClass,
   alertSuccessClass,
@@ -221,6 +222,13 @@ export default function SettingsScheduleForm({
         {saved.lastRunError ? (
           <p className="mt-1.5 text-warning">{saved.lastRunError}</p>
         ) : null}
+        <Link
+          href="/automation"
+          className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-accent underline-offset-4 hover:underline"
+        >
+          Open automation status and run history
+          <IconArrowRight className="h-3.5 w-3.5" />
+        </Link>
       </div>
 
       <label className="flex items-start gap-2.5 rounded-[14px] border border-line bg-surface p-3.5 text-sm text-ink">

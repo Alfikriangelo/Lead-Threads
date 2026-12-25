@@ -18,6 +18,7 @@ import type {
   SearchParameters,
   SearchResultItem,
   SearchSchedule,
+  SearchScheduleRun,
   SearchScheduleRunStatus,
   SearchStatus,
   User,
@@ -250,6 +251,13 @@ export interface DataStore {
   ): Promise<SearchSchedule | null>;
   /** Enabled schedules across all users for the hourly cron sweep. */
   listEnabledSearchSchedules(): Promise<SearchSchedule[]>;
+  createSearchScheduleRun(run: SearchScheduleRun): Promise<SearchScheduleRun>;
+  listSearchScheduleRuns(
+    userId: string,
+    limit?: number,
+    offset?: number,
+  ): Promise<SearchScheduleRun[]>;
+  countSearchScheduleRuns(userId: string): Promise<number>;
 
   createLead(
     userId: string,

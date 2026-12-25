@@ -7,6 +7,7 @@ import BrandMark from "@/components/BrandMark";
 import type { User } from "@/lib/domain";
 import { initialsFromName } from "@/lib/format";
 import {
+  IconBolt,
   IconClock,
   IconDashboard,
   IconLogOut,
@@ -32,6 +33,12 @@ const NAV_ITEMS: NavItem[] = [
     label: "Search History",
     shortLabel: "History",
     icon: IconClock,
+  },
+  {
+    href: "/automation",
+    label: "Automation",
+    shortLabel: "Auto",
+    icon: IconBolt,
   },
   { href: "/leads", label: "Leads", icon: IconTarget },
   { href: "/settings", label: "Settings", icon: IconSettings },
@@ -156,7 +163,7 @@ export function WorkspaceMobileBottomNav() {
       aria-label="Workspace"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-18px_rgba(11,14,34,0.35)] backdrop-blur lg:hidden"
     >
-      <ul className="grid grid-cols-5">
+      <ul className="grid grid-cols-6">
         {NAV_ITEMS.map((item) => {
           const active = isActivePath(pathname, item.href);
           const Icon = item.icon;
@@ -165,7 +172,7 @@ export function WorkspaceMobileBottomNav() {
               <Link
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-[0.6875rem] font-medium transition-colors ${
+                className={`flex min-h-14 flex-col items-center justify-center gap-1 px-0.5 py-2 text-[0.625rem] font-medium transition-colors ${
                   active ? "text-accent" : "text-muted hover:text-ink"
                 }`}
               >

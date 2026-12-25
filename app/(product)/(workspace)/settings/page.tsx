@@ -361,7 +361,8 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
           </section>
 
           <section
-            className={`${cardClass} ${cardPad}`}
+            id="hourly-automation"
+            className={`${cardClass} ${cardPad} scroll-mt-6`}
             aria-labelledby="settings-schedule-title"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">

@@ -4,11 +4,13 @@ import type {
   LeadCategory,
   LeadStatus,
   Priority,
+  SearchScheduleRunStatus,
   SearchStatus,
 } from "@/lib/domain";
 import { DATA_SOURCE_LABELS, SEARCH_STATUS_LABELS } from "@/lib/domain";
 import type { ConnectorStatusState } from "@/lib/connectors/types";
 import {
+  IconAlert,
   IconCheck,
   IconClock,
   IconLink,
@@ -155,6 +157,37 @@ export function SearchStatusBadge({ status }: { status: SearchStatus }) {
     <span className={`${badgeBase} ${tone}`}>
       {icon}
       {SEARCH_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+export function ScheduleRunStatusBadge({
+  status,
+}: {
+  status: SearchScheduleRunStatus;
+}) {
+  const tone =
+    status === "success"
+      ? "border-[#bfe3d2] bg-positive-soft text-positive"
+      : status === "partial"
+        ? "border-[#f0d49b] bg-warning-soft text-warning"
+        : "border-[#f2c6c1] bg-danger-soft text-danger";
+  const label =
+    status === "success"
+      ? "Succeeded"
+      : status === "partial"
+        ? "Finished with notes"
+        : "Failed";
+  return (
+    <span className={`${badgeBase} ${tone}`}>
+      {status === "success" ? (
+        <IconCheck className="h-3.5 w-3.5" />
+      ) : status === "partial" ? (
+        <IconClock className="h-3.5 w-3.5" />
+      ) : (
+        <IconAlert className="h-3.5 w-3.5" />
+      )}
+      {label}
     </span>
   );
 }

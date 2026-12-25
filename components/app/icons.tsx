@@ -165,6 +165,14 @@ export function IconClock(props: IconProps) {
   );
 }
 
+export function IconBolt(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2" />
+    </Svg>
+  );
+}
+
 export function IconShield(props: IconProps) {
   return (
     <Svg {...props}>

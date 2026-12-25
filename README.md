@@ -113,6 +113,11 @@ hardening, and the fail-closed third-party connector adapter).
   score is 75 or higher (High priority), up to the configured per-run cap.
   Lower-scoring leads are still saved for manual review. The last run
   timestamp, status, fetched/replied counts, and safe notes appear in Settings.
+  A dedicated Automation page in the sidebar shows the current schedule,
+  enabled/paused and waiting states, latest run, a Run now action, and the
+  complete recorded run history with start time, finish time, duration,
+  fetched posts, saved leads, auto-sent replies, notes, and links to the
+  matching search results.
 - **Settings.** Profile, data sources with live connector statuses and
   disconnect controls, hourly automation, AI provider status, feedback
   learning with a Retrain now button, privacy links, self-service workspace
@@ -141,6 +146,7 @@ Product pages (all require a signed-in session except auth pages):
 | `/dashboard` | Overview, stats, distributions, recent activity, source statuses, quick search |
 | `/search` | Goal search, optional topic keywords, source queries, filters, results, recent search history, manual import |
 | `/history` | Full search history with pagination and per-entry delete |
+| `/automation` | Hourly automation status, latest run, Run now, and paginated run history with timestamps and links to matching search results |
 | `/leads` | Saved lead list with filters, source filter, and pagination |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
 | `/settings` | Profile, data sources, hourly automation, AI status, privacy and deletion, session |
@@ -162,6 +168,7 @@ API routes (all JSON routes use the response envelope above):
 - `POST /api/import`
 - `PATCH /api/profile`
 - `GET/PUT /api/schedule` (per-user hourly automation configuration)
+- `POST /api/schedule/run` (signed-in user runs their saved hourly schedule once immediately)
 - `GET/POST /api/cron/learn`, `GET/POST /api/cron/schedule` (cron-secret protected)
 - `DELETE /api/workspace/data`
 - `GET /api/data-sources`, `POST /api/data-sources/[source]/disconnect`
@@ -285,6 +292,8 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261224000006_feedback_learning.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261225000001_search_schedules.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261225000002_search_schedule_runs.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -316,11 +325,14 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    `lead_analysis.feedback_updated_at` and the `user_learning_profiles` table
    with RLS. The ninth migration adds `search_schedules` for the per-user
    hourly automation configuration and last-run summary, with RLS and an
-   `updated_at` trigger. Preserve all migrations; do not replace them.
-   Existing deployments must apply the third through ninth migrations before
-   using search history details, per-post analysis states, goal filtering,
-   reply send tracking, cross-search result deduplication, feedback learning,
-   and hourly automation.
+   `updated_at` trigger. The tenth migration adds `search_schedule_runs` for
+   the Automation page history, with RLS, a user/start-time index, and a
+   nullable link to `search_history` that is cleared when a history entry is
+   deleted. Preserve all migrations; do not replace them. Existing deployments
+   must apply the third through tenth migrations before using search history
+   details, per-post analysis states, goal filtering, reply send tracking,
+   cross-search result deduplication, feedback learning, hourly automation,
+   and Automation run history.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
    `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
    confirmation and recovery links through `/api/auth/confirm`.
@@ -591,11 +603,25 @@ iterates enabled schedules:
   run is marked `partial` with a safe note.
 - **Run summary.** Each run stores `last_run_at`, `last_run_status`
   (`success`, `partial`, or `failed`), `last_run_error`, `last_fetched_count`,
-  and `last_replied_count`, shown in Settings.
+  and `last_replied_count`, shown in Settings and on the sidebar Automation
+  page. It also inserts one `search_schedule_runs` row with the trigger
+  (`hourly` or `manual`), goal/keywords snapshot, start and finish timestamps,
+  fetched/leads-saved/replied counts, analysis-pending flag, safe error note,
+  and the linked search history entry when one was created. Run history is
+  paginated on `/automation` and removed by Delete workspace data.
+- **Manual run.** `POST /api/schedule/run` runs the signed-in user's saved
+  schedule immediately with trigger `manual`. It uses the same search,
+  analysis, lead saving, and optional auto-send rules as the hourly sweep and
+  records its result in the same history.
 
 Auto-send cannot be used with manual imports, and unreachable or legacy
 demo-sourced posts are skipped. If a run runs out of time while sending, the
 remaining eligible leads are retried on the next hourly run.
+
+The GitHub Actions workflow checks that the repository secret `CRON_SECRET`
+exists before calling the endpoints, and uses `curl --fail-with-body` so a
+missing or mismatched secret or a failed trigger makes the workflow run fail
+visibly instead of silently returning 401.
 
 ### Threads setup
 
@@ -908,12 +934,17 @@ credentials and the latest migrations.
   `reply_suggestions.sent_at` and `remote_reply_id`. The eighth migration
   `20261224000006_feedback_learning.sql` must be applied before scheduled
   learning and the ninth `20261225000001_search_schedules.sql` before hourly
-  automation.
+  automation. The tenth migration
+  `20261225000002_search_schedule_runs.sql` must be applied before the
+  Automation page and run history are used.
 - Replies are never sent automatically unless the user enables auto-send in
   the hourly scheduler. Manual Send needs the optional Meta Threads API
   enabled, a connected Threads account with `threads_content_publish`, and a
   live Threads post with a numeric ID. Demo and manual posts must be replied
   to by hand. The hourly scheduler runs through GitHub Actions (not Vercel
-  cron) and needs `CRON_SECRET` plus, in Supabase mode, `SUPABASE_SECRET_KEY`.
+  cron) and needs the repository secret `CRON_SECRET` set to the same value as
+  the production deployment, plus, in Supabase mode, `SUPABASE_SECRET_KEY`.
   The ninth migration `20261225000001_search_schedules.sql` must be applied
-  before using hourly automation.
+  before using hourly automation and the tenth
+  `20261225000002_search_schedule_runs.sql` before opening the Automation
+  page.

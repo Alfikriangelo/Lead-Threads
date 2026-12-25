@@ -6,6 +6,7 @@ import {
   isAnalysisStatus,
   isPostIntent,
   isScheduleRunStatus,
+  isScheduleRunTrigger,
   isSearchPostLanguage,
   isSearchSource,
   type AnalysisStatus,
@@ -16,6 +17,7 @@ import {
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
   type SearchSchedule,
+  type SearchScheduleRun,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -57,6 +59,7 @@ export type DemoDatabase = {
   replies: ReplySuggestionRecord[];
   learningProfiles: UserLearningProfile[];
   searchSchedules: SearchSchedule[];
+  searchScheduleRuns: SearchScheduleRun[];
 };
 
 export function emptyDemoDatabase(): DemoDatabase {
@@ -73,6 +76,7 @@ export function emptyDemoDatabase(): DemoDatabase {
     replies: [],
     learningProfiles: [],
     searchSchedules: [],
+    searchScheduleRuns: [],
   };
 }
 
@@ -292,6 +296,59 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
             (item.goal.length > 0 || item.keywords.length > 0),
         )
     : [];
+  const searchScheduleRuns: SearchScheduleRun[] = Array.isArray(
+    value.searchScheduleRuns,
+  )
+    ? (value.searchScheduleRuns as unknown[])
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === "object",
+        )
+        .map((item) => {
+          const count = (raw: unknown) =>
+            typeof raw === "number" && Number.isFinite(raw)
+              ? Math.max(0, Math.floor(raw))
+              : 0;
+          const startedAt =
+            typeof item.startedAt === "string" ? item.startedAt : "";
+          const finishedAt =
+            typeof item.finishedAt === "string" ? item.finishedAt : startedAt;
+          return {
+            id: typeof item.id === "string" ? item.id : "",
+            userId: typeof item.userId === "string" ? item.userId : "",
+            trigger: isScheduleRunTrigger(item.trigger)
+              ? item.trigger
+              : "hourly",
+            status: isScheduleRunStatus(item.status) ? item.status : "failed",
+            goal: typeof item.goal === "string" ? item.goal : "",
+            keywords: Array.isArray(item.keywords)
+              ? item.keywords.filter(
+                  (keyword): keyword is string => typeof keyword === "string",
+                )
+              : [],
+            source: isSearchSource(item.source)
+              ? item.source
+              : "ckelepel_threads",
+            autoReply: item.autoReply === true,
+            startedAt,
+            finishedAt: finishedAt || startedAt,
+            fetchedCount: count(item.fetchedCount),
+            leadsSavedCount: count(item.leadsSavedCount),
+            repliedCount: count(item.repliedCount),
+            analysisPending: item.analysisPending === true,
+            searchHistoryId:
+              typeof item.searchHistoryId === "string" &&
+              item.searchHistoryId
+                ? item.searchHistoryId
+                : null,
+            errorMessage:
+              typeof item.errorMessage === "string" && item.errorMessage
+                ? item.errorMessage
+                : null,
+          };
+        })
+        .filter((item) => item.id.length > 0 && item.userId.length > 0)
+    : [];
   return {
     version: 1,
     users: Array.isArray(value.users) ? value.users : [],
@@ -307,6 +364,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     replies,
     learningProfiles,
     searchSchedules,
+    searchScheduleRuns,
   };
 }
 

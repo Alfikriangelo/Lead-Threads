@@ -22,6 +22,7 @@ import {
   type SearchParameters,
   type SearchResultItem,
   type SearchSchedule,
+  type SearchScheduleRun,
   type SearchStatus,
   type User,
   type UserLearningProfile,
@@ -219,6 +220,29 @@ function mapSearchSchedule(row: Row): SearchSchedule {
     lastRepliedCount: Math.max(0, asNumber(row.last_replied_count)),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapSearchScheduleRun(row: Row): SearchScheduleRun {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    trigger: row.trigger === "manual" ? "manual" : "hourly",
+    status: isScheduleRunStatus(row.status) ? row.status : "failed",
+    goal: asString(row.goal),
+    keywords: Array.isArray(row.keywords)
+      ? row.keywords.filter((item): item is string => typeof item === "string")
+      : [],
+    source: isSearchSource(row.source) ? row.source : "ckelepel_threads",
+    autoReply: asBoolean(row.auto_reply),
+    startedAt: asString(row.started_at),
+    finishedAt: asString(row.finished_at),
+    fetchedCount: Math.max(0, asNumber(row.fetched_count)),
+    leadsSavedCount: Math.max(0, asNumber(row.leads_saved_count)),
+    repliedCount: Math.max(0, asNumber(row.replied_count)),
+    analysisPending: asBoolean(row.analysis_pending),
+    searchHistoryId: asNullableString(row.search_history_id),
+    errorMessage: asNullableString(row.error_message),
   };
 }
 
@@ -1057,6 +1081,63 @@ export class SupabaseStore implements DataStore {
     return asRows(data).map(mapSearchSchedule);
   }
 
+  async createSearchScheduleRun(
+    run: SearchScheduleRun,
+  ): Promise<SearchScheduleRun> {
+    const { data, error } = await this.supabase
+      .from("search_schedule_runs")
+      .insert({
+        id: run.id,
+        user_id: run.userId,
+        trigger: run.trigger,
+        status: run.status,
+        goal: run.goal,
+        keywords: run.keywords,
+        source: run.source,
+        auto_reply: run.autoReply,
+        started_at: run.startedAt,
+        finished_at: run.finishedAt,
+        fetched_count: run.fetchedCount,
+        leads_saved_count: run.leadsSavedCount,
+        replied_count: run.repliedCount,
+        analysis_pending: run.analysisPending,
+        search_history_id: run.searchHistoryId,
+        error_message: run.errorMessage,
+      })
+      .select("*")
+      .single();
+    if (error) fail("Could not save automation run", error);
+    return mapSearchScheduleRun(asRow(data));
+  }
+
+  async listSearchScheduleRuns(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<SearchScheduleRun[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const start = Math.max(0, Math.floor(offset));
+    const { data, error } = await this.supabase
+      .from("search_schedule_runs")
+      .select("*")
+      .eq("user_id", userId)
+      .order("started_at", { ascending: false })
+      .order("finished_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(start, start + safeLimit - 1);
+    if (error) fail("Could not load automation history", error);
+    return asRows(data).map(mapSearchScheduleRun);
+  }
+
+  async countSearchScheduleRuns(userId: string): Promise<number> {
+    const { count, error } = await this.supabase
+      .from("search_schedule_runs")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    if (error) fail("Could not count automation history", error);
+    return count ?? 0;
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -1248,6 +1329,7 @@ export class SupabaseStore implements DataStore {
       { table: "search_history", label: "search history" },
       { table: "connected_accounts", label: "connections" },
       { table: "user_learning_profiles", label: "learned preferences" },
+      { table: "search_schedule_runs", label: "automation history" },
       { table: "search_schedules", label: "search schedules" },
     ];
     for (const step of steps) {

@@ -15,6 +15,7 @@ import {
   type SearchHistoryRecord,
   type SearchResultItem,
   type SearchSchedule,
+  type SearchScheduleRun,
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
@@ -683,6 +684,47 @@ export class DemoStore implements DataStore {
     );
   }
 
+  async createSearchScheduleRun(
+    run: SearchScheduleRun,
+  ): Promise<SearchScheduleRun> {
+    return withDemoDb((db) => {
+      const normalized: SearchScheduleRun = {
+        ...run,
+        keywords: [...run.keywords],
+      };
+      db.searchScheduleRuns.push(normalized);
+      return structuredClone(normalized);
+    });
+  }
+
+  async listSearchScheduleRuns(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<SearchScheduleRun[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const start = Math.max(0, Math.floor(offset));
+    return withDemoDb((db) =>
+      db.searchScheduleRuns
+        .filter((item) => item.userId === userId)
+        .sort(
+          (a, b) =>
+            b.startedAt.localeCompare(a.startedAt) ||
+            b.finishedAt.localeCompare(a.finishedAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .slice(start, start + safeLimit)
+        .map((item) => structuredClone(item)),
+    );
+  }
+
+  async countSearchScheduleRuns(userId: string): Promise<number> {
+    return withDemoDb(
+      (db) =>
+        db.searchScheduleRuns.filter((item) => item.userId === userId).length,
+    );
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -887,6 +929,9 @@ export class DemoStore implements DataStore {
         (item) => item.userId !== userId,
       );
       db.searchSchedules = db.searchSchedules.filter(
+        (item) => item.userId !== userId,
+      );
+      db.searchScheduleRuns = db.searchScheduleRuns.filter(
         (item) => item.userId !== userId,
       );
     });

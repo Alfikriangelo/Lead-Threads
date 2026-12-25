@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import { ConnectorError } from "@/lib/connectors/types";
 import {
@@ -7,6 +8,7 @@ import {
   type SearchResultItem,
   type SearchSchedule,
   type SearchScheduleRunStatus,
+  type SearchScheduleRunTrigger,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { matchesSearchItemCriteria } from "@/lib/search-plan";
@@ -60,6 +62,8 @@ export type RunScheduleOptions = {
   connector?: AuthorizedDataConnector;
   now?: () => Date;
   budgetMs?: number;
+  /** Whether the execution came from the hourly sweep or a manual run. */
+  trigger?: SearchScheduleRunTrigger;
 };
 
 export type RunScheduledSearchesOptions = RunScheduleOptions & {
@@ -71,6 +75,7 @@ type ScheduleContext = {
   connector?: AuthorizedDataConnector;
   now: () => Date;
   scheduleBudgetMs: number;
+  trigger: SearchScheduleRunTrigger;
 };
 
 function safeErrorMessage(error: unknown, fallback: string): string {
@@ -84,6 +89,49 @@ function joinErrors(errors: string[]): string | null {
   const unique = [...new Set(errors.map((item) => item.trim()).filter(Boolean))];
   if (unique.length === 0) return null;
   return unique.join(" ").slice(0, 320);
+}
+
+/** Best-effort persistence of one automation run for the sidebar history page. */
+async function saveScheduleRun(
+  ctx: ScheduleContext,
+  schedule: Pick<
+    SearchSchedule,
+    "userId" | "goal" | "keywords" | "source" | "autoReply"
+  >,
+  input: {
+    status: SearchScheduleRunStatus;
+    startedAt: Date;
+    finishedAt: Date;
+    fetchedCount: number;
+    leadsSavedCount: number;
+    repliedCount: number;
+    analysisPending: boolean;
+    searchHistoryId: string | null;
+    errorMessage: string | null;
+  },
+): Promise<void> {
+  try {
+    await ctx.store.createSearchScheduleRun({
+      id: randomUUID(),
+      userId: schedule.userId,
+      trigger: ctx.trigger,
+      status: input.status,
+      goal: schedule.goal,
+      keywords: [...schedule.keywords],
+      source: schedule.source,
+      autoReply: schedule.autoReply,
+      startedAt: input.startedAt.toISOString(),
+      finishedAt: input.finishedAt.toISOString(),
+      fetchedCount: input.fetchedCount,
+      leadsSavedCount: input.leadsSavedCount,
+      repliedCount: input.repliedCount,
+      analysisPending: input.analysisPending,
+      searchHistoryId: input.searchHistoryId,
+      errorMessage: input.errorMessage,
+    });
+  } catch {
+    // Run history must never break the hourly sweep or auto-send state.
+  }
 }
 
 function isActiveHistory(history: SearchHistoryRecord): boolean {
@@ -393,6 +441,7 @@ async function runOneSchedule(
   let leadsSavedCount = 0;
   let repliedCount = 0;
   let analysisPending = false;
+  let searchHistoryId: string | null = null;
   const errors: string[] = [];
 
   try {
@@ -400,6 +449,7 @@ async function runOneSchedule(
     const active = histories.find(isActiveHistory);
 
     if (active) {
+      searchHistoryId = active.id;
       const analysisDeadline =
         deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
       const drained = await drainHistoryAnalysis(
@@ -423,6 +473,7 @@ async function runOneSchedule(
         rotationSeed,
       });
       fetchedCount = outcome.items.length;
+      searchHistoryId = outcome.history.id;
       histories = [
         outcome.history,
         ...histories.filter((item) => item.id !== outcome.history.id),
@@ -475,12 +526,24 @@ async function runOneSchedule(
     const status: SearchScheduleRunStatus =
       errors.length > 0 ? "partial" : "success";
     const errorMessage = joinErrors(errors);
+    const finishedAt = ctx.now();
     await ctx.store.updateSearchScheduleRun(userId, {
-      lastRunAt: ctx.now().toISOString(),
+      lastRunAt: finishedAt.toISOString(),
       lastRunStatus: status,
       lastRunError: errorMessage,
       lastFetchedCount: fetchedCount,
       lastRepliedCount: repliedCount,
+    });
+    await saveScheduleRun(ctx, { ...schedule, userId }, {
+      status,
+      startedAt,
+      finishedAt,
+      fetchedCount,
+      leadsSavedCount,
+      repliedCount,
+      analysisPending,
+      searchHistoryId,
+      errorMessage,
     });
     return {
       userId,
@@ -493,9 +556,10 @@ async function runOneSchedule(
     };
   } catch (error) {
     const message = safeErrorMessage(error, "Scheduled search failed.");
+    const finishedAt = ctx.now();
     try {
       await ctx.store.updateSearchScheduleRun(userId, {
-        lastRunAt: ctx.now().toISOString(),
+        lastRunAt: finishedAt.toISOString(),
         lastRunStatus: "failed",
         lastRunError: message,
         lastFetchedCount: fetchedCount,
@@ -504,6 +568,17 @@ async function runOneSchedule(
     } catch {
       // Best-effort persistence; the summary below still reports the failure.
     }
+    await saveScheduleRun(ctx, { ...schedule, userId }, {
+      status: "failed",
+      startedAt,
+      finishedAt,
+      fetchedCount,
+      leadsSavedCount,
+      repliedCount,
+      analysisPending,
+      searchHistoryId,
+      errorMessage: message,
+    });
     return {
       userId,
       status: "failed",
@@ -532,6 +607,7 @@ export async function runSearchSchedule(
       connector: options.connector,
       now: options.now ?? (() => new Date()),
       scheduleBudgetMs: budgetMs,
+      trigger: options.trigger ?? "hourly",
     },
     budgetMs,
   );
@@ -558,6 +634,7 @@ export async function runScheduledSearches(
     connector: options.connector,
     now: options.now ?? (() => new Date()),
     scheduleBudgetMs: sweepBudgetMs,
+    trigger: "hourly",
   };
   const sweepDeadlineMs = ctx.now().getTime() + sweepBudgetMs;
   const results: ScheduleRunResult[] = [];
@@ -566,9 +643,10 @@ export async function runScheduledSearches(
     if (remainingMs < 1_000) {
       const message =
         "Skipped because the hourly automation time budget was reached. This schedule will retry on the next hourly run.";
+      const startedAt = ctx.now();
       try {
         await store.updateSearchScheduleRun(schedule.userId, {
-          lastRunAt: ctx.now().toISOString(),
+          lastRunAt: startedAt.toISOString(),
           lastRunStatus: "failed",
           lastRunError: message,
           lastFetchedCount: 0,
@@ -577,6 +655,17 @@ export async function runScheduledSearches(
       } catch {
         // Best-effort persistence; the sweep still reports the skipped run.
       }
+      await saveScheduleRun(ctx, schedule, {
+        status: "failed",
+        startedAt,
+        finishedAt: ctx.now(),
+        fetchedCount: 0,
+        leadsSavedCount: 0,
+        repliedCount: 0,
+        analysisPending: false,
+        searchHistoryId: null,
+        errorMessage: message,
+      });
       results.push({
         userId: schedule.userId,
         status: "failed",
@@ -597,6 +686,22 @@ export async function runScheduledSearches(
         ),
       );
     } catch (error) {
+      const message = safeErrorMessage(
+        error,
+        "Scheduled search failed for this user.",
+      );
+      const startedAt = ctx.now();
+      await saveScheduleRun(ctx, schedule, {
+        status: "failed",
+        startedAt,
+        finishedAt: ctx.now(),
+        fetchedCount: 0,
+        leadsSavedCount: 0,
+        repliedCount: 0,
+        analysisPending: false,
+        searchHistoryId: null,
+        errorMessage: message,
+      });
       results.push({
         userId: schedule.userId,
         status: "failed",
@@ -604,10 +709,7 @@ export async function runScheduledSearches(
         leadsSavedCount: 0,
         repliedCount: 0,
         analysisPending: false,
-        errorMessage: safeErrorMessage(
-          error,
-          "Scheduled search failed for this user.",
-        ),
+        errorMessage: message,
       });
     }
   }

@@ -6,6 +6,7 @@ import { after, before, describe, it } from "node:test";
 import {
   sortByPublishedAtDesc,
   type SearchSchedule,
+  type SearchScheduleRun,
 } from "@/lib/domain";
 import { emptyLearnedPreferences } from "@/lib/learning";
 import { DemoStore } from "@/lib/store/demo-store";
@@ -881,5 +882,61 @@ describe("DemoStore search schedules", () => {
     await store.deleteWorkspaceData("sched-run");
     assert.equal(await store.getSearchSchedule("sched-run"), null);
     assert.ok(await store.getSearchSchedule("sched-keep"));
+  });
+
+  it("stores automation run history newest first and deletes it with workspace data", async () => {
+    const store = new DemoStore();
+    const run = (
+      id: string,
+      userId: string,
+      startedAt: string,
+      overrides: Partial<SearchScheduleRun> = {},
+    ): SearchScheduleRun => ({
+      id,
+      userId,
+      trigger: "hourly",
+      status: "success",
+      goal: "Find website buyers",
+      keywords: ["website"],
+      source: "ckelepel_threads",
+      autoReply: true,
+      startedAt,
+      finishedAt: startedAt,
+      fetchedCount: 4,
+      leadsSavedCount: 2,
+      repliedCount: 1,
+      analysisPending: false,
+      searchHistoryId: null,
+      errorMessage: null,
+      ...overrides,
+    });
+
+    await store.createSearchScheduleRun(
+      run("run-old", "hist-a", "2026-12-25T08:00:00.000Z"),
+    );
+    await store.createSearchScheduleRun(
+      run("run-new", "hist-a", "2026-12-25T10:00:00.000Z", {
+        trigger: "manual",
+        status: "failed",
+        errorMessage: "Temporary failure",
+      }),
+    );
+    await store.createSearchScheduleRun(
+      run("run-other", "hist-b", "2026-12-25T11:00:00.000Z"),
+    );
+
+    const listed = await store.listSearchScheduleRuns("hist-a");
+    assert.deepEqual(listed.map((item) => item.id), ["run-new", "run-old"]);
+    assert.equal(listed[0].trigger, "manual");
+    assert.equal(listed[0].status, "failed");
+    assert.equal(await store.countSearchScheduleRuns("hist-a"), 2);
+    assert.equal(await store.countSearchScheduleRuns("hist-b"), 1);
+
+    const page = await store.listSearchScheduleRuns("hist-a", 1, 1);
+    assert.deepEqual(page.map((item) => item.id), ["run-old"]);
+
+    await store.deleteWorkspaceData("hist-a");
+    assert.equal(await store.countSearchScheduleRuns("hist-a"), 0);
+    assert.equal(await store.countSearchScheduleRuns("hist-b"), 1);
   });
 });

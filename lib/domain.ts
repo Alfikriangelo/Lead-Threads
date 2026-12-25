@@ -217,6 +217,38 @@ export type SearchSchedule = {
   updatedAt: string;
 };
 
+export const SCHEDULE_RUN_TRIGGERS = ["hourly", "manual"] as const;
+export type SearchScheduleRunTrigger = (typeof SCHEDULE_RUN_TRIGGERS)[number];
+
+export function isScheduleRunTrigger(
+  value: unknown,
+): value is SearchScheduleRunTrigger {
+  return (
+    typeof value === "string" &&
+    (SCHEDULE_RUN_TRIGGERS as readonly string[]).includes(value)
+  );
+}
+
+/** One recorded execution of a user's hourly automation schedule. */
+export type SearchScheduleRun = {
+  id: string;
+  userId: string;
+  trigger: SearchScheduleRunTrigger;
+  status: SearchScheduleRunStatus;
+  goal: string;
+  keywords: string[];
+  source: SearchSource;
+  autoReply: boolean;
+  startedAt: string;
+  finishedAt: string;
+  fetchedCount: number;
+  leadsSavedCount: number;
+  repliedCount: number;
+  analysisPending: boolean;
+  searchHistoryId: string | null;
+  errorMessage: string | null;
+};
+
 export type AnalysisStatusFilter = "all" | "relevant" | "not_relevant";
 
 /** Universal author intent stored with every AI analysis, independent of the goal. */

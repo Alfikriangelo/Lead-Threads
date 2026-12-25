@@ -5,15 +5,37 @@ on:
     - cron: '0 * * * *'   # every hour
   workflow_dispatch:
 
+concurrency:
+  group: hourly-automation
+  cancel-in-progress: false
+
 jobs:
   automate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
+      - name: Check automation secret
+        id: secret_check
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::Repository secret CRON_SECRET is missing. Add the same value configured for the production deployment."
+            exit 1
+          fi
       - name: Trigger scheduled learning
+        if: steps.secret_check.outcome == 'success'
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl -X POST https://lead-threads.vercel.app/api/cron/learn \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
-      - name: Trigger hourly search schedule
+          curl --fail-with-body --silent --show-error --max-time 75 \
+            -X POST "https://lead-threads.vercel.app/api/cron/learn" \
+            -H "Authorization: Bearer $CRON_SECRET"
+      - name: Trigger hourly search automation
+        if: always() && steps.secret_check.outcome == 'success'
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl -X POST https://lead-threads.vercel.app/api/cron/schedule \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+          curl --fail-with-body --silent --show-error --max-time 75 \
+            -X POST "https://lead-threads.vercel.app/api/cron/schedule" \
+            -H "Authorization: Bearer $CRON_SECRET"
