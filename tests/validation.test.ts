@@ -104,6 +104,21 @@ describe("search validation", () => {
     );
   });
 
+  it("maps the legacy home-feed source to the combined live Threads source", () => {
+    assert.equal(
+      searchSchema.parse({ keywords: ["website"], source: "threads_home_feed" })
+        .source,
+      "ckelepel_threads",
+    );
+    assert.equal(
+      searchScheduleSchema.parse({
+        keywords: ["website"],
+        source: "threads_home_feed",
+      }).source,
+      "ckelepel_threads",
+    );
+  });
+
   it("validates the optional post language filter", () => {
     assert.equal(
       searchSchema.parse({ keywords: ["website"], source: "demo" }).language,

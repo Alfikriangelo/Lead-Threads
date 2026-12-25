@@ -34,7 +34,7 @@ import {
 } from "@/components/app/ui";
 import { getAiProviderInfo } from "@/lib/ai";
 import { requireUser } from "@/lib/auth";
-import type { SearchSource } from "@/lib/domain";
+import { normalizeSearchSource, type SearchSource } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
@@ -133,9 +133,12 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
     )?.source ??
     scheduleSources[0]?.source ??
     "ckelepel_threads";
+  const normalizedScheduleSource = schedule
+    ? normalizeSearchSource(schedule.source)
+    : null;
   const savedScheduleSource =
-    schedule?.source && schedule.source !== "demo"
-      ? schedule.source
+    normalizedScheduleSource && normalizedScheduleSource !== "demo"
+      ? normalizedScheduleSource
       : defaultScheduleSource;
   const initialSchedule: ScheduleFormValues = {
     enabled: schedule?.enabled ?? false,
@@ -354,7 +357,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                           <IconArrowRight className="h-3.5 w-3.5" />
                         </Link>
                       ) : null}
-                      {source.source === "threads_home_feed" && isOwner ? (
+                      {source.source === "ckelepel_threads" && isOwner ? (
                         <ThreadsHomeFeedCookieForm initial={homeFeedCookie} />
                       ) : null}
                     </div>

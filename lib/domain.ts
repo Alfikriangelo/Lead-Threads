@@ -104,6 +104,20 @@ export function isSearchSource(value: unknown): value is SearchSource {
   return typeof value === "string" && (SEARCH_SOURCES as readonly string[]).includes(value);
 }
 
+/**
+ * Search and automation expose one combined live Threads source:
+ * ckelepel_threads runs public Threads search and, for the owner with a saved
+ * session cookie, merges the Threads home feed in the same search. The legacy
+ * threads_home_feed identifier is still accepted for stored rows and old
+ * clients, but new searches and schedules always store the combined source.
+ */
+export function normalizeSearchSource(value: unknown): SearchSource | null {
+  const source = normalizeDataSource(value);
+  if (!source) return null;
+  if (source === "threads_home_feed") return "ckelepel_threads";
+  return isSearchSource(source) ? source : null;
+}
+
 export const SEARCH_STATUSES = [
   "queued",
   "running",

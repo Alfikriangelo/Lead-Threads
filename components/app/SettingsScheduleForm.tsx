@@ -7,6 +7,7 @@ import { apiRequest } from "@/lib/client";
 import {
   SEARCH_POST_LANGUAGE_LABELS,
   SEARCH_POST_LANGUAGES,
+  normalizeSearchSource,
   type SearchPostLanguage,
   type SearchScheduleRunStatus,
   type SearchSource,
@@ -60,7 +61,6 @@ function parseKeywordInput(value: string): string[] {
 function isSelectableSource(item: ScheduleSourceOption): boolean {
   if (item.source === "threads") return item.state === "connected";
   if (item.source === "ckelepel_threads") return item.available;
-  if (item.source === "threads_home_feed") return item.available;
   return false;
 }
 
@@ -98,7 +98,8 @@ export default function SettingsScheduleForm({
   const [enabled, setEnabled] = useState(initial.enabled);
   const [goal, setGoal] = useState(initial.goal);
   const [keywordInput, setKeywordInput] = useState(initial.keywords.join(", "));
-  const [source, setSource] = useState<SearchSource>(initial.source);
+  const initialSource = normalizeSearchSource(initial.source) ?? initial.source;
+  const [source, setSource] = useState<SearchSource>(initialSource);
   const [language, setLanguage] = useState<SearchPostLanguage>(initial.language);
   const [limit, setLimit] = useState(String(initial.limit));
   const [autoReply, setAutoReply] = useState(initial.autoReply);
@@ -110,7 +111,7 @@ export default function SettingsScheduleForm({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   const optionSources = sources.filter(
-    (item) => isSelectableSource(item) || item.source === initial.source,
+    (item) => isSelectableSource(item) || item.source === initialSource,
   );
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
@@ -316,7 +317,7 @@ export default function SettingsScheduleForm({
               <option
                 key={item.source}
                 value={item.source}
-                disabled={!isSelectableSource(item) && item.source !== initial.source}
+                disabled={!isSelectableSource(item) && item.source !== initialSource}
               >
                 {item.label}
                 {isSelectableSource(item) ? "" : " (unavailable)"}

@@ -333,14 +333,18 @@ describe("Threads home-feed cookie storage", () => {
 });
 
 describe("Threads home-feed source gating", () => {
-  it("lists and authorizes the source only for the owner", async () => {
+  it("exposes one combined live Threads source and keeps home-feed cookie access owner-only", async () => {
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
       store,
     });
     const ownerSources = await listDataSourcesForUser(ownerUser.id);
+    assert.equal(
+      ownerSources.some((item) => item.source === "threads_home_feed"),
+      false,
+    );
     const ownerStatus = ownerSources.find(
-      (item) => item.source === "threads_home_feed",
+      (item) => item.source === "ckelepel_threads",
     );
     assert.ok(ownerStatus);
     assert.equal(ownerStatus.available, false);
@@ -351,6 +355,11 @@ describe("Threads home-feed source gating", () => {
       otherSources.some((item) => item.source === "threads_home_feed"),
       false,
     );
+    const otherStatus = otherSources.find(
+      (item) => item.source === "ckelepel_threads",
+    );
+    assert.ok(otherStatus);
+    assert.equal(/session cookie/i.test(otherStatus.message), false);
     await assert.rejects(
       getDataSourceForUser(otherUser.id, "threads_home_feed"),
       (error: unknown) =>
@@ -365,9 +374,9 @@ describe("Threads home-feed source gating", () => {
       cookie: RAW_COOKIE,
       store,
     });
-    const ready = await getDataSourceForUser(ownerUser.id, "threads_home_feed");
+    const ready = await getDataSourceForUser(ownerUser.id, "ckelepel_threads");
     assert.equal(ready.available, true);
-    assert.equal(ready.state, "connected");
+    assert.match(ready.message, /home feed/i);
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
       store,
@@ -602,16 +611,18 @@ describe("Threads home-feed supplemental search", () => {
       ownerUser.id,
       searchSchema.parse({
         keywords: ["website"],
-        source: "threads_home_feed",
+        source: "ckelepel_threads",
         limit: 5,
         analyze: false,
         dateFrom: "2026-12-01",
         dateTo: "2026-12-31",
       }),
-      { store, connector: homeConnector, publicConnector },
+      { store, connector: publicConnector, homeFeedConnector: homeConnector },
     );
     assert.equal(publicConnector.calls.length, 1);
     assert.equal(homeConnector.calls.length, 1);
+    assert.equal(outcome.source, "ckelepel_threads");
+    assert.equal(outcome.history.dataSource, "ckelepel_threads");
     assert.equal(publicConnector.calls[0].cookie, RAW_COOKIE);
     assert.equal(homeConnector.calls[0].cookie, RAW_COOKIE);
     assert.equal(homeConnector.calls[0].ownerAuthorized, true);
@@ -695,13 +706,13 @@ describe("Threads home-feed supplemental search", () => {
       ownerUser.id,
       searchSchema.parse({
         keywords: ["website"],
-        source: "threads_home_feed",
+        source: "ckelepel_threads",
         limit: 5,
         analyze: false,
         dateFrom: "2026-12-01",
         dateTo: "2026-12-31",
       }),
-      { store, connector: homeConnector, publicConnector },
+      { store, connector: publicConnector, homeFeedConnector: homeConnector },
     );
     assert.deepEqual(
       outcome.items.map((item) => item.post.externalPostId),
@@ -735,11 +746,15 @@ describe("Threads home-feed supplemental search", () => {
       ownerUser.id,
       searchSchema.parse({
         keywords: ["website"],
-        source: "threads_home_feed",
+        source: "ckelepel_threads",
         limit: 5,
         analyze: false,
       }),
-      { store, connector: failingHome, publicConnector },
+      {
+        store,
+        connector: publicConnector,
+        homeFeedConnector: failingHome,
+      },
     );
     assert.deepEqual(
       publicOutcome.items.map((item) => [
@@ -761,11 +776,15 @@ describe("Threads home-feed supplemental search", () => {
       ownerUser.id,
       searchSchema.parse({
         keywords: ["website"],
-        source: "threads_home_feed",
+        source: "ckelepel_threads",
         limit: 5,
         analyze: false,
       }),
-      { store, connector: homeConnector, publicConnector: failingPublic },
+      {
+        store,
+        connector: failingPublic,
+        homeFeedConnector: homeConnector,
+      },
     );
     assert.deepEqual(
       homeOutcome.items.map((item) => [
@@ -781,31 +800,44 @@ describe("Threads home-feed supplemental search", () => {
     });
   });
 
-  it("fails safely without an owner cookie and when both sources fail", async () => {
+  it("runs public-only with a note without an owner cookie and fails when both sources fail", async () => {
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
       store,
     });
     let calls = 0;
-    const connector = new StubConnector("threads_home_feed", () => {
+    const homeConnector = new StubConnector("threads_home_feed", () => {
       calls += 1;
       return { posts: [], hasMore: false };
     });
-    await assert.rejects(
-      runSearch(
-        ownerUser.id,
-        searchSchema.parse({
-          keywords: ["website"],
-          source: "threads_home_feed",
-          limit: 5,
-          analyze: false,
-        }),
-        { store, connector },
-      ),
-      (error: unknown) =>
-        error instanceof ConnectorError && error.code === "not_connected",
+    const publicConnector = new StubConnector("ckelepel_threads", () => ({
+      posts: [connectorPost("public-no-cookie", "2026-12-25T10:00:00.000Z")],
+      hasMore: false,
+    }));
+    const publicOnly = await runSearch(
+      ownerUser.id,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "ckelepel_threads",
+        limit: 5,
+        analyze: false,
+      }),
+      {
+        store,
+        connector: publicConnector,
+        homeFeedConnector: homeConnector,
+      },
     );
     assert.equal(calls, 0);
+    assert.equal(publicConnector.calls.length, 1);
+    assert.deepEqual(
+      publicOnly.items.map((item) => [
+        item.post.externalPostId,
+        item.post.source,
+      ]),
+      [["public-no-cookie", "ckelepel_threads"]],
+    );
+    assert.match(publicOnly.note ?? "", /session cookie/i);
 
     await saveThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
@@ -828,13 +860,17 @@ describe("Threads home-feed supplemental search", () => {
           limit: 5,
           analyze: false,
         }),
-        { store, connector: failingHome, publicConnector: failingPublic },
+        {
+          store,
+          connector: failingPublic,
+          homeFeedConnector: failingHome,
+        },
       ),
       (error: unknown) =>
         error instanceof ConnectorError && error.code === "rate_limited",
     );
     const histories = await store.listSearchHistory(ownerUser.id, 5, 0);
-    assert.equal(histories[0].dataSource, "threads_home_feed");
+    assert.equal(histories[0].dataSource, "ckelepel_threads");
     assert.equal(histories[0].status, "rate_limited");
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
@@ -842,38 +878,46 @@ describe("Threads home-feed supplemental search", () => {
     });
   });
 
-  it("rejects non-owner search even if a cookie row exists", async () => {
+  it("never uses the home feed for a non-owner even if a cookie row exists", async () => {
     await store.saveThreadsHomeFeedCookie({
       userId: otherUser.id,
       cookieEncrypted: "v1.fake.fake.fake",
     });
     let calls = 0;
-    const connector = new StubConnector("threads_home_feed", () => {
+    const homeConnector = new StubConnector("threads_home_feed", () => {
       calls += 1;
       return { posts: [], hasMore: false };
     });
-    await assert.rejects(
-      runSearch(
-        otherUser.id,
-        searchSchema.parse({
-          keywords: ["website"],
-          source: "threads_home_feed",
-          limit: 5,
-          analyze: false,
-        }),
-        {
-          store,
-          connector,
-          publicConnector: new StubConnector("ckelepel_threads", () => ({
-            posts: [],
-            hasMore: false,
-          })),
-        },
-      ),
-      (error: unknown) =>
-        error instanceof ConnectorError && error.code === "not_authorized",
+    const publicConnector = new StubConnector("ckelepel_threads", () => ({
+      posts: [connectorPost("other-public", "2026-12-25T10:00:00.000Z")],
+      hasMore: false,
+    }));
+    const outcome = await runSearch(
+      otherUser.id,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads_home_feed",
+        limit: 5,
+        analyze: false,
+      }),
+      {
+        store,
+        connector: publicConnector,
+        homeFeedConnector: homeConnector,
+      },
     );
     assert.equal(calls, 0);
+    assert.equal(publicConnector.calls.length, 1);
+    assert.equal(publicConnector.calls[0].cookie, undefined);
+    assert.equal(outcome.source, "ckelepel_threads");
+    assert.deepEqual(
+      outcome.items.map((item) => [
+        item.post.externalPostId,
+        item.post.source,
+      ]),
+      [["other-public", "ckelepel_threads"]],
+    );
+    assert.equal(/session cookie/i.test(outcome.note ?? ""), false);
     await store.deleteThreadsHomeFeedCookie(otherUser.id);
   });
 
@@ -914,8 +958,8 @@ describe("Threads home-feed supplemental search", () => {
     assert.ok(schedule);
     const result = await runSearchSchedule(schedule, {
       store,
-      connector: homeConnector,
-      publicConnector,
+      connector: publicConnector,
+      homeFeedConnector: homeConnector,
       now: () => new Date("2026-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });
@@ -925,13 +969,15 @@ describe("Threads home-feed supplemental search", () => {
     assert.equal(publicConnector.calls.length, 1);
     assert.equal(homeConnector.calls[0].cookie, RAW_COOKIE);
     assert.equal(publicConnector.calls[0].cookie, RAW_COOKIE);
+    const histories = await store.listSearchHistory(ownerUser.id, 5, 0);
+    assert.equal(histories[0].dataSource, "ckelepel_threads");
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
       store,
     });
   });
 
-  it("rejects a non-owner scheduled home-feed run before any connector call", async () => {
+  it("runs a legacy non-owner home-feed schedule as public search only", async () => {
     await store.saveSearchSchedule({
       userId: otherUser.id,
       enabled: true,
@@ -950,27 +996,30 @@ describe("Threads home-feed supplemental search", () => {
       createdAt: "2026-12-25T00:00:00.000Z",
       updatedAt: "2026-12-25T00:00:00.000Z",
     });
-    let calls = 0;
+    let homeCalls = 0;
     const homeConnector = new StubConnector("threads_home_feed", () => {
-      calls += 1;
+      homeCalls += 1;
       return { posts: [], hasMore: false };
     });
-    const publicConnector = new StubConnector("ckelepel_threads", () => {
-      calls += 1;
-      return { posts: [], hasMore: false };
-    });
+    const publicConnector = new StubConnector("ckelepel_threads", () => ({
+      posts: [connectorPost("other-scheduled", "2026-12-25T09:00:00.000Z")],
+      hasMore: false,
+    }));
     const schedule = await store.getSearchSchedule(otherUser.id);
     assert.ok(schedule);
     const result = await runSearchSchedule(schedule, {
       store,
-      connector: homeConnector,
-      publicConnector,
+      connector: publicConnector,
+      homeFeedConnector: homeConnector,
       now: () => new Date("2026-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });
-    assert.equal(result.status, "failed");
-    assert.match(result.errorMessage ?? "", /only available to the workspace owner/i);
-    assert.equal(calls, 0);
+    assert.equal(result.status, "success", result.errorMessage);
+    assert.equal(homeCalls, 0);
+    assert.equal(publicConnector.calls.length, 1);
+    assert.equal(publicConnector.calls[0].cookie, undefined);
+    const histories = await store.listSearchHistory(otherUser.id, 5, 0);
+    assert.equal(histories[0].dataSource, "ckelepel_threads");
     await store.saveSearchSchedule({ ...schedule, enabled: false });
   });
 
@@ -1016,8 +1065,8 @@ describe("Threads home-feed supplemental search", () => {
     assert.ok(schedule);
     const result = await runSearchSchedule(schedule, {
       store,
-      connector: homeConnector,
-      publicConnector,
+      connector: publicConnector,
+      homeFeedConnector: homeConnector,
       now: () => new Date("2026-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });

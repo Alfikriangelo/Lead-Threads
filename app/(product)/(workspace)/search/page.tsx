@@ -141,8 +141,10 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               </li>
               <li>
                 Live Threads search retrieves public posts that match your
-                keywords on Threads. Searching only reads public posts, and
-                nothing is posted or replied to on your behalf.
+                keywords on Threads and, when your account has home-feed access,
+                merges in your Threads home feed. Result badges show whether
+                each post came from Normal search or Home feed. Searching only
+                reads posts, and nothing is posted or replied to on your behalf.
               </li>
             </ul>
             <Link href="/leads" className={`${buttonSecondary} mt-4 w-full`}>

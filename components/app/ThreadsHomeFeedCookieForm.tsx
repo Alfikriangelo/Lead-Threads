@@ -50,14 +50,16 @@ export default function ThreadsHomeFeedCookieForm({
     )?.status;
     if (next) setStatus(next);
     setCookie("");
-    setMessage("Threads session cookie saved encrypted for the owner home feed.");
+    setMessage(
+      "Threads session cookie saved encrypted. Live Threads search now includes home-feed posts.",
+    );
     router.refresh();
   }
 
   async function remove() {
     if (pending) return;
     const confirmed = window.confirm(
-      "Delete the saved Threads session cookie? Home-feed scraping will stop until you save a fresh cookie.",
+      "Delete the saved Threads session cookie? Live Threads search will continue with public results only.",
     );
     if (!confirmed) return;
     setError(null);
@@ -111,10 +113,10 @@ export default function ThreadsHomeFeedCookieForm({
             className={`${textareaClass} font-mono text-xs`}
           />
           <p className={hintClass}>
-            The cookie is encrypted at rest and never shown again. Home-feed
-            scraping only works for the owner account and supplements public
-            Threads search. If it expires or Threads challenges the request,
-            public Threads search still runs.
+            The cookie is encrypted at rest and never shown again. For the
+            owner account, home-feed posts are merged into Live Threads search
+            and tagged with a Home feed badge. Public Threads search still runs
+            if the cookie is missing, expires, or is challenged.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

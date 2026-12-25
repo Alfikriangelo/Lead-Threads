@@ -88,7 +88,6 @@ function isSelectableSource(
   if (item.source === "manual" || item.source === "demo") return false;
   if (item.source === "threads") return item.state !== "not_configured";
   if (item.source === "ckelepel_threads") return item.available;
-  if (item.source === "threads_home_feed") return item.available;
   return false;
 }
 

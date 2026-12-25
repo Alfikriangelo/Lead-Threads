@@ -7,7 +7,11 @@ import type {
   SearchScheduleRunStatus,
   SearchStatus,
 } from "@/lib/domain";
-import { DATA_SOURCE_LABELS, SEARCH_STATUS_LABELS } from "@/lib/domain";
+import {
+  DATA_SOURCE_LABELS,
+  SEARCH_STATUS_LABELS,
+  normalizeSearchSource,
+} from "@/lib/domain";
 import type { ConnectorStatusState } from "@/lib/connectors/types";
 import {
   IconAlert,
@@ -65,22 +69,23 @@ export function CategoryBadge({ category }: { category: LeadCategory }) {
 }
 
 export function SourceBadge({ source }: { source: DataSource }) {
+  // Legacy history or schedule rows may still carry threads_home_feed; the UI
+  // presents the combined live Threads source and shows per-post origin badges.
+  const effective = normalizeSearchSource(source) ?? source;
   const tone =
-    source === "threads"
+    effective === "threads"
       ? "border-ink bg-ink text-white"
-      : source === "manual" || source === "threads_home_feed"
+      : effective === "manual"
         ? "border-[#f0d49b] bg-warning-soft text-warning"
-        : source === "ckelepel_threads"
+        : effective === "ckelepel_threads"
           ? "border-accent-line bg-accent-soft text-accent-dark"
           : "border-line bg-paper text-body";
   const icon =
-    source === "threads" ? (
+    effective === "threads" ? (
       <IconLink className="h-3.5 w-3.5" />
-    ) : source === "manual" ? (
+    ) : effective === "manual" ? (
       <IconCheck className="h-3.5 w-3.5" />
-    ) : source === "threads_home_feed" ? (
-      <IconHome className="h-3.5 w-3.5" />
-    ) : source === "ckelepel_threads" ? (
+    ) : effective === "ckelepel_threads" ? (
       <IconShield className="h-3.5 w-3.5" />
     ) : (
       <IconSparkles className="h-3.5 w-3.5" />
@@ -88,7 +93,7 @@ export function SourceBadge({ source }: { source: DataSource }) {
   return (
     <span className={`${badgeBase} ${tone}`}>
       {icon}
-      {DATA_SOURCE_LABELS[source]}
+      {DATA_SOURCE_LABELS[effective]}
     </span>
   );
 }

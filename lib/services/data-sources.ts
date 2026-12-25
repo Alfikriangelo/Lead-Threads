@@ -53,13 +53,18 @@ function threadConnectionStatus(
   };
 }
 
-async function homeFeedStatus(
+/**
+ * Live Threads search is one combined source. For the workspace owner a saved
+ * Threads session cookie adds home-feed posts to the same search; everyone
+ * else gets public Threads search only and has no home-feed path.
+ */
+async function combinedLiveThreadsStatus(
   store: Awaited<ReturnType<typeof getStore>>,
   userId: string,
   isOwner: boolean,
-): Promise<ConnectorStatus | null> {
-  if (!isOwner) return null;
-  const base = getConnector("threads_home_feed").getStatus();
+): Promise<ConnectorStatus> {
+  const base = getConnector("ckelepel_threads").getStatus();
+  if (!isOwner) return base;
   let status: { hasCookie: boolean };
   try {
     status = await getThreadsHomeFeedCookieStatusForUser(userId, store);
@@ -67,12 +72,26 @@ async function homeFeedStatus(
     status = { hasCookie: false };
   }
   if (!status.hasCookie) {
+    if (!base.available) {
+      return {
+        ...base,
+        message:
+          "Live public Threads search is unavailable right now. Save your Threads session cookie below to include home-feed posts in searches.",
+      };
+    }
     return {
       ...base,
-      state: "not_connected",
-      available: false,
       message:
-        "Save your Threads session cookie below to add home-feed posts alongside public Threads search in hourly automation.",
+        "Public Threads search is enabled. Save your Threads session cookie below to add home-feed posts to the same searches and hourly automation.",
+    };
+  }
+  if (!base.available) {
+    return {
+      ...base,
+      state: "available",
+      available: true,
+      message:
+        "Public Threads search is currently unavailable, but your saved Threads home feed is included in searches. Result badges show Normal search or Home feed.",
     };
   }
   return {
@@ -80,7 +99,7 @@ async function homeFeedStatus(
     state: "connected",
     available: true,
     message:
-      "Saved Threads session cookie is ready. Home-feed posts supplement public Threads search when this source runs.",
+      "Public Threads search and your saved Threads home feed are combined. Result badges show whether each post came from Normal search or Home feed.",
   };
 }
 
@@ -96,9 +115,11 @@ export async function listDataSourcesForUser(
   const isOwner = isThreadsHomeFeedOwner(user);
   const statuses: ConnectorStatus[] = [];
   for (const source of DATA_SOURCES) {
-    if (source === "threads_home_feed") {
-      const status = await homeFeedStatus(store, userId, isOwner);
-      if (status) statuses.push(status);
+    // Home feed is no longer a separate selectable data source; it is merged
+    // into the combined live Threads source for the owner.
+    if (source === "threads_home_feed") continue;
+    if (source === "ckelepel_threads") {
+      statuses.push(await combinedLiveThreadsStatus(store, userId, isOwner));
       continue;
     }
     if (source === "threads") {
@@ -128,8 +149,7 @@ export async function getDataSourceForUser(
         403,
       );
     }
-    const status = await homeFeedStatus(store, userId, true);
-    if (status) return status;
+    return combinedLiveThreadsStatus(store, userId, true);
   }
   const statuses = await listDataSourcesForUser(userId);
   return statuses.find((item) => item.source === source) ?? getSourceConnector(source).getStatus();

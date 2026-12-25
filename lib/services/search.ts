@@ -44,6 +44,7 @@ import {
   partitionSuppressedPosts,
 } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { filterSearchResultsByCriteria } from "@/lib/search-plan";
 import { getStore } from "@/lib/store";
 import type {
@@ -960,8 +961,8 @@ export type RunSearchOptions = {
   store?: DataStore;
   /** Connector override for tests and scheduled runs. */
   connector?: AuthorizedDataConnector;
-  /** Public Threads connector used alongside the owner home-feed source. */
-  publicConnector?: AuthorizedDataConnector;
+  /** Home-feed connector merged into the combined live Threads source. */
+  homeFeedConnector?: AuthorizedDataConnector;
   /** Marks the search as created by the hourly automation schedule. */
   scheduled?: boolean;
   /** Deterministic seed (e.g. current hour) for rotating planner queries. */
@@ -976,10 +977,20 @@ export async function runSearch(
   options: RunSearchOptions = {},
 ): Promise<SearchOutcome> {
   const store = options.store ?? (await getStore());
-  const connector = options.connector ?? getConnector(input.source);
-  const isHomeFeedSource = input.source === "threads_home_feed";
-  const publicConnector = isHomeFeedSource
-    ? options.publicConnector ?? getConnector("ckelepel_threads")
+  // Live Threads search is unified: public Threads search always runs, and the
+  // owner's saved home-feed cookie adds home-feed posts to the same search.
+  // Legacy threads_home_feed inputs behave exactly like the combined source.
+  const isLiveThreadsSource =
+    input.source === "ckelepel_threads" ||
+    input.source === "threads_home_feed";
+  const normalizedSource: SearchSource = isLiveThreadsSource
+    ? "ckelepel_threads"
+    : input.source;
+  const connector =
+    options.connector ??
+    getConnector(isLiveThreadsSource ? "ckelepel_threads" : input.source);
+  const homeFeedConnector = isLiveThreadsSource
+    ? options.homeFeedConnector ?? getConnector("threads_home_feed")
     : null;
 
   const parameters: SearchParameters = {
@@ -1009,7 +1020,7 @@ export async function runSearch(
   ) =>
     store.createSearchHistory({
       userId,
-      dataSource: input.source,
+      dataSource: normalizedSource,
       keyword: summary,
       parameters,
       status,
@@ -1020,24 +1031,25 @@ export async function runSearch(
     });
 
   let homeFeedCookie: string | undefined;
-  if (isHomeFeedSource) {
-    try {
-      homeFeedCookie = (
-        await loadThreadsHomeFeedCookieForSearch({ userId, store })
-      ).cookie;
-    } catch (error) {
-      const status: SearchStatus =
-        error instanceof ConnectorError && error.code === "rate_limited"
-          ? "rate_limited"
-          : "failed";
-      await recordHistory(
-        status,
-        0,
-        errorMessage(error, "Threads home feed is not available."),
-        errorCode(error),
-      );
-      recordMetric(`search_status_${status}_total`);
-      throw error;
+  let homeFeedSkippedNote: string | null = null;
+  if (isLiveThreadsSource && homeFeedConnector) {
+    const user = await store.getUser(userId);
+    if (isThreadsHomeFeedOwner(user)) {
+      try {
+        homeFeedCookie = (
+          await loadThreadsHomeFeedCookieForSearch({ userId, store })
+        ).cookie;
+      } catch (error) {
+        // The home feed is supplemental. Missing or unreadable cookies must
+        // not block public Threads discovery or scheduled runs.
+        homeFeedSkippedNote =
+          error instanceof ConnectorError && error.code === "not_connected"
+            ? "Save your Threads session cookie in Settings to include home-feed posts in this search."
+            : `Home-feed posts were skipped: ${errorMessage(
+                error,
+                "The home feed could not be loaded.",
+              )}`;
+      }
     }
   }
 
@@ -1180,15 +1192,15 @@ export async function runSearch(
       cursor: input.cursor,
       deadlineAt: options.deadlineAt,
     };
-    if (isHomeFeedSource && publicConnector) {
-      // Home feed supplements public Threads search: always attempt both and
-      // merge per-post origin sources instead of replacing public search.
+    if (isLiveThreadsSource && homeFeedConnector && homeFeedCookie) {
+      // Combined live Threads search: public Threads search and the owner's
+      // home feed run together and merge per-post origin sources.
       const [publicSettled, homeSettled] = await Promise.allSettled([
-        publicConnector.search({
+        connector.search({
           ...baseInput,
           cookie: homeFeedCookie,
         }),
-        connector.search({
+        homeFeedConnector.search({
           ...baseInput,
           cookie: homeFeedCookie,
           ownerAuthorized: true,
@@ -1248,7 +1260,7 @@ export async function runSearch(
       // Public results come first so a post returned by both sources keeps the
       // verified public origin and only one stored identity.
       const publicOriginSource: SearchSource =
-        publicConnector.source === "threads" ? "threads" : "ckelepel_threads";
+        connector.source === "threads" ? "threads" : "ckelepel_threads";
       const publicPosts = tagPosts(publicResult, publicOriginSource);
       const homePosts = tagPosts(homeResult, "threads_home_feed");
       const mergedSeen = new Set<string>();
@@ -1285,9 +1297,14 @@ export async function runSearch(
         ...result,
         posts: result.posts.map((post) => ({
           ...post,
-          originSource: input.source,
+          originSource: normalizedSource,
         })),
       };
+      if (homeFeedSkippedNote) {
+        connectorResult.note = connectorResult.note
+          ? `${connectorResult.note} ${homeFeedSkippedNote}`
+          : homeFeedSkippedNote;
+      }
     }
   } catch (error) {
     const status: SearchStatus =
@@ -1323,7 +1340,7 @@ export async function runSearch(
       (post) => post.externalPostId,
     );
     let previouslySeen: Set<string>;
-    if (isHomeFeedSource) {
+    if (isLiveThreadsSource) {
       // Cross-source dedupe: a post seen under public Threads search (either
       // the live scraper or the Meta keyword API) or the home feed must not
       // reappear under another source.
@@ -1342,7 +1359,7 @@ export async function runSearch(
     } else {
       previouslySeen = await store.findSeenExternalPostIds(
         userId,
-        input.source,
+        normalizedSource,
         uniqueExternalIds,
       );
     }
@@ -1498,7 +1515,7 @@ export async function runSearch(
       recordMetric(`search_status_${status}_total`);
       return {
         history,
-        source: input.source,
+        source: normalizedSource,
         status,
         items: results,
         hasMore,
@@ -1532,7 +1549,7 @@ export async function runSearch(
 
     return {
       history,
-      source: input.source,
+      source: normalizedSource,
       status: "queued",
       items,
       hasMore,

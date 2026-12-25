@@ -10,6 +10,7 @@ import {
   isLeadStatus,
   isPriority,
   normalizeDataSource,
+  normalizeSearchSource,
   type LeadFilters,
   type SearchSource,
 } from "./domain";
@@ -123,10 +124,9 @@ const searchSourceSchema = z
   .string()
   .trim()
   .transform((value, ctx) => {
-    const normalized = normalizeDataSource(value);
+    const normalized = normalizeSearchSource(value);
     if (
       !normalized ||
-      normalized === "manual" ||
       (normalized === "demo" && getAppMode() !== "demo")
     ) {
       ctx.addIssue({

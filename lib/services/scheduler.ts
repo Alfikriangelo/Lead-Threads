@@ -1,6 +1,5 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { ApiError } from "@/lib/api";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import {
   AUTO_REPLY_MIN_SCORE,
@@ -11,7 +10,6 @@ import {
   type SearchScheduleRunTrigger,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
-import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getQuickSearchDateRange } from "@/lib/search-date-range";
 import { getAdminStore } from "@/lib/store";
 import type { DataStore } from "@/lib/store/types";
@@ -57,8 +55,8 @@ export type ScheduledSearchSummary = {
 export type RunScheduleOptions = {
   store?: DataStore;
   connector?: AuthorizedDataConnector;
-  /** Public Threads connector used when an owner schedule runs the home feed. */
-  publicConnector?: AuthorizedDataConnector;
+  /** Home-feed connector merged into the combined live Threads source. */
+  homeFeedConnector?: AuthorizedDataConnector;
   now?: () => Date;
   budgetMs?: number;
   /** Whether the execution came from the hourly sweep or a manual run. */
@@ -72,7 +70,7 @@ export type RunScheduledSearchesOptions = RunScheduleOptions & {
 type ScheduleContext = {
   store: DataStore;
   connector?: AuthorizedDataConnector;
-  publicConnector?: AuthorizedDataConnector;
+  homeFeedConnector?: AuthorizedDataConnector;
   now: () => Date;
   scheduleBudgetMs: number;
   trigger: SearchScheduleRunTrigger;
@@ -381,16 +379,6 @@ async function runOneSchedule(
   const errors: string[] = [];
 
   try {
-    if (schedule.source === "threads_home_feed") {
-      const user = await ctx.store.getUser(userId);
-      if (!isThreadsHomeFeedOwner(user)) {
-        throw new ApiError(
-          "SOURCE_NOT_AUTHORIZED",
-          "Threads home feed is only available to the workspace owner.",
-          403,
-        );
-      }
-    }
     let histories = await listScheduledHistories(ctx.store, userId);
     const active = histories.find(isActiveHistory);
 
@@ -425,7 +413,7 @@ async function runOneSchedule(
         {
           store: ctx.store,
           connector: ctx.connector,
-          publicConnector: ctx.publicConnector,
+          homeFeedConnector: ctx.homeFeedConnector,
           scheduled: true,
           rotationSeed,
           deadlineAt: searchDeadlineAt,
@@ -577,7 +565,7 @@ export async function runSearchSchedule(
     {
       store,
       connector: options.connector,
-      publicConnector: options.publicConnector,
+      homeFeedConnector: options.homeFeedConnector,
       now: options.now ?? (() => new Date()),
       scheduleBudgetMs: budgetMs,
       trigger: options.trigger ?? "hourly",
@@ -605,7 +593,7 @@ export async function runScheduledSearches(
   const ctx: ScheduleContext = {
     store,
     connector: options.connector,
-    publicConnector: options.publicConnector,
+    homeFeedConnector: options.homeFeedConnector,
     now: options.now ?? (() => new Date()),
     scheduleBudgetMs: sweepBudgetMs,
     trigger: "hourly",

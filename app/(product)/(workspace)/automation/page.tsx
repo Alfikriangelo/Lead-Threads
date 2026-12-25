@@ -33,6 +33,7 @@ import { requireUser } from "@/lib/auth";
 import {
   DATA_SOURCE_LABELS,
   REPLY_SEND_SOURCE_LABELS,
+  normalizeSearchSource,
   type AutomationSentReply,
   type SearchSchedule,
   type SearchScheduleRun,
@@ -450,7 +451,11 @@ export default async function AutomationPage({
               <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
                 <dt className="text-xs font-medium text-muted">Source</dt>
                 <dd className="mt-1.5 text-sm font-medium text-ink">
-                  {DATA_SOURCE_LABELS[schedule.source]}
+                  {
+                    DATA_SOURCE_LABELS[
+                      normalizeSearchSource(schedule.source) ?? schedule.source
+                    ]
+                  }
                 </dd>
               </div>
               <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
