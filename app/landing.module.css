@@ -257,60 +257,6 @@
   box-shadow: 0 0 10px rgba(165, 150, 255, 0.8);
 }
 
-.heroVisual {
-  position: relative;
-  justify-self: end;
-  width: min(100%, 440px);
-  min-width: 0;
-}
-
-.heroVisual::before {
-  content: "";
-  position: absolute;
-  inset: -14%;
-  z-index: 0;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    rgba(125, 143, 255, 0.34) 0%,
-    rgba(165, 150, 255, 0.1) 46%,
-    transparent 70%
-  );
-  filter: blur(28px);
-}
-
-.heroFrame {
-  position: relative;
-  z-index: 1;
-  aspect-ratio: 4 / 5;
-  overflow: hidden;
-  border: 1px solid rgba(244, 242, 251, 0.14);
-  border-radius: 28px;
-  background: #0b0b17;
-  box-shadow:
-    0 40px 90px -38px rgba(0, 0, 0, 0.9),
-    0 28px 80px -44px rgba(125, 143, 255, 0.55),
-    inset 0 1px 0 rgba(244, 242, 251, 0.1);
-}
-
-.heroFrame::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    rgba(7, 7, 15, 0.04) 0%,
-    transparent 42%,
-    rgba(7, 7, 15, 0.32) 100%
-  );
-}
-
-.heroImage {
-  object-fit: cover;
-}
-
 /* ------------------------------ Responsive ----------------------------- */
 
 @media (max-width: 1023px) {
@@ -326,11 +272,6 @@
 
   .title {
     font-size: clamp(2.6rem, 7.6vw, 4.4rem);
-  }
-
-  .heroVisual {
-    justify-self: center;
-    width: min(100%, 380px);
   }
 }
 
@@ -388,14 +329,6 @@
     padding: 0 18px;
     font-size: 0.9rem;
   }
-
-  .heroVisual {
-    width: min(100%, 330px);
-  }
-
-  .heroFrame {
-    border-radius: 24px;
-  }
 }
 
 @media (max-width: 479px) {
@@ -440,18 +373,6 @@
     animation: fadeUp 900ms cubic-bezier(0.16, 1, 0.3, 1) 700ms both;
   }
 
-  .heroVisual {
-    animation: fadeUp 1100ms cubic-bezier(0.16, 1, 0.3, 1) 320ms both;
-  }
-
-  .heroFrame {
-    animation: heroFloat 9s ease-in-out 1.6s infinite alternate;
-  }
-
-  .heroVisual::before {
-    animation: glowBreathe 7s ease-in-out infinite alternate;
-  }
-
   .dot {
     animation: signal 3.6s ease-in-out 1.4s infinite;
   }
@@ -476,26 +397,6 @@
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes heroFloat {
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(0, -9px, 0);
-  }
-}
-
-@keyframes glowBreathe {
-  from {
-    opacity: 0.72;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1.03);
   }
 }
 

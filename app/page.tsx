@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import BigFooter from "@/components/BigFooter";
 import FaqAccordion from "@/components/FaqAccordion";
 import GradientCta from "@/components/GradientCta";
 import HeroPaths from "@/components/HeroPaths";
+import HeroShowcase from "@/components/HeroShowcase";
 import ProductTour from "@/components/ProductTour";
 import ScrollRing from "@/components/ScrollRing";
 import SiteNav from "@/components/SiteNav";
@@ -130,19 +130,7 @@ export default function HomePage() {
               </ul>
             </div>
 
-            <div className={styles.heroVisual}>
-              <div className={styles.heroFrame}>
-                <Image
-                  src="/landing/hero-visual.webp"
-                  alt="Violet threads carry glass conversation bubbles toward a glowing focal ring."
-                  fill
-                  preload
-                  fetchPriority="high"
-                  sizes="(max-width: 1023px) 82vw, 460px"
-                  className={styles.heroImage}
-                />
-              </div>
-            </div>
+            <HeroShowcase />
           </div>
         </section>
 
