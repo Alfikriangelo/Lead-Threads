@@ -14,6 +14,8 @@ export class AiError extends Error {
   readonly status: number | null;
   /** Safe provider error code (never the raw message or payload). */
   readonly providerCode: string | null;
+  /** True when the caller's deadline stopped work before the provider failed. */
+  readonly deadlineExhausted: boolean;
 
   constructor(
     code: AiErrorCode,
@@ -22,6 +24,7 @@ export class AiError extends Error {
       retryAfterMs?: number | null;
       status?: number | null;
       providerCode?: string | null;
+      deadlineExhausted?: boolean;
     } = {},
   ) {
     super(message);
@@ -30,5 +33,6 @@ export class AiError extends Error {
     this.retryAfterMs = options.retryAfterMs ?? null;
     this.status = options.status ?? null;
     this.providerCode = options.providerCode ?? null;
+    this.deadlineExhausted = options.deadlineExhausted ?? false;
   }
 }

@@ -272,6 +272,17 @@ async function searchOneKeyword(
     params.set("until", String(toUnixSeconds(input.dateTo, true)));
   }
 
+  const remainingMs =
+    input.deadlineAt === undefined
+      ? REQUEST_TIMEOUT_MS
+      : Math.min(REQUEST_TIMEOUT_MS, input.deadlineAt - Date.now());
+  if (remainingMs <= 0) {
+    throw new ConnectorError(
+      "timeout",
+      "Threads took too long to respond. Please try again.",
+    );
+  }
+
   let response: Response;
   try {
     response = await fetch(
@@ -283,7 +294,7 @@ async function searchOneKeyword(
           Accept: "application/json",
         },
         cache: "no-store",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(remainingMs),
       },
     );
   } catch (error) {
@@ -328,6 +339,8 @@ export type PublishThreadsReplyResult = {
 export type PublishThreadsReplyOptions = {
   /** Test-only override for the delays between container-prepare retries. */
   retryDelaysMs?: readonly number[];
+  /** Absolute epoch-ms deadline; no request or retry wait may cross it. */
+  deadlineAt?: number;
 };
 
 type GraphPostPayload = GraphErrorPayload & { id?: unknown };
@@ -346,6 +359,7 @@ function wait(ms: number): Promise<void> {
 type PostGraphFormOptions = {
   retryContainerNotReady?: boolean;
   retryDelaysMs?: readonly number[];
+  deadlineAt?: number;
 };
 
 async function postGraphForm(
@@ -359,6 +373,16 @@ async function postGraphForm(
     : [];
 
   for (let attempt = 0; ; attempt += 1) {
+    const remainingMs =
+      options.deadlineAt === undefined
+        ? REQUEST_TIMEOUT_MS
+        : Math.min(REQUEST_TIMEOUT_MS, options.deadlineAt - Date.now());
+    if (remainingMs <= 0) {
+      throw new ConnectorError(
+        "timeout",
+        "Threads took too long to respond. Please try again.",
+      );
+    }
     let response: Response;
     try {
       response = await fetch(`${GRAPH_BASE}${path}`, {
@@ -370,7 +394,7 @@ async function postGraphForm(
         },
         body: new URLSearchParams(params).toString(),
         cache: "no-store",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(remainingMs),
       });
     } catch (error) {
       const name = error instanceof Error ? error.name : "";
@@ -393,7 +417,17 @@ async function postGraphForm(
 
     if (options.retryContainerNotReady && isContainerNotReadyError(payload)) {
       if (attempt < retryDelays.length) {
-        await wait(retryDelays[attempt]);
+        const delay = retryDelays[attempt];
+        if (
+          options.deadlineAt !== undefined &&
+          Date.now() + delay >= options.deadlineAt
+        ) {
+          throw new ConnectorError(
+            "timeout",
+            "Threads took too long to prepare this reply. Please try again in a few seconds.",
+          );
+        }
+        await wait(delay);
         continue;
       }
       throw new ConnectorError(
@@ -423,6 +457,7 @@ export async function publishThreadsReply(
       text: input.text,
       reply_to_id: input.replyToId,
     },
+    { deadlineAt: options.deadlineAt },
   );
   const creationId =
     typeof container.id === "string" ? container.id.trim() : "";
@@ -440,6 +475,7 @@ export async function publishThreadsReply(
     {
       retryContainerNotReady: true,
       retryDelaysMs: options.retryDelaysMs,
+      deadlineAt: options.deadlineAt,
     },
   );
   const remoteReplyId =
@@ -533,6 +569,16 @@ export class ThreadsConnector extends AuthorizedDataConnector {
     );
 
     for (const keyword of keywords) {
+      if (
+        input.deadlineAt !== undefined &&
+        Date.now() >= input.deadlineAt
+      ) {
+        if (collected.length > 0) break;
+        throw new ConnectorError(
+          "timeout",
+          "Threads took too long to respond. Please try again.",
+        );
+      }
       const { rows } = await searchOneKeyword(
         keyword,
         { ...input, limit: perKeywordLimit },

@@ -51,7 +51,10 @@ export type GroqDeps = {
   /** Override the shared AI limiter; pass null to bypass it in tests. */
   rateLimiter?:
     | {
-        acquire(estimatedTokens: number): Promise<void>;
+        acquire(
+          estimatedTokens: number,
+          deadlineAt?: number,
+        ): Promise<boolean | void>;
         isSaturated?(estimatedTokens: number): boolean;
       }
     | null;
@@ -101,10 +104,11 @@ export const rawSearchPlanSchema = z
 
 export type RawSearchPlanOutput = z.output<typeof rawSearchPlanSchema>;
 
-function timeoutError(): AiError {
+function timeoutError(deadlineExhausted = false): AiError {
   return new AiError(
     "timeout",
     "The AI provider took too long to respond. Please try again.",
+    { deadlineExhausted },
   );
 }
 
@@ -177,25 +181,31 @@ async function groqChat(
   const limiter =
     deps.rateLimiter === undefined ? getAiRequestLimiter() : deps.rateLimiter;
   if (limiter) {
-    await limiter.acquire(estimateRequestTokens(messages, maxTokens));
+    // The limiter may need to sleep through a rolling rate/token window. Pass
+    // the caller's deadline so it declines immediately instead of blocking
+    // past the serverless function timeout.
+    const acquired = await limiter.acquire(
+      estimateRequestTokens(messages, maxTokens),
+      deps.deadlineAt,
+    );
+    if (acquired === false) throw timeoutError(true);
   }
   if (deps.deadlineAt !== undefined && Date.now() >= deps.deadlineAt) {
-    throw timeoutError();
+    throw timeoutError(true);
   }
   recordMetric("ai_requests_total");
 
   const fetchImpl = deps.fetchImpl ?? fetch;
   const configuredTimeoutMs = deps.timeoutMs ?? getAiRequestTimeoutMs();
-  const timeoutMs =
+  const remainingMs =
     deps.deadlineAt === undefined
       ? configuredTimeoutMs
-      : Math.min(
-          configuredTimeoutMs,
-          Math.max(1, deps.deadlineAt - Date.now()),
-        );
-  if (deps.deadlineAt !== undefined && deps.deadlineAt - Date.now() <= 0) {
-    throw timeoutError();
+      : deps.deadlineAt - Date.now();
+  if (remainingMs <= 0) {
+    throw timeoutError(true);
   }
+  const deadlineClamped = remainingMs < configuredTimeoutMs;
+  const timeoutMs = Math.min(configuredTimeoutMs, remainingMs);
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -203,7 +213,7 @@ async function groqChat(
     timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-      reject(timeoutError());
+      reject(timeoutError(deadlineClamped));
     }, timeoutMs);
   });
 
@@ -235,10 +245,10 @@ async function groqChat(
     ]);
   } catch (error) {
     if (error instanceof AiError) throw error;
-    if (timedOut) throw timeoutError();
+    if (timedOut) throw timeoutError(deadlineClamped);
     const name = error instanceof Error ? error.name : "Error";
     if (name === "TimeoutError" || name === "AbortError") {
-      throw timeoutError();
+      throw timeoutError(deadlineClamped);
     }
     console.warn("[ai] Groq request failed before a response", { errorName: name });
     throw new AiError(
@@ -404,7 +414,7 @@ async function requestGroqJson<T>(args: {
     for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
       if (deps.deadlineAt !== undefined && Date.now() >= deps.deadlineAt) {
         if (lastError !== null) throw lastError;
-        throw timeoutError();
+        throw timeoutError(true);
       }
       try {
         const content = await groqChat(

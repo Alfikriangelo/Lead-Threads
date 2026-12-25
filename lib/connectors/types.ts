@@ -31,6 +31,8 @@ export type ConnectorSearchInput = {
   cursor?: string;
   /** Required by providers that act on behalf of a user (Threads). */
   accessToken?: string;
+  /** Absolute epoch-ms deadline shared by multi-step connector requests. */
+  deadlineAt?: number;
 };
 
 export type ConnectorDiagnostic = {

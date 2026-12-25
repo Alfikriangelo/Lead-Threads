@@ -115,6 +115,10 @@ export async function analyzePost(
       promptVersion: AI_PROMPT_VERSION,
     };
   } catch (error) {
+    // Running out of this invocation's budget is not a provider failure: let
+    // the caller release the item back to pending so the next batch resumes it
+    // instead of storing an unwanted heuristic fallback.
+    if (error instanceof AiError && error.deadlineExhausted) throw error;
     const fallbackEnabled =
       options.fallbackHeuristicOnRateLimit ?? isAiHeuristicFallbackEnabled();
     if (fallbackEnabled && error instanceof AiError) {
@@ -201,6 +205,7 @@ export async function generateReply(input: {
         usedModel === provider.model ? provider.name : `groq:${usedModel}`,
     };
   } catch (error) {
+    if (error instanceof AiError && error.deadlineExhausted) throw error;
     const fallbackEnabled =
       options.fallbackHeuristicOnRateLimit ?? isAiHeuristicFallbackEnabled();
     if (fallbackEnabled && error instanceof AiError) {

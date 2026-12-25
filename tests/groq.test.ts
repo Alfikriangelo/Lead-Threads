@@ -334,6 +334,32 @@ describe("Groq analysis hardening", () => {
     assert.equal(calls, 3);
   });
 
+  it("fails fast without fetching when the limiter cannot fit the deadline", async () => {
+    let calls = 0;
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        {
+          fetchImpl: async () => {
+            calls += 1;
+            return new Response("{}", { status: 200 });
+          },
+          deadlineAt: Date.now() + 5_000,
+          rateLimiter: {
+            acquire: async () => false,
+          },
+        },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "timeout" &&
+        error.deadlineExhausted === true,
+    );
+    assert.equal(calls, 0);
+  });
+
   it("preserves rate_limit when Retry-After cannot fit the batch deadline", async () => {
     let calls = 0;
     let sleeps = 0;

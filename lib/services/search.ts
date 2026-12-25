@@ -97,6 +97,8 @@ export type SearchAnalysisBatchResult = SearchAnalysisSummary & {
   remaining: number;
   /** True when no pending or running items remain. */
   done: boolean;
+  /** True when an item was released back to pending to respect the budget. */
+  deferred: boolean;
 };
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -343,7 +345,7 @@ async function processClaimedItem(
   claimed: ClaimedSearchResultAnalysis,
   deadlineAt: number,
   learningPreferences: LearnedPreferences | null,
-): Promise<void> {
+): Promise<boolean> {
   const { item, attempts } = claimed;
   const post = item.post;
   try {
@@ -356,7 +358,7 @@ async function processClaimedItem(
         analysisAttempts: attempts,
         leaseExpiresAt: null,
       });
-      return;
+      return false;
     }
 
     recordMetric("analysis_attempts_total");
@@ -389,7 +391,7 @@ async function processClaimedItem(
         });
         recordMetric("analysis_prefilter_local_total");
         recordMetric("analysis_completed_total");
-        return;
+        return false;
       }
     }
 
@@ -411,6 +413,7 @@ async function processClaimedItem(
       leaseExpiresAt: null,
     });
     recordMetric("analysis_completed_total");
+    return false;
   } catch (error) {
     const code = analysisFailureCode(error);
     const message = errorMessage(error, "AI analysis failed for this post.");
@@ -418,7 +421,9 @@ async function processClaimedItem(
     // failure. Release the item back to pending so the next batch resumes it
     // without forcing the user to click Retry.
     const budgetExhausted =
-      code === "AI_TIMEOUT" && Date.now() >= deadlineAt - 2_000;
+      code === "AI_TIMEOUT" &&
+      ((error instanceof AiError && error.deadlineExhausted) ||
+        Date.now() >= deadlineAt - 2_000);
     await store.updateSearchResultStatus(userId, historyId, post.id, {
       analysisStatus: budgetExhausted ? "pending" : "failed",
       analysisErrorCode: budgetExhausted ? null : code,
@@ -428,10 +433,11 @@ async function processClaimedItem(
     });
     if (budgetExhausted) {
       recordMetric("analysis_deferred_total");
-      return;
+      return true;
     }
     recordMetric("analysis_failed_total");
     recordMetric(`analysis_failed_${code.toLowerCase()}_total`);
+    return false;
   }
 }
 
@@ -484,6 +490,7 @@ export async function processSearchAnalysisBatch(
       processed: 0,
       remaining: 0,
       done: true,
+      deferred: false,
     };
   }
 
@@ -534,6 +541,7 @@ export async function processSearchAnalysisBatch(
   }
 
   let processed = 0;
+  let deferred = false;
   while (deadlineAt - now() >= minItemBudgetMs) {
     const claimedAt = now();
     const nowIso = new Date(claimedAt).toISOString();
@@ -546,7 +554,7 @@ export async function processSearchAnalysisBatch(
     );
     if (!claimed) break;
     processed += 1;
-    await processClaimedItem(
+    const itemDeferred = await processClaimedItem(
       store,
       userId,
       historyId,
@@ -554,6 +562,10 @@ export async function processSearchAnalysisBatch(
       deadlineAt,
       learningPreferences,
     );
+    if (itemDeferred) {
+      deferred = true;
+      break;
+    }
   }
 
   const refreshed = await store.getSearchHistoryResults(userId, historyId);
@@ -587,6 +599,7 @@ export async function processSearchAnalysisBatch(
       processed,
       remaining,
       done: false,
+      deferred,
     };
   }
 
@@ -641,6 +654,7 @@ export async function processSearchAnalysisBatch(
     processed,
     remaining: 0,
     done: true,
+    deferred,
   };
 }
 
@@ -667,6 +681,8 @@ export async function processNextSearchAnalysisBatch(
   userId: string,
   options: ProcessNextSearchAnalysisOptions = {},
 ): Promise<NextSearchAnalysisBatchResult> {
+  // `deferred` is internal to the batch loop above; callers only care about
+  // progress, remaining work, and whether another active history exists.
   const { excludeHistoryId, ...batchOptions } = options;
   const store = await getStore();
   const active = await store.findLatestActiveSearchHistory(
@@ -734,7 +750,7 @@ export async function runSearchAnalysis(
       store,
     });
     if (!batch) return null;
-    if (batch.done || batch.processed === 0) {
+    if (batch.done || batch.deferred || batch.processed === 0) {
       return {
         history: batch.history,
         items: batch.items,
@@ -839,6 +855,8 @@ export type RunSearchOptions = {
   scheduled?: boolean;
   /** Deterministic seed (e.g. current hour) for rotating planner queries. */
   rotationSeed?: number;
+  /** Absolute epoch-ms deadline for planning and connector calls. */
+  deadlineAt?: number;
 };
 
 export async function runSearch(
@@ -979,13 +997,18 @@ export async function runSearch(
     const maxQueries = connector.capabilities.multiKeyword
       ? limits.maxKeywords
       : 1;
-    const plan = await planSearch({
-      goal: input.goal,
-      keywords: input.keywords.length > 0 ? input.keywords : undefined,
-      maxQueries,
-      language: input.language,
-      rotationSeed: options.rotationSeed,
-    });
+    const plan = await planSearch(
+      {
+        goal: input.goal,
+        keywords: input.keywords.length > 0 ? input.keywords : undefined,
+        maxQueries,
+        language: input.language,
+        rotationSeed: options.rotationSeed,
+      },
+      options.deadlineAt === undefined
+        ? {}
+        : { groqDeps: { deadlineAt: options.deadlineAt } },
+    );
     parameters.plan = plan;
     parameters.keywords = plan.queries;
     effectiveKeywords = plan.queries;
@@ -998,6 +1021,15 @@ export async function runSearch(
   const candidateLimit = getSearchCandidateLimit(input.limit);
   let connectorResult;
   try {
+    if (
+      options.deadlineAt !== undefined &&
+      Date.now() >= options.deadlineAt
+    ) {
+      throw new ConnectorError(
+        "timeout",
+        "The search ran out of time. It will continue on the next run.",
+      );
+    }
     connectorResult = await connector.search({
       keywords: effectiveKeywords,
       limit: candidateLimit,
@@ -1006,6 +1038,7 @@ export async function runSearch(
       language: input.language,
       cursor: input.cursor,
       accessToken,
+      deadlineAt: options.deadlineAt,
     });
   } catch (error) {
     const status: SearchStatus =

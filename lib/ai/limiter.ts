@@ -33,9 +33,13 @@ export class AiRequestLimiter {
       ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   }
 
-  acquire(estimatedTokens: number): Promise<void> {
+  /**
+   * Reserves a request slot. When `deadlineAt` is supplied, returns false
+   * instead of sleeping past the caller's absolute epoch-ms deadline.
+   */
+  acquire(estimatedTokens: number, deadlineAt?: number): Promise<boolean> {
     const run = this.tail.then(() =>
-      this.waitForSlot(Math.max(0, Math.ceil(estimatedTokens))),
+      this.waitForSlot(Math.max(0, Math.ceil(estimatedTokens)), deadlineAt),
     );
     this.tail = run.then(
       () => undefined,
@@ -68,7 +72,10 @@ export class AiRequestLimiter {
     return tokensUsed + requested > this.options.tokensPerMin;
   }
 
-  private async waitForSlot(requestedTokens: number): Promise<void> {
+  private async waitForSlot(
+    requestedTokens: number,
+    deadlineAt?: number,
+  ): Promise<boolean> {
     const {
       requestsPerMin,
       tokensPerMin,
@@ -78,6 +85,7 @@ export class AiRequestLimiter {
 
     for (;;) {
       const now = this.now();
+      if (deadlineAt !== undefined && now >= deadlineAt) return false;
       const events = this.pruneEvents(now);
       const tokensUsed = events.reduce(
         (sum, event) => sum + event.tokens,
@@ -109,7 +117,12 @@ export class AiRequestLimiter {
       if (waitMs <= 0) {
         this.events.push({ at: now, tokens });
         this.lastRequestAt = now;
-        return;
+        return true;
+      }
+
+      // Do not start a sleep that would wake after the caller's deadline.
+      if (deadlineAt !== undefined && now + waitMs >= deadlineAt) {
+        return false;
       }
 
       recordMetric("ai_rate_limiter_waits_total");

@@ -540,6 +540,84 @@ describe("hourly search scheduler", () => {
     );
   });
 
+  it("does not start a duplicate search while an active analysis is still leased, and records a partial run", async () => {
+    const store = new DemoStore();
+    const userId = "sched-active-drain-user";
+    const schedule = scheduleFor(userId, {
+      goal: "",
+      keywords: ["website"],
+      source: "threads",
+      limit: 1,
+      autoReply: false,
+    });
+    await store.saveSearchSchedule(schedule);
+    const post = await store.upsertPost({
+      userId,
+      source: "threads",
+      externalPostId: "lease-running-post",
+      authorIdentifier: "buyer",
+      content:
+        "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan.",
+      permalink: null,
+      publishedAt: "2026-12-25T09:00:00.000Z",
+      retrievedAt: "2026-12-25T09:30:00.000Z",
+    });
+    const history = await store.createSearchHistory({
+      userId,
+      dataSource: "threads",
+      keyword: "website",
+      parameters: {
+        keywords: ["website"],
+        limit: 1,
+        analyze: true,
+        schedule: true,
+      },
+      status: "running",
+      resultCount: 1,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: null,
+    });
+    await store.setSearchHistoryResults(userId, history.id, [
+      { postId: post.id, analysisStatus: "running" },
+    ]);
+    await store.updateSearchResultStatus(
+      userId,
+      history.id,
+      post.id,
+      {
+        analysisStatus: "running",
+        analysisAttempts: 1,
+        leaseExpiresAt: "2026-12-25T14:00:00.000Z",
+      },
+    );
+
+    const connector = new PoolConnector([], "threads");
+    const result = await runSearchSchedule(schedule, {
+      store,
+      connector,
+      now: () => new Date("2026-12-25T13:59:00.000Z"),
+      budgetMs: 10_000,
+    });
+
+    assert.equal(result.status, "partial");
+    assert.equal(result.analysisPending, true);
+    assert.equal(result.fetchedCount, 0);
+    assert.equal(connector.requestedLimits.length, 0);
+    const histories = await store.listSearchHistory(userId, 10, 0);
+    assert.equal(histories.length, 1);
+    const runs = await store.listSearchScheduleRuns(userId);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].status, "partial");
+    assert.equal(runs[0].analysisPending, true);
+    assert.equal(runs[0].searchHistoryId, history.id);
+    assert.ok(runs[0].startedAt);
+    assert.ok(runs[0].finishedAt);
+    const updatedSchedule = await store.getSearchSchedule(userId);
+    assert.equal(updatedSchedule?.lastRunStatus, "partial");
+    assert.equal(updatedSchedule?.lastRunAt, "2026-12-25T13:59:00.000Z");
+  });
+
   it("records a manual run separately from the hourly sweep and keeps its timestamps", async () => {
     const store = new DemoStore();
     const userId = "sched-manual-user";

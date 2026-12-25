@@ -237,18 +237,23 @@ export async function importManualLead(
 export async function generateDraftReplyForLead(
   userId: string,
   leadId: string,
-  options: { store?: DataStore } = {},
+  options: { store?: DataStore; deadlineAt?: number } = {},
 ): Promise<ReplySuggestionRecord> {
   const store = options.store ?? (await getStore());
   const lead = await store.getLeadDetail(userId, leadId);
   if (!lead) {
     throw new ApiError("NOT_FOUND", "Lead not found.", 404);
   }
-  const draft = await generateReply({
-    content: lead.post.content,
-    authorIdentifier: lead.post.authorIdentifier,
-    analysis: lead.analysis,
-  });
+  const draft = await generateReply(
+    {
+      content: lead.post.content,
+      authorIdentifier: lead.post.authorIdentifier,
+      analysis: lead.analysis,
+    },
+    options.deadlineAt === undefined
+      ? {}
+      : { groqDeps: { deadlineAt: options.deadlineAt } },
+  );
   return store.createReply({
     userId,
     leadId,
@@ -334,7 +339,7 @@ export async function sendReplyForUser(
   userId: string,
   replyId: string,
   content: string,
-  options: { store?: DataStore; now?: () => Date } = {},
+  options: { store?: DataStore; now?: () => Date; deadlineAt?: number } = {},
 ): Promise<ReplySuggestionRecord> {
   const store = options.store ?? (await getStore());
   const reply = await store.getReply(userId, replyId);
@@ -417,17 +422,38 @@ export async function sendReplyForUser(
     );
   }
 
-  const replyToId = await resolveThreadsReplyTargetId({
-    source: lead.post.source,
-    externalPostId: lead.post.externalPostId,
-    permalink: lead.post.permalink,
-  });
-  const { remoteReplyId } = await publishThreadsReply({
-    threadsUserId: connection.providerUserId,
-    accessToken,
-    text,
-    replyToId,
-  });
+  if (
+    options.deadlineAt !== undefined &&
+    Date.now() >= options.deadlineAt
+  ) {
+    throw new ConnectorError(
+      "timeout",
+      "Sending ran out of time for this run. It will continue on the next run.",
+    );
+  }
+  const replyToId = await resolveThreadsReplyTargetId(
+    {
+      source: lead.post.source,
+      externalPostId: lead.post.externalPostId,
+      permalink: lead.post.permalink,
+    },
+    options.deadlineAt === undefined
+      ? {}
+      : {
+          timeoutMs: Math.max(1, options.deadlineAt - Date.now()),
+        },
+  );
+  const { remoteReplyId } = await publishThreadsReply(
+    {
+      threadsUserId: connection.providerUserId,
+      accessToken,
+      text,
+      replyToId,
+    },
+    options.deadlineAt === undefined
+      ? {}
+      : { deadlineAt: options.deadlineAt },
+  );
   const sent = await store.markReplySent(userId, reply.id, {
     content: text,
     sentAt: (options.now?.() ?? new Date()).toISOString(),

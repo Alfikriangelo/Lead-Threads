@@ -580,8 +580,12 @@ iterates enabled schedules:
   `parameters.schedule = true`, then drains the queued analysis in bounded
   batches. If the previous scheduled analysis is still queued, the next hourly
   run drains it before starting a new search. The whole sweep stays inside a
-  45-second budget (under the route's 60-second limit); schedules that run out
-  of budget are recorded as failed and retried on the next hour.
+  40-second budget (under the route's 60-second limit), and every AI, search,
+  and reply call receives that deadline so it fails fast instead of waiting
+  through a rate-limit window or provider timeout. Work left over is released
+  back to pending, recorded as `partial`, and resumed on the next hourly run;
+  only schedules skipped after the sweep budget is spent are recorded as
+  `failed`.
 - **Save relevant leads.** Every analyzed relevant post in scheduled search
   history whose goal matches the schedule's current goal (or whose keywords
   match a keyword-only schedule) is saved as a lead if it is not already saved.

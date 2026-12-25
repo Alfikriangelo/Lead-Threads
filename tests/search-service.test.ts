@@ -12,6 +12,7 @@ import {
   type ConnectorSearchResult,
   type ConnectorStatus,
 } from "@/lib/connectors/types";
+import { resetAiRequestLimiter } from "@/lib/ai/limiter";
 import { detectPostLanguage } from "@/lib/post-language";
 import { hasIndonesianQuery, matchesSearchItemCriteria } from "@/lib/search-plan";
 import {
@@ -982,6 +983,77 @@ describe("search orchestration", () => {
     assert.equal(finished.history.status, "completed");
     assert.ok(finished.items.every((item) => item.analysisStatus === "completed"));
     assert.ok(finished.items.every((item) => item.analysisAttempts === 1));
+  });
+
+  it("defers an analysis back to pending when the limiter would wait past the deadline", async () => {
+    const previous = {
+      requests: process.env.AI_REQUESTS_PER_MIN,
+      tokens: process.env.AI_TOKEN_BUDGET_PER_MIN,
+      interval: process.env.AI_MIN_REQUEST_INTERVAL_MS,
+    };
+    process.env.AI_REQUESTS_PER_MIN = "1";
+    process.env.AI_TOKEN_BUDGET_PER_MIN = "200000";
+    process.env.AI_MIN_REQUEST_INTERVAL_MS = "0";
+    resetAiRequestLimiter();
+    try {
+      await withAiEnv({ key: "test-key", fallback: "true" }, async () => {
+        let calls = 0;
+        globalThis.fetch = (async () => {
+          calls += 1;
+          return chatResponse(JSON.stringify(groqAnalysis()));
+        }) as typeof fetch;
+
+        const input = searchSchema.parse({
+          keywords: ["web app"],
+          source: "demo",
+          limit: 2,
+        });
+        const outcome = await runSearch(
+          "search-user-limiter-deadline",
+          input,
+        );
+        assert.equal(outcome.items.length, 2);
+
+        const batch = await processSearchAnalysisBatch(
+          "search-user-limiter-deadline",
+          outcome.history.id,
+          { budgetMs: 45_000, minItemBudgetMs: 0 },
+        );
+        assert.ok(batch);
+        assert.equal(calls, 1);
+        assert.equal(batch.done, false);
+        assert.equal(batch.deferred, true);
+        assert.equal(batch.remaining, 1);
+        const statuses = batch.items
+          .map((item) => item.analysisStatus)
+          .sort();
+        assert.deepEqual(statuses, ["completed", "pending"]);
+        const pending = batch.items.find(
+          (item) => item.analysisStatus === "pending",
+        );
+        assert.ok(pending);
+        assert.equal(pending.analysis, null);
+        assert.equal(pending.analysisErrorCode, null);
+        assert.equal(pending.analysisAttempts, 1);
+      });
+    } finally {
+      if (previous.requests === undefined) {
+        delete process.env.AI_REQUESTS_PER_MIN;
+      } else {
+        process.env.AI_REQUESTS_PER_MIN = previous.requests;
+      }
+      if (previous.tokens === undefined) {
+        delete process.env.AI_TOKEN_BUDGET_PER_MIN;
+      } else {
+        process.env.AI_TOKEN_BUDGET_PER_MIN = previous.tokens;
+      }
+      if (previous.interval === undefined) {
+        delete process.env.AI_MIN_REQUEST_INTERVAL_MS;
+      } else {
+        process.env.AI_MIN_REQUEST_INTERVAL_MS = previous.interval;
+      }
+      resetAiRequestLimiter();
+    }
   });
 
   it("reclaims a stale running analysis after its lease expires", async () => {

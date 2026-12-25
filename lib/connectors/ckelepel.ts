@@ -470,7 +470,10 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
       MAX_SEARCH_CANDIDATE_LIMIT,
       Math.max(cursorOffset + input.limit, cursorOffset + localFilterExtra),
     );
-    const deadlineAt = Date.now() + this.timeoutMs;
+    const deadlineAt =
+      input.deadlineAt !== undefined
+        ? Math.min(Date.now() + this.timeoutMs, input.deadlineAt)
+        : Date.now() + this.timeoutMs;
 
     const invokeSearch = async (strict: boolean): Promise<unknown> => {
       const remainingMs = deadlineAt - Date.now();

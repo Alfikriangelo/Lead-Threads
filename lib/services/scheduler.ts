@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { AiError } from "@/lib/ai";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import { ConnectorError } from "@/lib/connectors/types";
 import {
@@ -23,9 +24,9 @@ import {
 } from "./leads";
 import { processSearchAnalysisBatch, runSearch } from "./search";
 
-/** Stay inside the route's 60 second max duration. */
-export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 45_000;
-const MIN_SEARCH_START_BUDGET_MS = 5_000;
+/** Stay safely inside the route's 60 second max duration. */
+export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 40_000;
+const MIN_SEARCH_START_BUDGET_MS = 20_000;
 const REPLY_RESERVE_MS = 12_000;
 const RECENT_SCHEDULED_HISTORY_LIMIT = 100;
 const GLOBAL_REPLY_ERROR_CODES = new Set<ConnectorError["code"]>([
@@ -234,7 +235,7 @@ async function drainHistoryAnalysis(
       done = true;
       break;
     }
-    if (batch.processed === 0) break;
+    if (batch.deferred || batch.processed === 0) break;
   }
   if (!done) {
     const refreshed = await ctx.store.getSearchHistory(userId, historyId);
@@ -264,13 +265,20 @@ async function ensureRelevantLeads(
   ctx: ScheduleContext,
   userId: string,
   histories: SearchHistoryRecord[],
+  deadlineMs: number,
 ): Promise<{
   newLeads: number;
   errors: string[];
+  incomplete: boolean;
 }> {
   let newLeads = 0;
   const errors: string[] = [];
-  for (const history of histories) {
+  let incomplete = false;
+  outer: for (const history of histories) {
+    if (ctx.now().getTime() >= deadlineMs) {
+      incomplete = true;
+      break;
+    }
     let items: SearchResultItem[];
     try {
       items = await ctx.store.getSearchHistoryResults(userId, history.id);
@@ -281,6 +289,10 @@ async function ensureRelevantLeads(
       continue;
     }
     for (const item of items) {
+      if (ctx.now().getTime() >= deadlineMs) {
+        incomplete = true;
+        break outer;
+      }
       if (!item.analysis?.isRelevant) continue;
       if (!matchesScheduleGoalStrictly(history, item)) continue;
       try {
@@ -295,7 +307,7 @@ async function ensureRelevantLeads(
       }
     }
   }
-  return { newLeads, errors };
+  return { newLeads, errors, incomplete };
 }
 
 async function sendScheduledReplies(
@@ -377,6 +389,7 @@ async function sendScheduledReplies(
           detail.replies.find((reply) => !reply.sentAt) ??
           (await generateDraftReplyForLead(schedule.userId, lead.id, {
             store: ctx.store,
+            deadlineAt: deadlineMs,
           }));
         if (ctx.now().getTime() >= deadlineMs) {
           incomplete = true;
@@ -386,7 +399,7 @@ async function sendScheduledReplies(
           schedule.userId,
           draft.id,
           draft.generatedContent,
-          { store: ctx.store, now: ctx.now },
+          { store: ctx.store, now: ctx.now, deadlineAt: deadlineMs },
         );
         replied += 1;
         try {
@@ -398,6 +411,13 @@ async function sendScheduledReplies(
           // trigger a duplicate send on the next run.
         }
       } catch (error) {
+        if (
+          ctx.now().getTime() >= deadlineMs ||
+          (error instanceof AiError && error.deadlineExhausted)
+        ) {
+          incomplete = true;
+          break outer;
+        }
         errors.push(
           safeErrorMessage(error, "Could not send an automated reply."),
         );
@@ -471,6 +491,7 @@ async function runOneSchedule(
         connector: ctx.connector,
         scheduled: true,
         rotationSeed,
+        deadlineAt: deadlineMs,
       });
       fetchedCount = outcome.items.length;
       searchHistoryId = outcome.history.id;
@@ -495,9 +516,17 @@ async function runOneSchedule(
     const scopedHistories = histories.filter((history) =>
       historyMatchesScheduleScope(schedule, history),
     );
-    const leadResult = await ensureRelevantLeads(ctx, userId, scopedHistories);
+    const leadResult = await ensureRelevantLeads(
+      ctx,
+      userId,
+      scopedHistories,
+      deadlineMs,
+    );
     leadsSavedCount = leadResult.newLeads;
     errors.push(...leadResult.errors);
+    if (leadResult.incomplete) {
+      errors.push("Some leads will be saved on the next hourly run.");
+    }
 
     const replyResult = await sendScheduledReplies(
       ctx,

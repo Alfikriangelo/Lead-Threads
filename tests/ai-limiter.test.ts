@@ -66,4 +66,46 @@ describe("client-side AI request limiter", () => {
 
     assert.deepEqual(waits, [60000]);
   });
+
+  it("declines a request instead of sleeping past the caller deadline", async () => {
+    let now = 0;
+    const waits: number[] = [];
+    const limiter = new AiRequestLimiter({
+      requestsPerMin: 1,
+      tokensPerMin: 1000,
+      minIntervalMs: 0,
+      now: () => now,
+      sleep: async (ms) => {
+        waits.push(ms);
+        now += ms;
+      },
+    });
+
+    assert.equal(await limiter.acquire(100), true);
+    assert.equal(await limiter.acquire(100, 30_000), false);
+    assert.deepEqual(waits, []);
+    assert.equal(now, 0);
+
+    // With enough deadline the same queued request still waits normally.
+    assert.equal(await limiter.acquire(100, 65_000), true);
+    assert.deepEqual(waits, [60000]);
+    assert.equal(now, 60_000);
+  });
+
+  it("declines immediately when the deadline has already passed", async () => {
+    const now = 10_000;
+    let sleeps = 0;
+    const limiter = new AiRequestLimiter({
+      requestsPerMin: 5,
+      tokensPerMin: 1000,
+      minIntervalMs: 0,
+      now: () => now,
+      sleep: async () => {
+        sleeps += 1;
+      },
+    });
+
+    assert.equal(await limiter.acquire(100, 10_000), false);
+    assert.equal(sleeps, 0);
+  });
 });
