@@ -169,7 +169,7 @@ API routes (all JSON routes use the response envelope above):
 - `PATCH /api/profile`
 - `GET/PUT /api/schedule` (per-user hourly automation configuration)
 - `POST /api/schedule/run` (signed-in user runs their saved hourly schedule once immediately)
-- `GET/POST /api/cron/learn`, `GET/POST /api/cron/schedule` (cron-secret protected)
+- `GET/POST /api/cron/learn`, `GET/POST /api/cron/schedule`, `GET/POST /api/cron/process` (cron-secret protected)
 - `DELETE /api/workspace/data`
 - `GET /api/data-sources`, `POST /api/data-sources/[source]/disconnect`
 - Compatible alias `POST /api/connections/threads/disconnect`
@@ -239,7 +239,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `NEXT_PUBLIC_SITE_URL` | `https://threadsleadfinder.com` | `metadataBase`, canonical URLs, Open Graph, JSON-LD, `robots.txt`, `sitemap.xml`, default OAuth redirect |
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | empty | Enables Supabase auth and database mode; `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are accepted as aliases |
 | `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks, and scheduled jobs across users); never exposed to the browser |
-| `CRON_SECRET` | empty | Shared secret for `/api/cron/learn` and `/api/cron/schedule`; stored in Supabase Vault as `lead_threads_cron_secret` and sent by pg_cron/pg_net as `Authorization: Bearer <CRON_SECRET>` every hour |
+| `CRON_SECRET` | empty | Shared secret for `/api/cron/learn`, `/api/cron/schedule`, and `/api/cron/process`; stored in Supabase Vault as `lead_threads_cron_secret` and sent by pg_cron/pg_net as `Authorization: Bearer <CRON_SECRET>` |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
 | `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
@@ -256,7 +256,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
 | `THREADS_APP_ID`, `THREADS_APP_SECRET` | empty | Optional Meta Threads API OAuth app credentials; used only when `THREADS_META_API_ENABLED=true` and all credentials are present |
 | `THREADS_REDIRECT_URI` | `${NEXT_PUBLIC_SITE_URL}/api/auth/threads/callback` | OAuth redirect URI for the optional Meta Threads API connector |
-| `THREADS_SCOPES` | `threads_basic,threads_keyword_search,threads_content_publish` | Permissions requested during optional Meta OAuth; `threads_content_publish` is required for Send to Threads |
+| `THREADS_SCOPES` | `threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies` | Permissions requested during optional Meta OAuth; `threads_content_publish` is required for Send to Threads and `threads_read_replies` lets the app check existing comments before replying |
 | `TOKEN_ENCRYPTION_KEY` | empty | 32-byte base64 key for AES-256-GCM encryption of Threads access tokens at rest; required only for the optional Meta connector |
 | `THREADS_CKELEPEL_ENABLED` | `false` | Fail-closed flag for the live ckelepel-threads connector; only the exact value `true` opens the first gate |
 | `THREADS_CKELEPEL_AUTHORIZATION_STATUS` | `pending` | Must be `approved` for the ckelepel-threads gate to open |
@@ -599,9 +599,10 @@ iterates enabled schedules:
   40-second budget (under the route's 60-second limit), and every AI, search,
   and reply call receives that deadline so it fails fast instead of waiting
   through a rate-limit window or provider timeout. Work left over is released
-  back to pending, recorded as `partial`, and resumed on the next hourly run;
-  only schedules skipped after the sweep budget is spent are recorded as
-  `failed`.
+  back to pending, recorded as `partial`, and drained by the frequent queue
+  worker (`POST /api/cron/process`, every minute) so it does not wait for the
+  next hourly sweep; only schedules skipped after the sweep budget is spent
+  are recorded as `failed`.
 - **Save relevant leads.** Every analyzed relevant post in scheduled search
   history whose goal matches the schedule's current goal (or whose keywords
   match a keyword-only schedule) is saved as a lead if it is not already saved.
@@ -609,18 +610,23 @@ iterates enabled schedules:
   replies through the connected Threads account to the owners of posts from
   those goal-scoped searches only, for eligible live posts with a lead score of
   75 or higher (`AUTO_REPLY_MIN_SCORE`, aligned with the High priority
-  threshold), up to `maxRepliesPerRun` per run. Lower-scoring relevant posts
-  are still saved as leads but are left for manual review. Histories from an
-  older goal are excluded, so
-  changing the goal never sends replies to old-goal posts. It skips posts that
-  already have a sent reply and leads marked `Contacted`, `Converted`, or
-  `Not Interested`, checks
-  the same send readiness as manual Send (`THREADS_META_API_ENABLED=true`,
-  credentials, `TOKEN_ENCRYPTION_KEY`, connected unexpired account with
+  threshold), up to `maxRepliesPerRun` per run. A qualifying lead is replied to
+  immediately when its analysis batch finishes (including batches drained by
+  the every-minute queue worker) instead of waiting for the next hourly sweep.
+  Lower-scoring relevant posts are still saved as leads but are left for manual
+  review. Histories from an older goal are excluded, so changing the goal never
+  sends replies to old-goal posts. It skips posts that already have a sent reply
+  or a comment from the connected account anywhere in the post's Threads
+  conversation (checked through Meta `threads_read_replies`, with a gated
+  public-page fallback for existing tokens), and skips leads marked
+  `Contacted`, `Converted`, or `Not Interested`. It also checks the same send
+  readiness as manual Send (`THREADS_META_API_ENABLED=true`, credentials,
+  `TOKEN_ENCRYPTION_KEY`, connected unexpired account with
   `threads_content_publish`, numeric Threads post ID, and for ckelepel posts a
-  resolvable permalink), then marks sent leads `Contacted`. Auto-send is off
-  by default. If Meta sending is unavailable, leads are still saved and the
-  run is marked `partial` with a safe note.
+  resolvable permalink), then marks sent leads `Contacted`. If the account
+  already commented, the lead is marked `Contacted` without sending a second
+  reply. Auto-send is off by default. If Meta sending is unavailable, leads are
+  still saved and the run is marked `partial` with a safe note.
 - **Run summary.** Each run stores `last_run_at`, `last_run_status`
   (`success`, `partial`, or `failed`), `last_run_error`, `last_fetched_count`,
   and `last_replied_count`, shown in Settings and on the sidebar Automation
@@ -645,10 +651,12 @@ Auto-send cannot be used with manual imports, and unreachable or legacy
 demo-sourced posts are skipped. If a run runs out of time while sending, the
 remaining eligible leads are retried on the next hourly run.
 
-Hourly triggering runs in Supabase `pg_cron` + `pg_net` and reads the bearer
-token from Supabase Vault, so a missing secret or failed HTTP call is visible
-in `cron.job_run_details` and `net._http_response` instead of silently
-returning 401. The GitHub Actions workflow remains as a manual
+Hourly and queue triggering runs in Supabase `pg_cron` + `pg_net` and reads the
+bearer token from Supabase Vault, so a missing secret or failed HTTP call is
+visible in `cron.job_run_details` and `net._http_response` instead of silently
+returning 401. `20261225000003_hourly_pg_cron.sql` schedules the hourly learn
+and sweep jobs; `20261226000002_queue_pg_cron.sql` schedules the queue worker
+every minute. The GitHub Actions workflow remains as a manual
 `workflow_dispatch` fallback with a secret check and `curl --fail-with-body`.
 
 ### Threads setup
@@ -660,8 +668,11 @@ integration, disabled by default, and is not required.
 To use the official Meta Threads API anyway:
 
 1. Create a Threads app in the Meta developer dashboard, add the Threads API
-   use case, and request `threads_basic`, `threads_keyword_search`, and (if you
-   want the reply Send button) `threads_content_publish`.
+   use case, and request `threads_basic`, `threads_keyword_search`,
+   `threads_content_publish` (for the reply Send button), and
+   `threads_read_replies` (to check whether you already commented on a post
+   before sending another reply). Reconnect an existing Threads account after
+   adding a permission.
 2. Set `THREADS_REDIRECT_URI` to
    `<origin>/api/auth/threads/callback` and register the same URL in the app.
 3. Set `THREADS_META_API_ENABLED=true`, `THREADS_APP_ID`,

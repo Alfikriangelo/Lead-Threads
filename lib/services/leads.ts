@@ -6,8 +6,10 @@ import {
   applyContentAwareGuards,
 } from "@/lib/ai/heuristic";
 import { ApiError } from "@/lib/api";
+import { checkCkelepelPostForOwnReply } from "@/lib/connectors/ckelepel";
 import {
   canResolveCkelepelThreadsReplyTarget,
+  hasOwnThreadsReplyInConversation,
   publishThreadsReply,
   resolveThreadsReplyTargetId,
 } from "@/lib/connectors/threads";
@@ -36,6 +38,7 @@ import type {
   UpdateLeadInput,
 } from "@/lib/validation";
 import { savePostAnalysis } from "./analysis";
+import { loadThreadsHomeFeedCookieForSearch } from "./threads-home-feed";
 
 export type LeadListResult = {
   items: LeadListItem[];
@@ -361,6 +364,121 @@ export async function getReplySendReadinessForUser(
   return { ready: true, postSendable: true, reason: null };
 }
 
+const REPLY_ALREADY_COMMENTED_CODE = "REPLY_ALREADY_COMMENTED";
+
+function alreadyCommentedError(): ApiError {
+  return new ApiError(
+    REPLY_ALREADY_COMMENTED_CODE,
+    "You already commented on this Threads post, so no new reply was sent.",
+    409,
+  );
+}
+
+/** True when sending was skipped because the account already commented there. */
+export function isAlreadyCommentedReplyError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === REPLY_ALREADY_COMMENTED_CODE;
+}
+
+/**
+ * Public-page fallback for checking existing comments when the Meta token
+ * lacks the reply-read permission. Returns null when verification was not
+ * possible so callers can fail closed instead of posting a duplicate comment.
+ */
+async function tryPublicOwnReplyFallback(input: {
+  store: DataStore;
+  userId: string;
+  post: PostRecord;
+  connection: ConnectedAccount;
+  deadlineAt?: number;
+}): Promise<boolean | null> {
+  if (!input.post.permalink) return null;
+  const remainingMs =
+    input.deadlineAt === undefined
+      ? undefined
+      : input.deadlineAt - Date.now();
+  if (remainingMs !== undefined && remainingMs <= 0) return null;
+
+  let cookie: string | undefined;
+  try {
+    cookie = (
+      await loadThreadsHomeFeedCookieForSearch({
+        userId: input.userId,
+        store: input.store,
+      })
+    ).cookie;
+  } catch {
+    // Only the owner has a saved session cookie; public replies may still work
+    // without one.
+    cookie = undefined;
+  }
+
+  try {
+    const result = await checkCkelepelPostForOwnReply(
+      {
+        permalink: input.post.permalink,
+        username: input.connection.username,
+        userId: input.connection.providerUserId,
+      },
+      {
+        cookie,
+        ...(remainingMs === undefined
+          ? {}
+          : { timeoutMs: Math.min(12_000, Math.max(1_000, remainingMs)) }),
+      },
+    );
+    return result.hasOwnReply;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuses to send when the connected account already replied anywhere in the
+ * post's conversation, whether that comment came from an earlier automations
+ * run or was written manually in the Threads app.
+ */
+async function assertNoOwnThreadsComment(input: {
+  store: DataStore;
+  userId: string;
+  post: PostRecord;
+  connection: ConnectedAccount;
+  accessToken: string;
+  mediaId: string;
+  deadlineAt?: number;
+}): Promise<void> {
+  let primaryError: unknown = null;
+  try {
+    const hasOwnReply = await hasOwnThreadsReplyInConversation({
+      mediaId: input.mediaId,
+      accessToken: input.accessToken,
+      username: input.connection.username,
+      deadlineAt: input.deadlineAt,
+    });
+    if (hasOwnReply) throw alreadyCommentedError();
+    return;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    primaryError = error;
+  }
+
+  // The Meta token may not have `threads_read_replies` yet (for example an
+  // older connection) or the Graph read can fail transiently. Re-check through
+  // the gated public page; only send when that check positively completes.
+  const fallback = await tryPublicOwnReplyFallback(input);
+  if (fallback === true) throw alreadyCommentedError();
+  if (fallback === false) return;
+  if (
+    primaryError instanceof ConnectorError &&
+    primaryError.code !== "not_authorized"
+  ) {
+    throw primaryError;
+  }
+  throw new ConnectorError(
+    "not_authorized",
+    "Threads could not verify whether you already commented on this post. Reconnect Threads in Settings and approve reply-reading permission, then try again.",
+  );
+}
+
 /**
  * Publishes the reply draft to Threads through the Meta Threads API using the
  * user's connected account, then records the sent content and remote reply ID.
@@ -488,6 +606,15 @@ export async function sendReplyForUser(
     },
     realDeadlineAt === undefined ? {} : { timeoutMs: remainingMs },
   );
+  await assertNoOwnThreadsComment({
+    store,
+    userId,
+    post: lead.post,
+    connection,
+    accessToken,
+    mediaId: replyToId,
+    deadlineAt: realDeadlineAt,
+  });
   const { remoteReplyId } = await publishThreadsReply(
     {
       threadsUserId: connection.providerUserId,

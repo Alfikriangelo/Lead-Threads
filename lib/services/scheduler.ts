@@ -28,6 +28,8 @@ import { processSearchAnalysisBatch, runSearch } from "./search";
 
 /** Stay safely inside the route's 60 second max duration. */
 export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 40_000;
+/** Background analysis drain budget; leaves headroom under the 60s route limit. */
+export const DEFAULT_QUEUE_DRAIN_BUDGET_MS = 45_000;
 const MIN_SEARCH_START_BUDGET_MS = 20_000;
 const REPLY_RESERVE_MS = 12_000;
 const RECENT_SCHEDULED_HISTORY_LIMIT = 100;
@@ -64,6 +66,32 @@ export type RunScheduleOptions = {
 };
 
 export type RunScheduledSearchesOptions = RunScheduleOptions & {
+  schedules?: SearchSchedule[];
+};
+
+export type ScheduledQueueHistoryResult = {
+  userId: string;
+  historyId: string;
+  processed: number;
+  remaining: number;
+  done: boolean;
+  replied: number;
+  errors: string[];
+};
+
+export type ScheduledQueueSummary = {
+  schedulesChecked: number;
+  historiesProcessed: number;
+  totalProcessed: number;
+  totalPending: number;
+  totalReplied: number;
+  results: ScheduledQueueHistoryResult[];
+};
+
+export type RunScheduledQueueOptions = {
+  store?: DataStore;
+  now?: () => Date;
+  budgetMs?: number;
   schedules?: SearchSchedule[];
 };
 
@@ -453,7 +481,9 @@ async function runOneSchedule(
     leadsSavedCount = automationState.leadsSaved + leadResult.newLeads;
     errors.push(...leadResult.errors);
     if (leadResult.incomplete) {
-      errors.push("Some leads will be saved on the next hourly run.");
+      errors.push(
+        "Some leads will be saved automatically as analysis continues.",
+      );
     }
 
     const replyResult = await sendScheduledReplies(
@@ -466,7 +496,9 @@ async function runOneSchedule(
     repliedCount = automationState.replied;
     errors.push(...automationState.errors);
     if (automationState.incomplete) {
-      errors.push("Auto-reply continues on the next hourly run.");
+      errors.push(
+        "Auto-reply continues automatically as more posts finish analyzing.",
+      );
     }
     if (
       automationState.replied === 0 &&
@@ -479,7 +511,7 @@ async function runOneSchedule(
     }
     if (analysisPending) {
       errors.push(
-        "Some analyses are still queued and will continue on the next hourly run.",
+        "Some analyses are still queued and will continue automatically in the background.",
       );
     }
 
@@ -684,6 +716,155 @@ export async function runScheduledSearches(
     schedulesFailed: results.filter((item) => item.status === "failed").length,
     totalFetched: results.reduce((sum, item) => sum + item.fetchedCount, 0),
     totalReplied: results.reduce((sum, item) => sum + item.repliedCount, 0),
+    results,
+  };
+}
+
+/**
+ * Frequent queue worker (wired every minute through pg_cron) that drains
+ * pending scheduled analyses between hourly sweeps. It uses the same
+ * lease-protected batch path as the hourly sweep, so qualifying leads are
+ * auto-replied the moment their classification completes instead of waiting
+ * for the next hour. The hourly sweep still starts new searches and records
+ * run history; this worker only finishes already-queued analyses.
+ */
+export async function runScheduledAnalysisQueue(
+  options: RunScheduledQueueOptions = {},
+): Promise<ScheduledQueueSummary> {
+  const store = options.store ?? (await getAdminStore());
+  const schedules =
+    options.schedules ?? (await store.listEnabledSearchSchedules());
+  const now = options.now ?? (() => new Date());
+  const startedAt = now();
+  const budgetMs = Math.max(
+    1_000,
+    options.budgetMs ?? DEFAULT_QUEUE_DRAIN_BUDGET_MS,
+  );
+  const deadlineMs = startedAt.getTime() + budgetMs;
+  const analysisDeadlineMs = deadlineMs - REPLY_RESERVE_MS;
+  const results: ScheduledQueueHistoryResult[] = [];
+  let totalProcessed = 0;
+  let totalPending = 0;
+  let totalReplied = 0;
+
+  outer: for (const schedule of schedules) {
+    if (now().getTime() >= analysisDeadlineMs) break;
+    let repliedBefore = 0;
+    if (schedule.autoReply) {
+      try {
+        repliedBefore = await store.countAutomationSentReplies(
+          schedule.userId,
+          "hourly",
+        );
+      } catch {
+        repliedBefore = 0;
+      }
+    }
+
+    let histories: SearchHistoryRecord[];
+    try {
+      histories = await listScheduledHistories(store, schedule.userId);
+    } catch (error) {
+      results.push({
+        userId: schedule.userId,
+        historyId: "",
+        processed: 0,
+        remaining: 0,
+        done: false,
+        replied: 0,
+        errors: [
+          safeErrorMessage(
+            error,
+            "Could not load scheduled search histories.",
+          ),
+        ],
+      });
+      continue;
+    }
+    const active = histories.filter(
+      (history) =>
+        isActiveHistory(history) &&
+        historyMatchesScheduleScope(schedule, history),
+    );
+    for (const history of active) {
+      const remainingMs = analysisDeadlineMs - now().getTime();
+      if (remainingMs <= 0) break outer;
+      try {
+        const batch = await processSearchAnalysisBatch(
+          schedule.userId,
+          history.id,
+          {
+            store,
+            budgetMs: remainingMs,
+            minItemBudgetMs: 0,
+            leaseMs: 120_000,
+            now: () => now().getTime(),
+            automation: {
+              trigger: "hourly",
+              allowDisabledSchedule: true,
+              deadlineAt: deadlineMs,
+            },
+          },
+        );
+        if (!batch) continue;
+        totalProcessed += batch.processed;
+        totalPending += batch.remaining;
+        results.push({
+          userId: schedule.userId,
+          historyId: history.id,
+          processed: batch.processed,
+          remaining: batch.remaining,
+          done: batch.done,
+          replied: 0,
+          errors: [],
+        });
+      } catch (error) {
+        results.push({
+          userId: schedule.userId,
+          historyId: history.id,
+          processed: 0,
+          remaining: 0,
+          done: false,
+          replied: 0,
+          errors: [
+            safeErrorMessage(
+              error,
+              "Could not continue the queued scheduled analysis.",
+            ),
+          ],
+        });
+      }
+    }
+
+    if (schedule.autoReply) {
+      let repliedAfter = repliedBefore;
+      try {
+        repliedAfter = await store.countAutomationSentReplies(
+          schedule.userId,
+          "hourly",
+        );
+      } catch {
+        repliedAfter = repliedBefore;
+      }
+      const replied = Math.max(0, repliedAfter - repliedBefore);
+      if (replied > 0) {
+        totalReplied += replied;
+        // Attribute this invocation's sends to the first history processed for
+        // this schedule; the per-history breakdown is informational only.
+        const target = results.find(
+          (item) => item.userId === schedule.userId && item.errors.length === 0,
+        );
+        if (target) target.replied = replied;
+      }
+    }
+  }
+
+  return {
+    schedulesChecked: schedules.length,
+    historiesProcessed: results.filter((item) => item.processed > 0).length,
+    totalProcessed,
+    totalPending,
+    totalReplied,
     results,
   };
 }

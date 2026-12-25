@@ -43,8 +43,14 @@ export type CkelepelSearchThreads = (
   options?: Record<string, unknown>,
 ) => Promise<unknown>;
 
+export type CkelepelGetPostReplies = (
+  target: string,
+  options?: Record<string, unknown>,
+) => Promise<unknown>;
+
 export type CkelepelModule = {
   searchThreads?: CkelepelSearchThreads;
+  getPostReplies?: CkelepelGetPostReplies;
 };
 
 export type CkelepelLoader = () => Promise<CkelepelModule>;
@@ -270,6 +276,155 @@ export function normalizeCkelepelResults(
   });
 
   return { posts, diagnostics };
+}
+
+export type CkelepelPostReply = {
+  id: string;
+  username: string | null;
+  userId: string | null;
+  text: string | null;
+};
+
+function normalizeReplyUserId(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function normalizeReplyUsername(value: unknown): string {
+  return typeof value === "string"
+    ? value.trim().replace(/^@+/, "").toLowerCase()
+    : "";
+}
+
+/** Maps the package's public reply shape without inventing missing fields. */
+export function normalizeCkelepelReplies(raw: unknown): CkelepelPostReply[] {
+  if (!isRecord(raw)) {
+    throw new ConnectorError(
+      "invalid_response",
+      "Live Threads returned an unexpected replies response.",
+    );
+  }
+  if (typeof raw.status === "string" && raw.status !== "ok") {
+    throw new ConnectorError(
+      "provider_error",
+      "Live Threads could not load this post's replies.",
+    );
+  }
+  if (!Array.isArray(raw.replies)) {
+    throw new ConnectorError(
+      "invalid_response",
+      "Live Threads returned an unexpected replies response.",
+    );
+  }
+  const replies: CkelepelPostReply[] = [];
+  for (const value of raw.replies) {
+    if (!isRecord(value)) continue;
+    const id = extractExternalId(value);
+    if (!id) continue;
+    replies.push({
+      id,
+      username: optionalString(value.username),
+      userId: normalizeReplyUserId(value.user_id),
+      text: optionalString(value.text),
+    });
+  }
+  return replies;
+}
+
+export type CkelepelReplyCheckOptions = {
+  gate?: () => CkelepelGate;
+  loader?: CkelepelLoader;
+  cookie?: string;
+  timeoutMs?: number;
+};
+
+export type CkelepelReplyCheckResult = {
+  hasOwnReply: boolean;
+};
+
+/**
+ * Public-page fallback used when the connected Meta token cannot read replies
+ * (missing `threads_read_replies`). Uses the already-gated ckelepel package and
+ * compares reply authors against the connected account's username or user ID.
+ */
+export async function checkCkelepelPostForOwnReply(
+  input: {
+    permalink: string;
+    username?: string | null;
+    userId?: string | null;
+    limit?: number;
+  },
+  options: CkelepelReplyCheckOptions = {},
+): Promise<CkelepelReplyCheckResult> {
+  const gate = (options.gate ?? getCkelepelGate)();
+  if (gate.reason !== "enabled") {
+    throw new ConnectorError(
+      "disabled",
+      "Live Threads reply verification is currently unavailable.",
+    );
+  }
+  let loadedModule: CkelepelModule;
+  try {
+    loadedModule = await (options.loader ?? loadCkelepelModule)();
+  } catch {
+    throw new ConnectorError(
+      "not_configured",
+      "Live Threads reply verification is not available right now.",
+    );
+  }
+  const getPostReplies = loadedModule?.getPostReplies;
+  if (typeof getPostReplies !== "function") {
+    throw new ConnectorError(
+      "not_configured",
+      "Live Threads reply verification is not available right now.",
+    );
+  }
+  const timeoutMs = Math.max(1_000, options.timeoutMs ?? 12_000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let raw: unknown;
+  try {
+    raw = await Promise.race([
+      Promise.resolve().then(() =>
+        getPostReplies(input.permalink.trim(), {
+          limit: Math.min(100, Math.max(1, Math.floor(input.limit ?? 50))),
+          ...(options.cookie ? { cookie: options.cookie } : {}),
+        }),
+      ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new ConnectorError(
+              "timeout",
+              "Live Threads took too long to check this post's replies. Please try again.",
+            ),
+          );
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    if (error instanceof ConnectorError) throw error;
+    throw new ConnectorError(
+      "provider_error",
+      "Live Threads could not check this post's replies. Please try again.",
+    );
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  const replies = normalizeCkelepelReplies(raw);
+  const targetUsername = normalizeReplyUsername(input.username);
+  const targetUserId = (input.userId ?? "").trim();
+  const hasOwnReply = replies.some((reply) => {
+    if (targetUserId && reply.userId && reply.userId === targetUserId) {
+      return true;
+    }
+    return (
+      Boolean(targetUsername) &&
+      normalizeReplyUsername(reply.username) === targetUsername
+    );
+  });
+  return { hasOwnReply };
 }
 
 /**

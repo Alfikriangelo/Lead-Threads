@@ -36,10 +36,10 @@ describe("Meta Threads API feature flag", () => {
     assert.equal(isThreadsConfigured(), false);
   });
 
-  it("requests publish permission by default for reply sending", () => {
+  it("requests publish and reply-read permissions by default", () => {
     assert.equal(
       DEFAULT_THREADS_SCOPES,
-      "threads_basic,threads_keyword_search,threads_content_publish",
+      "threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies",
     );
   });
 

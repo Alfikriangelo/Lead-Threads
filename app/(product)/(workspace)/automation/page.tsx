@@ -225,7 +225,7 @@ function RunMetrics({ run }: { run: SearchScheduleRun }) {
           <span aria-hidden="true" className="text-muted">
             ·
           </span>
-          <span className="text-warning">Analysis continues next hour</span>
+          <span className="text-warning">Analysis continues automatically</span>
         </>
       ) : null}
     </p>

@@ -3,6 +3,10 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import {
+  GET as processGET,
+  POST as processPOST,
+} from "@/app/api/cron/process/route";
 import { GET, POST } from "@/app/api/cron/schedule/route";
 
 const tempDir = path.join(
@@ -131,5 +135,42 @@ describe("cron schedule route", () => {
       }),
     );
     assert.equal(status, 200);
+  });
+
+  it("drains scheduled analyses through the queue worker route", async () => {
+    process.env.CRON_SECRET = "test-secret-123";
+    const request = new Request("http://localhost/api/cron/process", {
+      method: "GET",
+      headers: { authorization: "Bearer test-secret-123" },
+    });
+    const response = await processGET(request);
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      success?: boolean;
+      data?: {
+        schedulesChecked?: number;
+        historiesProcessed?: number;
+        totalProcessed?: number;
+        totalPending?: number;
+        totalReplied?: number;
+        results?: unknown[];
+      };
+    };
+    const summary = body.data;
+    assert.ok(summary);
+    assert.equal(summary!.schedulesChecked, 0);
+    assert.equal(summary!.historiesProcessed, 0);
+    assert.equal(summary!.totalProcessed, 0);
+    assert.equal(summary!.totalPending, 0);
+    assert.equal(summary!.totalReplied, 0);
+    assert.deepEqual(summary!.results, []);
+
+    const unauthorized = await processPOST(
+      new Request("http://localhost/api/cron/process", {
+        method: "POST",
+        headers: { authorization: "Bearer wrong-secret" },
+      }),
+    );
+    assert.equal(unauthorized.status, 401);
   });
 });

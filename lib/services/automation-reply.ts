@@ -17,6 +17,7 @@ import type { DataStore } from "@/lib/store/types";
 import {
   generateDraftReplyForLead,
   getReplySendReadinessForUser,
+  isAlreadyCommentedReplyError,
   saveLeadForUser,
   sendReplyForUser,
 } from "./leads";
@@ -243,6 +244,17 @@ export async function sendAutomatedReplyForScheduledItem(input: {
     }
     return { kind: "sent" };
   } catch (error) {
+    if (isAlreadyCommentedReplyError(error)) {
+      // The connected account already commented on this post (for example
+      // manually in the Threads app). Record it as contacted so future runs
+      // skip it instead of checking and skipping on every sweep.
+      try {
+        await store.updateLead(userId, lead.id, { status: "Contacted" });
+      } catch {
+        // Best effort; the comment check still prevents duplicate replies.
+      }
+      return { kind: "skipped" };
+    }
     if (
       now().getTime() >= deadlineAt ||
       (error instanceof AiError && error.deadlineExhausted)

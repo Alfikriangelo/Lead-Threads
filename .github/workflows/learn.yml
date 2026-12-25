@@ -41,3 +41,11 @@ jobs:
           curl --fail-with-body --silent --show-error --max-time 75 \
             -X POST "https://lead-threads.vercel.app/api/cron/schedule" \
             -H "Authorization: Bearer $CRON_SECRET"
+      - name: Drain queued scheduled analyses
+        if: always() && steps.secret_check.outcome == 'success'
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 75 \
+            -X POST "https://lead-threads.vercel.app/api/cron/process" \
+            -H "Authorization: Bearer $CRON_SECRET"

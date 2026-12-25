@@ -47,10 +47,12 @@ function cleanMessage(message: string | undefined, fallback: string): string {
   return value.length > 180 ? `${value.slice(0, 177)}...` : value;
 }
 
+type ThreadsErrorAction = "search" | "publish" | "replies";
+
 function classifyThreadsError(
   status: number,
   payload: GraphErrorPayload | null,
-  action: "search" | "publish" = "search",
+  action: ThreadsErrorAction = "search",
 ): ConnectorError {
   const code = payload?.error?.code ?? payload?.code;
   if (
@@ -61,7 +63,9 @@ function classifyThreadsError(
       "rate_limited",
       action === "publish"
         ? "Threads rate limit reached. Wait a few minutes before sending again."
-        : "Threads rate limit reached. Wait a few minutes before searching again.",
+        : action === "replies"
+          ? "Threads rate limit reached. Wait a few minutes before checking replies again."
+          : "Threads rate limit reached. Wait a few minutes before searching again.",
     );
   }
   if (code === 190 || status === 401) {
@@ -75,7 +79,9 @@ function classifyThreadsError(
       "not_authorized",
       action === "publish"
         ? "Your Threads connection is not allowed to publish replies. Reconnect Threads in Settings and approve reply publishing permission."
-        : "Your Threads connection is missing permission for this request. Reconnect Threads in Settings and approve the requested permissions.",
+        : action === "replies"
+          ? "Your Threads connection is missing permission to read replies. Reconnect Threads in Settings and approve reply reading permission."
+          : "Your Threads connection is missing permission for this request. Reconnect Threads in Settings and approve the requested permissions.",
     );
   }
   return new ConnectorError(
@@ -84,7 +90,9 @@ function classifyThreadsError(
       payload?.error?.message ?? payload?.error_message,
       action === "publish"
         ? "Threads could not send this reply right now. Please try again."
-        : "Threads could not complete this request right now. Please try again.",
+        : action === "replies"
+          ? "Threads could not check this post's replies right now. Please try again."
+          : "Threads could not complete this request right now. Please try again.",
     ),
   );
 }
@@ -493,6 +501,138 @@ export async function publishThreadsReply(
     );
   }
   return { remoteReplyId };
+}
+
+const CONVERSATION_REPLY_FIELDS = "id,username,is_reply,is_reply_owned_by_me";
+const CONVERSATION_DEFAULT_PAGE_LIMIT = 50;
+const CONVERSATION_DEFAULT_MAX_PAGES = 4;
+
+function normalizeThreadsUsername(value: unknown): string {
+  return typeof value === "string"
+    ? value.trim().replace(/^@+/, "").toLowerCase()
+    : "";
+}
+
+export type ThreadsConversationCheckInput = {
+  /** Graph API media ID (threads post id) to inspect. */
+  mediaId: string;
+  accessToken: string;
+  /** Connected account username, matched case-insensitively as a fallback. */
+  username?: string | null;
+  /** Absolute epoch-ms deadline for the read requests. */
+  deadlineAt?: number;
+  pageLimit?: number;
+  maxPages?: number;
+  fetchImpl?: typeof fetch;
+};
+
+/**
+ * Returns true when the connected Threads account already replied somewhere in
+ * the post's conversation. Uses `is_reply_owned_by_me` from the Meta API and
+ * falls back to matching the connected username. Requires the token to grant
+ * `threads_read_replies`; callers decide how to fail closed on errors.
+ */
+export async function hasOwnThreadsReplyInConversation(
+  input: ThreadsConversationCheckInput,
+): Promise<boolean> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const mediaId = input.mediaId.trim();
+  if (!mediaId) {
+    throw new ConnectorError(
+      "invalid_request",
+      "This post is missing a Threads media ID, so its replies could not be checked.",
+    );
+  }
+  const targetUsername = normalizeThreadsUsername(input.username);
+  const pageLimit = Math.min(
+    100,
+    Math.max(1, Math.floor(input.pageLimit ?? CONVERSATION_DEFAULT_PAGE_LIMIT)),
+  );
+  const maxPages = Math.max(
+    1,
+    Math.floor(input.maxPages ?? CONVERSATION_DEFAULT_MAX_PAGES),
+  );
+  const seenCursors = new Set<string>();
+  let after: string | null = null;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const remainingMs =
+      input.deadlineAt === undefined
+        ? REQUEST_TIMEOUT_MS
+        : Math.min(REQUEST_TIMEOUT_MS, input.deadlineAt - Date.now());
+    if (remainingMs <= 0) {
+      throw new ConnectorError(
+        "timeout",
+        "Threads took too long to check this post's replies. Please try again.",
+      );
+    }
+    const params = new URLSearchParams({
+      fields: CONVERSATION_REPLY_FIELDS,
+      reverse: "true",
+      limit: String(pageLimit),
+    });
+    if (after) params.set("after", after);
+
+    let response: Response;
+    try {
+      response = await fetchImpl(
+        `${GRAPH_BASE}/v1.0/${encodeURIComponent(mediaId)}/conversation?${params.toString()}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${input.accessToken}`,
+            Accept: "application/json",
+          },
+          cache: "no-store",
+          signal: AbortSignal.timeout(remainingMs),
+        },
+      );
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new ConnectorError(
+          "timeout",
+          "Threads took too long to check this post's replies. Please try again.",
+        );
+      }
+      throw new ConnectorError(
+        "provider_error",
+        "Could not reach Threads to check this post's replies. Please try again.",
+      );
+    }
+
+    const payload = (await readJson(response)) as
+      | (GraphErrorPayload & {
+          data?: unknown;
+          paging?: { cursors?: { after?: unknown } };
+        })
+      | null;
+    if (!response.ok || payload?.error || payload?.error_message) {
+      throw classifyThreadsError(response.status, payload, "replies");
+    }
+    const rows = Array.isArray(payload?.data) ? payload.data : [];
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const item = row as Record<string, unknown>;
+      if (item.is_reply_owned_by_me === true) return true;
+      if (
+        targetUsername &&
+        normalizeThreadsUsername(item.username) === targetUsername
+      ) {
+        return true;
+      }
+    }
+    const nextCursor =
+      typeof payload?.paging?.cursors?.after === "string"
+        ? payload.paging.cursors.after.trim()
+        : "";
+    if (!nextCursor || rows.length === 0 || seenCursors.has(nextCursor)) {
+      break;
+    }
+    seenCursors.add(nextCursor);
+    after = nextCursor;
+  }
+  return false;
 }
 
 /**

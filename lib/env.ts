@@ -11,7 +11,7 @@ export const DEFAULT_GROQ_FALLBACK_MODELS = [
   "qwen/qwen3.8-27b",
 ] as const;
 export const DEFAULT_THREADS_SCOPES =
-  "threads_basic,threads_keyword_search,threads_content_publish";
+  "threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies";
 export const DEFAULT_SITE_URL = "https://threadsleadfinder.com";
 
 function read(name: string): string | undefined {

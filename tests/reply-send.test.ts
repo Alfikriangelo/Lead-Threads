@@ -6,6 +6,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { ApiError } from "@/lib/api";
 import {
   extractThreadsMediaIdFromHtml,
+  hasOwnThreadsReplyInConversation,
   publishThreadsReply,
   resolveThreadsReplyTargetId,
 } from "@/lib/connectors/threads";
@@ -59,6 +60,10 @@ function jsonResponse(payload: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function isConversationUrl(url: string): boolean {
+  return /\/conversation(?:\?|$)/.test(url);
 }
 
 async function seedReply(
@@ -142,8 +147,10 @@ describe("Meta Threads reply publishing", () => {
 
     const calls: Array<{ url: string; init: RequestInit }> = [];
     globalThis.fetch = (async (input, init) => {
-      calls.push({ url: String(input), init: init ?? {} });
-      if (calls.length === 1) return jsonResponse({ id: "creation-1" });
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+      if (isConversationUrl(url)) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads")) return jsonResponse({ id: "creation-1" });
       return jsonResponse({ id: "reply-999" });
     }) as typeof fetch;
 
@@ -155,26 +162,35 @@ describe("Meta Threads reply publishing", () => {
       `  ${finalText}  `,
     );
 
-    assert.equal(calls.length, 2);
-    assert.equal(
+    assert.equal(calls.length, 3);
+    assert.match(
       calls[0].url,
-      "https://graph.threads.com/v1.0/threads-user-1/threads",
+      /^https:\/\/graph\.threads\.com\/v1\.0\/9876543210\/conversation\?/,
     );
-    assert.equal(calls[0].init.method, "POST");
+    assert.equal(calls[0].init.method, "GET");
     assert.equal(
       (calls[0].init.headers as Record<string, string>).Authorization,
       "Bearer access-token-123",
     );
-    const containerBody = new URLSearchParams(String(calls[0].init.body));
+    assert.equal(
+      calls[1].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads",
+    );
+    assert.equal(calls[1].init.method, "POST");
+    assert.equal(
+      (calls[1].init.headers as Record<string, string>).Authorization,
+      "Bearer access-token-123",
+    );
+    const containerBody = new URLSearchParams(String(calls[1].init.body));
     assert.equal(containerBody.get("media_type"), "TEXT");
     assert.equal(containerBody.get("text"), finalText);
     assert.equal(containerBody.get("reply_to_id"), "9876543210");
 
     assert.equal(
-      calls[1].url,
+      calls[2].url,
       "https://graph.threads.com/v1.0/threads-user-1/threads_publish",
     );
-    const publishBody = new URLSearchParams(String(calls[1].init.body));
+    const publishBody = new URLSearchParams(String(calls[2].init.body));
     assert.equal(publishBody.get("creation_id"), "creation-1");
 
     assert.ok(sent.sentAt?.endsWith("Z"));
@@ -191,7 +207,7 @@ describe("Meta Threads reply publishing", () => {
         error.code === "REPLY_ALREADY_SENT" &&
         error.status === 409,
     );
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
   });
 
   it("resolves ckclepel web post IDs to Threads media IDs before publishing", async () => {
@@ -211,30 +227,152 @@ describe("Meta Threads reply publishing", () => {
           { status: 200, headers: { "Content-Type": "text/html" } },
         );
       }
-      if (calls.length === 2) return jsonResponse({ id: "creation-ck" });
+      if (isConversationUrl(url)) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads")) return jsonResponse({ id: "creation-ck" });
       return jsonResponse({ id: "reply-ck" });
     }) as typeof fetch;
 
     const sent = await sendReplyForUser("send-user-ckelepel", reply.id, "Halo");
 
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     assert.equal(calls[0].url, permalink);
     assert.equal(calls[0].init.method, "GET");
     assert.equal(
       (calls[0].init.headers as Record<string, string>).Authorization,
       undefined,
     );
-    assert.equal(
+    assert.match(
       calls[1].url,
-      "https://graph.threads.com/v1.0/threads-user-1/threads",
+      /^https:\/\/graph\.threads\.com\/v1\.0\/17963897994015816\/conversation\?/,
     );
-    const containerBody = new URLSearchParams(String(calls[1].init.body));
-    assert.equal(containerBody.get("reply_to_id"), "17963897994015816");
     assert.equal(
       calls[2].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads",
+    );
+    const containerBody = new URLSearchParams(String(calls[2].init.body));
+    assert.equal(containerBody.get("reply_to_id"), "17963897994015816");
+    assert.equal(
+      calls[3].url,
       "https://graph.threads.com/v1.0/threads-user-1/threads_publish",
     );
     assert.equal(sent.remoteReplyId, "reply-ck");
+  });
+
+  it("skips sending when the connected account already commented on the post", async () => {
+    setMetaEnv();
+    const { store, reply } = await seedReply("send-user-already-owned", {
+      source: "threads",
+    });
+    const calls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      calls.push(url);
+      return jsonResponse({
+        data: [
+          { id: "comment-1", username: "someone_else" },
+          { id: "comment-2", is_reply_owned_by_me: true },
+        ],
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      sendReplyForUser("send-user-already-owned", reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.code === "REPLY_ALREADY_COMMENTED" &&
+        error.status === 409 &&
+        /already commented/i.test(error.message),
+    );
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /\/conversation\?/);
+    const reloaded = await store.getReply(
+      "send-user-already-owned",
+      reply.id,
+    );
+    assert.equal(reloaded?.sentAt, null);
+    assert.equal(reloaded?.remoteReplyId, null);
+  });
+
+  it("matches the connected username case-insensitively when the owned flag is absent", async () => {
+    setMetaEnv();
+    const { store, reply } = await seedReply("send-user-already-username", {
+      source: "threads",
+    });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return jsonResponse({
+        data: [
+          { id: "comment-1", username: "@Owner_Threads", is_reply_owned_by_me: false },
+        ],
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      sendReplyForUser("send-user-already-username", reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.code === "REPLY_ALREADY_COMMENTED" &&
+        error.status === 409,
+    );
+    assert.equal(calls, 1);
+    const reloaded = await store.getReply("send-user-already-username", reply.id);
+    assert.equal(reloaded?.sentAt, null);
+  });
+
+  it("pages through the conversation to detect an older own comment", async () => {
+    const urls: string[] = [];
+    const hasOwnReply = await hasOwnThreadsReplyInConversation({
+      mediaId: "9876543210",
+      accessToken: "token",
+      username: "owner_threads",
+      fetchImpl: (async (input) => {
+        urls.push(String(input));
+        if (urls.length === 1) {
+          return jsonResponse({
+            data: [{ id: "other-1", username: "someone_else" }],
+            paging: { cursors: { after: "cursor-2" } },
+          });
+        }
+        return jsonResponse({
+          data: [{ id: "own-1", is_reply_owned_by_me: true }],
+        });
+      }) as typeof fetch,
+    });
+    assert.equal(hasOwnReply, true);
+    assert.equal(urls.length, 2);
+    assert.match(urls[1], /after=cursor-2/);
+  });
+
+  it("fails closed when comment history cannot be verified", async () => {
+    setMetaEnv();
+    const { store, reply } = await seedReply("send-user-unverified-history", {
+      source: "threads",
+    });
+    const calls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      calls.push(url);
+      return jsonResponse(
+        { error: { message: "Permission denied", code: 10 } },
+        403,
+      );
+    }) as typeof fetch;
+
+    await assert.rejects(
+      sendReplyForUser("send-user-unverified-history", reply.id, "Halo"),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.code === "not_authorized" &&
+        /verify whether you already commented/i.test(error.message),
+    );
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /\/conversation\?/);
+    const reloaded = await store.getReply(
+      "send-user-unverified-history",
+      reply.id,
+    );
+    assert.equal(reloaded?.sentAt, null);
   });
 
   it("retries threads_publish while Meta is still preparing the container", async () => {
@@ -458,11 +596,14 @@ describe("Meta Threads reply publishing", () => {
     const { store, reply } = await seedReply("send-user-403", {
       source: "threads",
     });
-    globalThis.fetch = (async () =>
-      jsonResponse(
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      if (isConversationUrl(url)) return jsonResponse({ data: [] });
+      return jsonResponse(
         { error: { message: "Permission denied", code: 10 } },
         403,
-      )) as typeof fetch;
+      );
+    }) as typeof fetch;
 
     await assert.rejects(
       sendReplyForUser("send-user-403", reply.id, "Halo"),

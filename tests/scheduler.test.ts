@@ -15,6 +15,7 @@ import { encryptSecret } from "@/lib/crypto";
 import type { DataSource, SearchSchedule } from "@/lib/domain";
 import { isWithinWibDateRange } from "@/lib/search-date-range";
 import {
+  runScheduledAnalysisQueue,
   runScheduledSearches,
   runSearchSchedule,
 } from "@/lib/services/scheduler";
@@ -212,7 +213,7 @@ describe("hourly search scheduler", () => {
     assert.equal(first.totalFetched, 3);
     assert.equal(first.totalReplied, 2);
     assert.deepEqual(connector.requestedLimits, [9]);
-    assert.equal(fetchCalls, 4);
+    assert.equal(fetchCalls, 6);
 
     const history = await store.listSearchHistory(userId, 10, 0);
     assert.equal(history.length, 1);
@@ -306,7 +307,7 @@ describe("hourly search scheduler", () => {
     assert.equal(second.totalFetched, 0);
     assert.equal(second.totalReplied, 1);
     assert.equal(second.results[0].repliedCount, 1);
-    assert.equal(fetchCalls, 6);
+    assert.equal(fetchCalls, 9);
 
     const contactsAfterSecond = (await store.listLeads(userId)).filter(
       (lead) => lead.status === "Contacted",
@@ -333,7 +334,7 @@ describe("hourly search scheduler", () => {
     assert.equal(third.totalFetched, 0);
     assert.equal(third.totalReplied, 0);
     assert.equal(third.schedulesSucceeded, 1);
-    assert.equal(fetchCalls, 6);
+    assert.equal(fetchCalls, 9);
     assert.deepEqual(connector.requestedLimits, [9, 9, 9]);
     const histories = await store.listSearchHistory(userId, 10, 0);
     assert.equal(histories.length, 3);
@@ -671,7 +672,7 @@ describe("hourly search scheduler", () => {
     const newRun = await runThisSchedule("2026-12-25T11:00:00.000Z");
     assert.equal(newRun.totalFetched, 1);
     assert.equal(newRun.totalReplied, 1);
-    assert.equal(fetchCalls, 2);
+    assert.equal(fetchCalls, 3);
 
     const oldDetail = await store.getLeadDetail(userId, oldLead.id);
     assert.ok(oldDetail);
@@ -705,7 +706,7 @@ describe("hourly search scheduler", () => {
     const repeatRun = await runThisSchedule("2026-12-25T12:00:00.000Z");
     assert.equal(repeatRun.totalFetched, 0);
     assert.equal(repeatRun.totalReplied, 0);
-    assert.equal(fetchCalls, 2);
+    assert.equal(fetchCalls, 3);
     const historiesAfterRepeat = await store.listSearchHistory(userId, 10, 0);
     assert.equal(historiesAfterRepeat.length, 3);
     assert.equal(historiesAfterRepeat[0].parameters.goal, newGoal);
@@ -903,12 +904,183 @@ describe("hourly search scheduler", () => {
     const sent = detail.replies.filter((reply) => Boolean(reply.sentAt));
     assert.equal(sent.length, 1);
     assert.equal(sent[0].sendSource, "hourly_automation");
-    assert.equal(sent[0].remoteReplyId, "remote-reply-2");
+    assert.equal(sent[0].remoteReplyId, "remote-reply-3");
     assert.equal(
       await store.countAutomationSentReplies(userId, "hourly"),
       1,
     );
-    assert.equal(fetchCalls, 2);
+    assert.equal(fetchCalls, 3);
+  });
+
+  it("queue worker drains pending scheduled analyses and auto-sends immediately", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-queue-drain-user";
+    await seedConnection(store, userId);
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: new Date(nowMs - 60_000).toISOString(),
+        lastRepliedCount: 0,
+      }),
+    );
+    const [basePost] = connectorPosts(1);
+    const connector = new PoolConnector(
+      [
+        {
+          ...basePost,
+          publishedAt: new Date(nowMs - 30_000).toISOString(),
+          retrievedAt: nowDate.toISOString(),
+        },
+      ],
+      "threads",
+    );
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.includes("/conversation?")) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        analyze: true,
+      }),
+      { store, connector, scheduled: true },
+    );
+    assert.equal(outcome.status, "queued");
+    assert.equal(fetchCalls, 0);
+
+    const first = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs),
+      budgetMs: 30_000,
+    });
+    assert.equal(first.schedulesChecked, 1);
+    assert.equal(first.historiesProcessed, 1);
+    assert.equal(first.totalProcessed, 1);
+    assert.equal(first.totalPending, 0);
+    assert.equal(first.totalReplied, 1);
+    assert.equal(fetchCalls, 3);
+
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].status, "Contacted");
+    const detail = await store.getLeadDetail(userId, leads[0].id);
+    assert.ok(detail);
+    const sent = detail.replies.filter((reply) => Boolean(reply.sentAt));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].sendSource, "hourly_automation");
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "hourly"),
+      1,
+    );
+    const history = await store.getSearchHistory(userId, outcome.history.id);
+    assert.equal(history?.status, "completed");
+
+    // A second queue tick finds nothing pending and never double-sends.
+    const second = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs + 60_000),
+      budgetMs: 30_000,
+    });
+    assert.equal(second.totalProcessed, 0);
+    assert.equal(second.totalReplied, 0);
+    assert.equal(fetchCalls, 3);
+  });
+
+  it("queue worker marks a lead contacted without replying when the account already commented", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-queue-already-commented-user";
+    await seedConnection(store, userId);
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: new Date(nowMs - 60_000).toISOString(),
+        lastRepliedCount: 0,
+      }),
+    );
+    const [basePost] = connectorPosts(1);
+    const connector = new PoolConnector(
+      [
+        {
+          ...basePost,
+          publishedAt: new Date(nowMs - 30_000).toISOString(),
+          retrievedAt: nowDate.toISOString(),
+        },
+      ],
+      "threads",
+    );
+
+    const calls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      calls.push(url);
+      return jsonResponse({
+        data: [{ id: "own-comment-1", is_reply_owned_by_me: true }],
+      });
+    }) as typeof fetch;
+
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        analyze: true,
+      }),
+      { store, connector, scheduled: true },
+    );
+    assert.equal(outcome.status, "queued");
+
+    const first = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs),
+      budgetMs: 30_000,
+    });
+    assert.equal(first.totalProcessed, 1);
+    assert.equal(first.totalReplied, 0);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /\/conversation\?/);
+
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].status, "Contacted");
+    const detail = await store.getLeadDetail(userId, leads[0].id);
+    assert.ok(detail);
+    assert.equal(
+      detail.replies.filter((reply) => Boolean(reply.sentAt)).length,
+      0,
+    );
+    assert.equal(
+      await store.countAutomationSentReplies(userId, "hourly"),
+      0,
+    );
   });
 
   it("labels manual Run now auto-sends separately from hourly sends", async () => {
