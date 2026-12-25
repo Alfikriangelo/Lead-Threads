@@ -170,14 +170,6 @@ export default function ProductTour() {
               );
             })}
 
-            <div className={styles.slideCap} aria-hidden="true">
-              <span className={styles.slideLabel}>{step.label}</span>
-              <span className={styles.count}>
-                {String(active + 1).padStart(2, "0")} /{" "}
-                {String(total).padStart(2, "0")}
-              </span>
-            </div>
-
             <button
               type="button"
               className={`${styles.arrow} ${styles.arrowPrev}`}
@@ -194,6 +186,14 @@ export default function ProductTour() {
             >
               <IconArrowRight />
             </button>
+          </div>
+
+          <div className={styles.slideCap} aria-hidden="true">
+            <span className={styles.slideLabel}>{step.label}</span>
+            <span className={styles.count}>
+              {String(active + 1).padStart(2, "0")} /{" "}
+              {String(total).padStart(2, "0")}
+            </span>
           </div>
 
           <div
