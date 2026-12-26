@@ -221,6 +221,15 @@ export interface DataStore {
     userId: string,
     historyId: string,
   ): Promise<SearchResultItem[]>;
+  /**
+   * Returns the stored history/post links for the given histories and posts.
+   * Used to avoid scanning every history when retrying pending auto-replies.
+   */
+  findSearchResultHistoryLinks(
+    userId: string,
+    historyIds: string[],
+    postIds: string[],
+  ): Promise<Array<{ historyId: string; postId: string }>>;
   updateSearchResultStatus(
     userId: string,
     historyId: string,

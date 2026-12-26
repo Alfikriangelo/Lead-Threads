@@ -376,6 +376,26 @@ export class DemoStore implements DataStore {
     });
   }
 
+  async findSearchResultHistoryLinks(
+    userId: string,
+    historyIds: string[],
+    postIds: string[],
+  ): Promise<Array<{ historyId: string; postId: string }>> {
+    const wantedHistories = new Set(historyIds);
+    const wantedPosts = new Set(postIds);
+    if (wantedHistories.size === 0 || wantedPosts.size === 0) return [];
+    return withDemoDb((db) =>
+      db.searchHistoryResults
+        .filter(
+          (item) =>
+            item.userId === userId &&
+            wantedHistories.has(item.searchId) &&
+            wantedPosts.has(item.postId),
+        )
+        .map((item) => ({ historyId: item.searchId, postId: item.postId })),
+    );
+  }
+
   async updateSearchResultStatus(
     userId: string,
     historyId: string,

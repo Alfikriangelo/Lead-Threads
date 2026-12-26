@@ -1134,4 +1134,198 @@ describe("hourly search scheduler", () => {
     assert.equal(insights[0].sendSource, "manual_automation");
     assert.equal(insights[0].sentAt, "2026-12-25T13:15:00.000Z");
   });
+
+  it("minute worker retries and sends a qualifying lead whose immediate send ran out of budget", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-immediate-retry-user";
+    await seedConnection(store, userId);
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: new Date(nowMs - 60_000).toISOString(),
+        lastRepliedCount: 0,
+      }),
+    );
+    const [basePost] = connectorPosts(1);
+    const connector = new PoolConnector(
+      [
+        {
+          ...basePost,
+          externalPostId: "9301",
+          publishedAt: new Date(nowMs - 30_000).toISOString(),
+          retrievedAt: nowDate.toISOString(),
+        },
+      ],
+      "threads",
+    );
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.includes("/conversation?")) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        analyze: true,
+      }),
+      { store, connector, scheduled: true },
+    );
+    assert.equal(outcome.status, "queued");
+
+    // Simulate the scheduled analysis finishing right at the deadline: the
+    // lead is saved, but the immediate auto-send cannot start before the
+    // deadline and produces no draft or published reply.
+    const batch = await processSearchAnalysisBatch(userId, outcome.history.id, {
+      store,
+      now: () => nowMs,
+      automation: {
+        trigger: "hourly",
+        allowDisabledSchedule: true,
+        deadlineAt: nowMs,
+      },
+    });
+    assert.ok(batch);
+    assert.equal(batch.done, true);
+    assert.equal(fetchCalls, 0);
+
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].status, "New");
+    const beforeRetry = await store.getLeadDetail(userId, leads[0].id);
+    assert.ok(beforeRetry);
+    assert.equal(beforeRetry.replies.length, 0);
+
+    const first = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs + 60_000),
+      budgetMs: 30_000,
+    });
+    assert.equal(first.totalProcessed, 0);
+    assert.equal(first.totalReplied, 1);
+    assert.equal(fetchCalls, 3);
+
+    const afterRetry = await store.getLeadDetail(userId, leads[0].id);
+    assert.ok(afterRetry);
+    assert.equal(afterRetry.status, "Contacted");
+    const sent = afterRetry.replies.filter((reply) => Boolean(reply.sentAt));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].sendSource, "hourly_automation");
+
+    // The following minute tick never sends a duplicate reply.
+    const second = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs + 120_000),
+      budgetMs: 30_000,
+    });
+    assert.equal(second.totalReplied, 0);
+    assert.equal(fetchCalls, 3);
+  });
+
+  it("hourly sweep backfills a saved unreplied lead even when no new posts arrive", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-hourly-backfill-user";
+    await seedConnection(store, userId);
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: new Date(nowMs - 60_000).toISOString(),
+        lastRepliedCount: 0,
+      }),
+    );
+    const [basePost] = connectorPosts(1);
+    const firstConnector = new PoolConnector(
+      [
+        {
+          ...basePost,
+          externalPostId: "9401",
+          publishedAt: new Date(nowMs - 30_000).toISOString(),
+          retrievedAt: nowDate.toISOString(),
+        },
+      ],
+      "threads",
+    );
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.includes("/conversation?")) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        analyze: true,
+      }),
+      { store, connector: firstConnector, scheduled: true },
+    );
+    assert.equal(outcome.status, "queued");
+    const batch = await processSearchAnalysisBatch(userId, outcome.history.id, {
+      store,
+      now: () => nowMs,
+      automation: {
+        trigger: "hourly",
+        allowDisabledSchedule: true,
+        deadlineAt: nowMs,
+      },
+    });
+    assert.ok(batch);
+    assert.equal(batch.done, true);
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].status, "New");
+
+    const schedule = await store.getSearchSchedule(userId);
+    assert.ok(schedule);
+    const summary = await runScheduledSearches({
+      store,
+      connector: new PoolConnector([], "threads"),
+      schedules: [schedule],
+      now: () => new Date(nowMs + 60_000),
+      budgetMs: 30_000,
+    });
+    assert.equal(summary.totalFetched, 0);
+    assert.equal(summary.totalReplied, 1);
+    assert.equal(fetchCalls, 3);
+    const detail = await store.getLeadDetail(userId, leads[0].id);
+    assert.ok(detail);
+    assert.equal(detail.status, "Contacted");
+    assert.equal(
+      detail.replies.filter((reply) => Boolean(reply.sentAt)).length,
+      1,
+    );
+  });
 });

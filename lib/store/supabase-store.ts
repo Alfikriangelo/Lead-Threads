@@ -721,6 +721,36 @@ export class SupabaseStore implements DataStore {
     return sortByPublishedAtDesc(items, (item) => item.post.publishedAt);
   }
 
+  async findSearchResultHistoryLinks(
+    userId: string,
+    historyIds: string[],
+    postIds: string[],
+  ): Promise<Array<{ historyId: string; postId: string }>> {
+    const uniqueHistories = [...new Set(historyIds.filter(Boolean))];
+    const uniquePosts = [...new Set(postIds.filter(Boolean))];
+    if (uniqueHistories.length === 0 || uniquePosts.length === 0) return [];
+    const links: Array<{ historyId: string; postId: string }> = [];
+    for (let historyIndex = 0; historyIndex < uniqueHistories.length; historyIndex += 50) {
+      const historyChunk = uniqueHistories.slice(historyIndex, historyIndex + 50);
+      for (let index = 0; index < uniquePosts.length; index += 100) {
+        const chunk = uniquePosts.slice(index, index + 100);
+        const { data, error } = await this.supabase
+          .from("search_history_results")
+          .select("search_id, post_id")
+          .eq("user_id", userId)
+          .in("search_id", historyChunk)
+          .in("post_id", chunk);
+        if (error) fail("Could not load search result links", error);
+        for (const row of asRows(data)) {
+          const historyId = asString(row.search_id);
+          const postId = asString(row.post_id);
+          if (historyId && postId) links.push({ historyId, postId });
+        }
+      }
+    }
+    return links;
+  }
+
   async updateSearchResultStatus(
     userId: string,
     historyId: string,

@@ -55,6 +55,45 @@ export function createAutomationSendState(
   };
 }
 
+/**
+ * Rebuilds the per-run reply budget from the schedule's last hourly run.
+ * Replies sent after that run by the minute worker count against the same
+ * maxRepliesPerRun cap so overlapping workers never exceed the configured cap.
+ */
+export async function loadScheduledAutomationSendState(input: {
+  store: DataStore;
+  schedule: Pick<
+    SearchSchedule,
+    "userId" | "maxRepliesPerRun" | "lastRunAt" | "lastRepliedCount"
+  >;
+  nowMs: number;
+}): Promise<AutomationSendState> {
+  const state = createAutomationSendState(input.schedule.maxRepliesPerRun);
+  const lastRunMs = input.schedule.lastRunAt
+    ? Date.parse(input.schedule.lastRunAt)
+    : Number.NaN;
+  let alreadySent = 0;
+  if (
+    Number.isFinite(lastRunMs) &&
+    lastRunMs <= input.nowMs &&
+    input.schedule.lastRunAt
+  ) {
+    alreadySent =
+      Math.max(0, input.schedule.lastRepliedCount) +
+      (await input.store.countAutomationSentRepliesSince(
+        input.schedule.userId,
+        input.schedule.lastRunAt,
+      ));
+  } else {
+    alreadySent = await input.store.countAutomationSentRepliesSince(
+      input.schedule.userId,
+      new Date(input.nowMs - 60 * 60_000).toISOString(),
+    );
+  }
+  state.replied = Math.min(state.maxReplies, alreadySent);
+  return state;
+}
+
 export type ScheduledAutomationOptions = {
   /** Whether the work came from the hourly sweep or a manual Run now. */
   trigger: SearchScheduleRunTrigger;

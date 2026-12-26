@@ -56,9 +56,9 @@ import type {
 import type { SearchInput } from "@/lib/validation";
 import { savePostAnalysis } from "./analysis";
 import {
-  createAutomationSendState,
   handleScheduledAnalysisItem,
   historyMatchesScheduleScope,
+  loadScheduledAutomationSendState,
   type ImmediateAutomationContext,
   type ScheduledAutomationOptions,
 } from "./automation-reply";
@@ -669,29 +669,13 @@ async function buildImmediateAutomationContext(input: {
   if (!historyMatchesScheduleScope(schedule, input.history)) return null;
 
   const trigger = input.automation?.trigger ?? "hourly";
-  let state = input.automation?.state;
-  if (!state) {
-    state = createAutomationSendState(schedule.maxRepliesPerRun);
-    const nowMs = input.now();
-    const lastRunMs = schedule.lastRunAt
-      ? Date.parse(schedule.lastRunAt)
-      : Number.NaN;
-    let alreadySent = 0;
-    if (Number.isFinite(lastRunMs) && lastRunMs <= nowMs && schedule.lastRunAt) {
-      alreadySent =
-        Math.max(0, schedule.lastRepliedCount) +
-        (await input.store.countAutomationSentRepliesSince(
-          input.userId,
-          schedule.lastRunAt,
-        ));
-    } else {
-      alreadySent = await input.store.countAutomationSentRepliesSince(
-        input.userId,
-        new Date(nowMs - 60 * 60_000).toISOString(),
-      );
-    }
-    state.replied = Math.min(state.maxReplies, alreadySent);
-  }
+  const state =
+    input.automation?.state ??
+    (await loadScheduledAutomationSendState({
+      store: input.store,
+      schedule,
+      nowMs: input.now(),
+    }));
 
   return {
     history: input.history,

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import {
   AUTO_REPLY_MIN_SCORE,
+  isThreadsReplyTarget,
   type SearchHistoryRecord,
   type SearchResultItem,
   type SearchSchedule,
@@ -18,6 +19,8 @@ import {
   createAutomationSendState,
   historyMatchesScheduleScope,
   isInScheduleFreshnessWindow,
+  isSendableLeadStatus,
+  loadScheduledAutomationSendState,
   matchesScheduleGoalStrictly,
   recordAutomationOutcome,
   sendAutomatedReplyForScheduledItem,
@@ -31,7 +34,14 @@ export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 40_000;
 /** Background analysis drain budget; leaves headroom under the 60s route limit. */
 export const DEFAULT_QUEUE_DRAIN_BUDGET_MS = 45_000;
 const MIN_SEARCH_START_BUDGET_MS = 20_000;
-const REPLY_RESERVE_MS = 12_000;
+/** Time kept after analysis so generated replies can be drafted and published. */
+const REPLY_RESERVE_MS = 18_000;
+/** Discovery stops early enough to save leads and send pending replies. */
+const SEARCH_REPLY_RESERVE_MS = 15_000;
+/** Minimum time kept for the reply pass after saving leads. */
+const MIN_REPLY_SEND_BUDGET_MS = 10_000;
+/** Do not claim an analysis item with less time than this left. */
+const MIN_ANALYSIS_ITEM_BUDGET_MS = 10_000;
 const RECENT_SCHEDULED_HISTORY_LIMIT = 100;
 
 export type ScheduleRunResult = {
@@ -196,7 +206,7 @@ async function drainHistoryAnalysis(
     const batch = await processSearchAnalysisBatch(userId, historyId, {
       store: ctx.store,
       budgetMs: remaining,
-      minItemBudgetMs: 0,
+      minItemBudgetMs: MIN_ANALYSIS_ITEM_BUDGET_MS,
       leaseMs: 120_000,
       now: () => ctx.now().getTime(),
       automation: {
@@ -261,6 +271,16 @@ async function ensureRelevantLeads(
   let newLeads = 0;
   const errors: string[] = [];
   let incomplete = false;
+  const knownLeadPostIds = new Set<string>();
+  try {
+    for (const lead of await ctx.store.listLeads(userId)) {
+      knownLeadPostIds.add(lead.postId);
+    }
+  } catch (error) {
+    errors.push(
+      safeErrorMessage(error, "Could not load existing leads for the schedule."),
+    );
+  }
   outer: for (const history of histories) {
     if (ctx.now().getTime() >= deadlineMs) {
       incomplete = true;
@@ -285,12 +305,12 @@ async function ensureRelevantLeads(
       }
       if (!item.analysis?.isRelevant) continue;
       if (!matchesScheduleGoalStrictly(history, item)) continue;
+      if (knownLeadPostIds.has(item.post.id)) continue;
       try {
-        const existing = await ctx.store.findLeadByPost(userId, item.post.id);
-        if (existing) continue;
         await saveLeadForUser(userId, item.post.id, item.analysis.id, {
           store: ctx.store,
         });
+        knownLeadPostIds.add(item.post.id);
         newLeads += 1;
       } catch (error) {
         errors.push(safeErrorMessage(error, "Could not save a scheduled lead."));
@@ -300,12 +320,69 @@ async function ensureRelevantLeads(
   return { newLeads, errors, incomplete };
 }
 
+/**
+ * Narrows the reply retry sweep to fresh high-score leads that are actually
+ * linked to a schedule-scoped history whose plan criteria still match. This
+ * avoids scanning every history on each minute tick and keeps manual leads out.
+ */
+async function findPendingAutomationReplyScope(input: {
+  store: DataStore;
+  schedule: SearchSchedule;
+  histories: SearchHistoryRecord[];
+  now: Date;
+}): Promise<{ histories: SearchHistoryRecord[]; postIds: Set<string> }> {
+  const { store, schedule, histories, now } = input;
+  if (histories.length === 0) {
+    return { histories: [], postIds: new Set<string>() };
+  }
+  const leads = await store.listLeads(schedule.userId);
+  const leadByPost = new Map(leads.map((lead) => [lead.postId, lead]));
+  const candidatePostIds: string[] = [];
+  for (const lead of leads) {
+    if (!isSendableLeadStatus(lead.status)) continue;
+    if (!lead.analysis.isRelevant) continue;
+    if (lead.analysis.score < AUTO_REPLY_MIN_SCORE) continue;
+    if (!isInScheduleFreshnessWindow(lead.post.publishedAt, now)) continue;
+    if (!isThreadsReplyTarget(lead.post)) continue;
+    candidatePostIds.push(lead.postId);
+  }
+  if (candidatePostIds.length === 0) {
+    return { histories: [], postIds: new Set<string>() };
+  }
+  const links = await store.findSearchResultHistoryLinks(
+    schedule.userId,
+    histories.map((history) => history.id),
+    candidatePostIds,
+  );
+  const historyById = new Map(histories.map((history) => [history.id, history]));
+  const postIds = new Set<string>();
+  const historyIds = new Set<string>();
+  for (const link of links) {
+    const history = historyById.get(link.historyId);
+    const lead = leadByPost.get(link.postId);
+    if (!history || !lead) continue;
+    const item: SearchResultItem = {
+      post: lead.post,
+      analysis: lead.analysis,
+      leadId: lead.id,
+    };
+    if (!matchesScheduleGoalStrictly(history, item)) continue;
+    postIds.add(link.postId);
+    historyIds.add(link.historyId);
+  }
+  return {
+    histories: histories.filter((history) => historyIds.has(history.id)),
+    postIds,
+  };
+}
+
 async function sendScheduledReplies(
   ctx: ScheduleContext,
   schedule: SearchSchedule,
   histories: SearchHistoryRecord[],
   deadlineMs: number,
   state: AutomationSendState,
+  candidatePostIds?: ReadonlySet<string>,
 ): Promise<{ blockedReasons: string[] }> {
   if (!schedule.autoReply) {
     return { blockedReasons: [] };
@@ -317,9 +394,19 @@ async function sendScheduledReplies(
       ],
     };
   }
+  const remainingCandidates =
+    candidatePostIds === undefined ? null : new Set(candidatePostIds);
+  if (remainingCandidates && remainingCandidates.size === 0) {
+    return { blockedReasons: [] };
+  }
 
   outer: for (const history of histories) {
     if (state.replied >= state.maxReplies || state.halted) break;
+    if (remainingCandidates && remainingCandidates.size === 0) break;
+    if (ctx.now().getTime() >= deadlineMs) {
+      state.incomplete = true;
+      break;
+    }
     let items: SearchResultItem[];
     try {
       items = await ctx.store.getSearchHistoryResults(
@@ -335,9 +422,13 @@ async function sendScheduledReplies(
     for (const item of items) {
       if (state.replied >= state.maxReplies) break outer;
       if (state.halted) break outer;
+      if (remainingCandidates && remainingCandidates.size === 0) break outer;
       if (ctx.now().getTime() >= deadlineMs) {
         state.incomplete = true;
         break outer;
+      }
+      if (remainingCandidates && !remainingCandidates.has(item.post.id)) {
+        continue;
       }
       // A running item is being analyzed and immediately auto-sent by the
       // batch worker; skip it here to avoid a duplicate concurrent send.
@@ -368,6 +459,13 @@ async function sendScheduledReplies(
         deadlineAt: deadlineMs,
       });
       recordAutomationOutcome(state, outcome);
+      if (
+        remainingCandidates &&
+        outcome.kind !== "incomplete" &&
+        outcome.kind !== "global_error"
+      ) {
+        remainingCandidates.delete(item.post.id);
+      }
       if (outcome.kind === "incomplete" || outcome.kind === "global_error") {
         break outer;
       }
@@ -428,13 +526,18 @@ async function runOneSchedule(
     // Discovery is decoupled from the analysis backlog: drain what fits in the
     // budget, then still start a new search when enough time remains so queued
     // analyses never stop fresh posts from being discovered.
+    let queuedNewHistoryId: string | null = null;
+    const searchDeadlineMs = schedule.autoReply
+      ? deadlineMs - SEARCH_REPLY_RESERVE_MS
+      : deadlineMs;
     if (ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS) {
       const searchStart = ctx.now();
       const rotationSeed = Math.floor(searchStart.getTime() / 3_600_000);
       // runSearch and connectors compare deadlines against the real clock, so
-      // translate the scheduler's remaining budget onto Date.now().
+      // translate the scheduler's remaining budget onto Date.now(). Reserve
+      // time after discovery for saving leads and sending pending replies.
       const searchDeadlineAt =
-        Date.now() + Math.max(0, deadlineMs - searchStart.getTime());
+        Date.now() + Math.max(0, searchDeadlineMs - searchStart.getTime());
       const outcome = await runSearch(
         userId,
         buildScheduleSearchInput(schedule, searchStart),
@@ -454,17 +557,7 @@ async function runOneSchedule(
         ...histories.filter((item) => item.id !== outcome.history.id),
       ];
       if (outcome.status === "queued" || outcome.status === "running") {
-        const analysisDeadline =
-          deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
-        const drained = await drainHistoryAnalysis(
-          ctx,
-          userId,
-          outcome.history.id,
-          analysisDeadline,
-          deadlineMs,
-          automationState,
-        );
-        if (!drained.done) analysisPending = true;
+        queuedNewHistoryId = outcome.history.id;
       }
     }
 
@@ -472,13 +565,15 @@ async function runOneSchedule(
     const scopedHistories = histories.filter((history) =>
       historyMatchesScheduleScope(schedule, history),
     );
+    const leadDeadlineMs = schedule.autoReply
+      ? deadlineMs - MIN_REPLY_SEND_BUDGET_MS
+      : deadlineMs;
     const leadResult = await ensureRelevantLeads(
       ctx,
       userId,
       scopedHistories,
-      deadlineMs,
+      leadDeadlineMs,
     );
-    leadsSavedCount = automationState.leadsSaved + leadResult.newLeads;
     errors.push(...leadResult.errors);
     if (leadResult.incomplete) {
       errors.push(
@@ -486,6 +581,9 @@ async function runOneSchedule(
       );
     }
 
+    // Send replies for already-analyzed leads before draining the freshly
+    // queued analysis. The new analysis would otherwise consume the AI quota
+    // and leave no budget to reply to the saved backlog.
     const replyResult = await sendScheduledReplies(
       ctx,
       scheduleForRun,
@@ -493,6 +591,26 @@ async function runOneSchedule(
       deadlineMs,
       automationState,
     );
+
+    if (queuedNewHistoryId) {
+      const analysisDeadline =
+        deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
+      if (ctx.now().getTime() < analysisDeadline) {
+        const drained = await drainHistoryAnalysis(
+          ctx,
+          userId,
+          queuedNewHistoryId,
+          analysisDeadline,
+          deadlineMs,
+          automationState,
+        );
+        if (!drained.done) analysisPending = true;
+      } else {
+        analysisPending = true;
+      }
+    }
+
+    leadsSavedCount = automationState.leadsSaved + leadResult.newLeads;
     repliedCount = automationState.replied;
     errors.push(...automationState.errors);
     if (automationState.incomplete) {
@@ -781,11 +899,65 @@ export async function runScheduledAnalysisQueue(
       });
       continue;
     }
-    const active = histories.filter(
-      (history) =>
-        isActiveHistory(history) &&
-        historyMatchesScheduleScope(schedule, history),
+    const scopedHistories = histories.filter((history) =>
+      historyMatchesScheduleScope(schedule, history),
     );
+
+    // Retry already-analyzed qualifying leads before spending the minute's AI
+    // quota on new analyses. This recovers replies whose immediate send ran
+    // out of time or was starved by the shared AI rate limiter.
+    let skipAnalysesForReplyPriority = false;
+    if (
+      schedule.autoReply &&
+      isThreadsConfigured() &&
+      now().getTime() < analysisDeadlineMs
+    ) {
+      try {
+        const replyState = await loadScheduledAutomationSendState({
+          store,
+          schedule,
+          nowMs: now().getTime(),
+        });
+        if (
+          replyState.maxReplies > 0 &&
+          replyState.replied < replyState.maxReplies
+        ) {
+          const pending = await findPendingAutomationReplyScope({
+            store,
+            schedule,
+            histories: scopedHistories,
+            now: now(),
+          });
+          if (pending.postIds.size > 0) {
+            const replyCtx: ScheduleContext = {
+              store,
+              now,
+              scheduleBudgetMs: budgetMs,
+              trigger: "hourly",
+            };
+            await sendScheduledReplies(
+              replyCtx,
+              schedule,
+              pending.histories,
+              deadlineMs,
+              replyState,
+              pending.postIds,
+            );
+            if (replyState.incomplete || replyState.halted) {
+              // Do not let new analysis requests push the shared rate-limit
+              // window forward while a reply is still waiting for a slot.
+              skipAnalysesForReplyPriority = true;
+            }
+          }
+        }
+      } catch {
+        // Best effort; the next minute tick will retry pending replies.
+      }
+    }
+
+    const active = skipAnalysesForReplyPriority
+      ? []
+      : scopedHistories.filter(isActiveHistory);
     for (const history of active) {
       const remainingMs = analysisDeadlineMs - now().getTime();
       if (remainingMs <= 0) break outer;
@@ -796,7 +968,7 @@ export async function runScheduledAnalysisQueue(
           {
             store,
             budgetMs: remainingMs,
-            minItemBudgetMs: 0,
+            minItemBudgetMs: MIN_ANALYSIS_ITEM_BUDGET_MS,
             leaseMs: 120_000,
             now: () => now().getTime(),
             automation: {
