@@ -41,9 +41,14 @@ import {
   type AutomationJobStatus,
   type AutomationJobType,
   type AutomationSentReply,
+  type SearchHistoryRecord,
   type SearchSchedule,
   type SearchScheduleRun,
 } from "@/lib/domain";
+import {
+  presentAutomationRun,
+  type AutomationRunView,
+} from "@/lib/services/automation-run-status";
 import { getWorkspaceHealthForUser } from "@/lib/services/health";
 import { computeReplyQualityMetrics } from "@/lib/services/reply-quality";
 import { formatDateTime, truncate } from "@/lib/format";
@@ -259,7 +264,13 @@ function formatDuration(startedAt: string, finishedAt: string): string {
   return `${minutes}m ${seconds}s`;
 }
 
-function RunMetrics({ run }: { run: SearchScheduleRun }) {
+function RunMetrics({
+  run,
+  view,
+}: {
+  run: SearchScheduleRun;
+  view: AutomationRunView;
+}) {
   return (
     <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-body">
       <span>{run.fetchedCount} fetched</span>
@@ -271,12 +282,20 @@ function RunMetrics({ run }: { run: SearchScheduleRun }) {
         ·
       </span>
       <span>{run.repliedCount} auto-sent</span>
-      {run.analysisPending ? (
+      {view.analysisNote ? (
         <>
           <span aria-hidden="true" className="text-muted">
             ·
           </span>
-          <span className="text-warning">Analysis continues automatically</span>
+          <span
+            className={
+              view.analysisProgress === "finished"
+                ? "text-positive"
+                : "text-warning"
+            }
+          >
+            {view.analysisNote}
+          </span>
         </>
       ) : null}
     </p>
@@ -350,6 +369,43 @@ export default async function AutomationPage({
   const hasMore = offset + runs.length < totalRuns;
   const totalPages = Math.max(1, Math.ceil(totalRuns / limit));
   const latestRun = latestRuns[0] ?? null;
+  const linkedHistoryIds = Array.from(
+    new Set(
+      [...runs, ...latestRuns]
+        .map((run) => run.searchHistoryId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+  const runHistoryById = new Map<string, SearchHistoryRecord>();
+  if (linkedHistoryIds.length > 0) {
+    const recentHistories = await store
+      .listSearchHistory(user.id, 100, 0)
+      .catch(() => []);
+    for (const history of recentHistories) {
+      runHistoryById.set(history.id, history);
+    }
+    const missingHistoryIds = linkedHistoryIds.filter(
+      (id) => !runHistoryById.has(id),
+    );
+    if (missingHistoryIds.length > 0) {
+      const fetchedHistories = await Promise.all(
+        missingHistoryIds.map((id) =>
+          store.getSearchHistory(user.id, id).catch(() => null),
+        ),
+      );
+      for (const history of fetchedHistories) {
+        if (history) runHistoryById.set(history.id, history);
+      }
+    }
+  }
+  const runView = (run: SearchScheduleRun): AutomationRunView =>
+    presentAutomationRun(
+      run,
+      run.searchHistoryId
+        ? (runHistoryById.get(run.searchHistoryId) ?? null)
+        : null,
+    );
+  const latestRunView = latestRun ? runView(latestRun) : null;
   const allSentTotal = hourlySentTotal + manualSentTotal;
   const sentHasMore = sentOffset + sentReplies.length < sentTotal;
   const sentTotalPages = Math.max(1, Math.ceil(sentTotal / sentLimit));
@@ -552,7 +608,7 @@ export default async function AutomationPage({
               </div>
             </dl>
 
-            {latestRun ? (
+            {latestRun && latestRunView ? (
               <div className="mt-5 rounded-[14px] border border-line bg-surface p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-ink">
@@ -564,7 +620,7 @@ export default async function AutomationPage({
                         ? "Manual run"
                         : "Hourly run"}
                     </span>
-                    <ScheduleRunStatusBadge status={latestRun.status} />
+                    <ScheduleRunStatusBadge status={latestRunView.status} />
                   </div>
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-muted">
@@ -579,10 +635,10 @@ export default async function AutomationPage({
                   · Duration{" "}
                   {formatDuration(latestRun.startedAt, latestRun.finishedAt)}
                 </p>
-                <RunMetrics run={latestRun} />
-                {latestRun.errorMessage ? (
+                <RunMetrics run={latestRun} view={latestRunView} />
+                {latestRunView.errorMessage ? (
                   <p className="mt-2 break-words text-xs leading-relaxed text-warning">
-                    {latestRun.errorMessage}
+                    {latestRunView.errorMessage}
                   </p>
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -653,7 +709,8 @@ export default async function AutomationPage({
                   {alert.message}
                 </p>
                 <p className="mt-1 text-[0.6875rem] text-muted">
-                  First seen {formatDateTime(alert.firstSeenAt)} ? Last seen{" "}
+                  First seen {formatDateTime(alert.firstSeenAt)}{" "}
+                  <span aria-hidden="true">·</span> Last seen{" "}
                   {formatDateTime(alert.lastSeenAt)}
                 </p>
               </li>
@@ -723,8 +780,10 @@ export default async function AutomationPage({
                   Groq key status ({workspaceHealth.groq.model})
                 </h3>
                 <p className="text-xs text-muted">
-                  {workspaceHealth.groq.healthyKeys} healthy ?{" "}
-                  {workspaceHealth.groq.coolingDownKeys} cooling down ?{" "}
+                  {workspaceHealth.groq.healthyKeys} healthy{" "}
+                  <span aria-hidden="true">·</span>{" "}
+                  {workspaceHealth.groq.coolingDownKeys} cooling down{" "}
+                  <span aria-hidden="true">·</span>{" "}
                   {workspaceHealth.groq.authFailedKeys} rejected
                 </p>
               </div>
@@ -751,7 +810,8 @@ export default async function AutomationPage({
                           : "Auth failed"}
                     </span>
                     <span className="text-muted">
-                      {key.successes} ok ? {key.failures} failed
+                      {key.successes} ok <span aria-hidden="true">·</span>{" "}
+                      {key.failures} failed
                     </span>
                   </li>
                 ))}
@@ -781,8 +841,9 @@ export default async function AutomationPage({
             </div>
           </div>
           <p className="text-xs text-muted" role="status">
-            {pendingJobs} pending ? {runningJobs} running ? {deadLetterJobs}{" "}
-            dead-letter
+            {pendingJobs} pending <span aria-hidden="true">·</span>{" "}
+            {runningJobs} running <span aria-hidden="true">·</span>{" "}
+            {deadLetterJobs} dead-letter
           </p>
         </div>
 
@@ -814,7 +875,8 @@ export default async function AutomationPage({
                     {truncate(job.dedupeKey, 120)}
                   </p>
                   <p className="mt-0.5 text-[0.6875rem] text-muted">
-                    Available {formatDateTime(job.availableAt)} ? Updated{" "}
+                    Available {formatDateTime(job.availableAt)}{" "}
+                    <span aria-hidden="true">·</span> Updated{" "}
                     {formatDateTime(job.updatedAt)}
                   </p>
                   {job.lastError ? (
@@ -845,14 +907,6 @@ export default async function AutomationPage({
               Automation activity log
             </h2>
           </div>
-          <a
-            href="/api/health"
-            target="_blank"
-            rel="noreferrer"
-            className="text-xs font-medium text-accent underline-offset-4 hover:underline"
-          >
-            Health JSON
-          </a>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-muted">
           Persisted operational events with secret-free metadata.
@@ -1180,65 +1234,70 @@ export default async function AutomationPage({
           </div>
         ) : (
           <ul className="mt-4 divide-y divide-line">
-            {runs.map((run) => (
-              <li key={run.id} className="py-4 first:pt-0 last:pb-0">
-                <div className="flex flex-wrap items-start gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-ink">
-                        {scheduleLabel(run)}
-                      </span>
-                      <span
-                        className={`${badgeBase} border-line bg-paper text-muted`}
-                      >
-                        {run.trigger === "manual" ? "Manual run" : "Hourly run"}
-                      </span>
-                      <ScheduleRunStatusBadge status={run.status} />
+            {runs.map((run) => {
+              const view = runView(run);
+              return (
+                <li key={run.id} className="py-4 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-ink">
+                          {scheduleLabel(run)}
+                        </span>
+                        <span
+                          className={`${badgeBase} border-line bg-paper text-muted`}
+                        >
+                          {run.trigger === "manual"
+                            ? "Manual run"
+                            : "Hourly run"}
+                        </span>
+                        <ScheduleRunStatusBadge status={view.status} />
+                      </div>
+                      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                        <span>
+                          Started{" "}
+                          <time dateTime={run.startedAt}>
+                            {formatDateTime(run.startedAt)}
+                          </time>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Finished{" "}
+                          <time dateTime={run.finishedAt}>
+                            {formatDateTime(run.finishedAt)}
+                          </time>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Duration{" "}
+                          {formatDuration(run.startedAt, run.finishedAt)}
+                        </span>
+                      </p>
+                      <RunMetrics run={run} view={view} />
+                      {run.goal.trim() && run.keywords.length > 0 ? (
+                        <p className="mt-1 break-words text-xs text-muted">
+                          Keywords: {run.keywords.join(", ")}
+                        </p>
+                      ) : null}
+                      {view.errorMessage ? (
+                        <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
+                          {view.errorMessage}
+                        </p>
+                      ) : null}
                     </div>
-                    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                      <span>
-                        Started{" "}
-                        <time dateTime={run.startedAt}>
-                          {formatDateTime(run.startedAt)}
-                        </time>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Finished{" "}
-                        <time dateTime={run.finishedAt}>
-                          {formatDateTime(run.finishedAt)}
-                        </time>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Duration{" "}
-                        {formatDuration(run.startedAt, run.finishedAt)}
-                      </span>
-                    </p>
-                    <RunMetrics run={run} />
-                    {run.goal.trim() && run.keywords.length > 0 ? (
-                      <p className="mt-1 break-words text-xs text-muted">
-                        Keywords: {run.keywords.join(", ")}
-                      </p>
-                    ) : null}
-                    {run.errorMessage ? (
-                      <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
-                        {run.errorMessage}
-                      </p>
+                    {run.searchHistoryId ? (
+                      <Link
+                        href={`/history/${run.searchHistoryId}`}
+                        className={`${buttonSmall} h-8 shrink-0 px-3 text-xs`}
+                        aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
+                      >
+                        View results
+                      </Link>
                     ) : null}
                   </div>
-                  {run.searchHistoryId ? (
-                    <Link
-                      href={`/history/${run.searchHistoryId}`}
-                      className={`${buttonSmall} h-8 shrink-0 px-3 text-xs`}
-                      aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
-                    >
-                      View results
-                    </Link>
-                  ) : null}
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
 

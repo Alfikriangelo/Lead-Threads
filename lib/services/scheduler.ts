@@ -35,7 +35,7 @@ import {
 import { processSearchAnalysisBatch, runSearch } from "./search";
 
 /** Stay safely inside the route's 60 second max duration. */
-export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 40_000;
+export const DEFAULT_SCHEDULE_RUN_BUDGET_MS = 48_000;
 /** Background analysis drain budget; leaves headroom under the 60s route limit. */
 export const DEFAULT_QUEUE_DRAIN_BUDGET_MS = 45_000;
 const MIN_SEARCH_START_BUDGET_MS = 20_000;
@@ -47,6 +47,8 @@ const SEARCH_REPLY_RESERVE_MS = 15_000;
 const MIN_REPLY_SEND_BUDGET_MS = 10_000;
 /** Do not claim an analysis item with less time than this left. */
 const MIN_ANALYSIS_ITEM_BUDGET_MS = 10_000;
+/** Discovery leaves at least one analysis slot before the next background handoff. */
+const SEARCH_ANALYSIS_RESERVE_MS = MIN_ANALYSIS_ITEM_BUDGET_MS;
 const RECENT_SCHEDULED_HISTORY_LIMIT = 100;
 
 export type ScheduleRunResult = {
@@ -502,6 +504,8 @@ async function runOneSchedule(
   );
   const startedAt = ctx.now();
   const deadlineMs = startedAt.getTime() + budgetMs;
+  const analysisDeadlineMs =
+    deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
   let fetchedCount = 0;
   let leadsSavedCount = 0;
   let repliedCount = 0;
@@ -555,13 +559,11 @@ async function runOneSchedule(
 
     if (active) {
       searchHistoryId = active.id;
-      const analysisDeadline =
-        deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
       const drained = await drainHistoryAnalysis(
         ctx,
         userId,
         active.id,
-        analysisDeadline,
+        analysisDeadlineMs,
         deadlineMs,
         automationState,
       );
@@ -570,12 +572,20 @@ async function runOneSchedule(
 
     // Discovery is decoupled from the analysis backlog: drain what fits in the
     // budget, then still start a new search when enough time remains so queued
-    // analyses never stop fresh posts from being discovered.
+    // analyses never stop fresh posts from being discovered. Leave at least one
+    // analysis slot after discovery so fresh top posts can be classified (and
+    // replied to) inside this run instead of always deferring to the queue.
     let queuedNewHistoryId: string | null = null;
-    const searchDeadlineMs = schedule.autoReply
-      ? deadlineMs - SEARCH_REPLY_RESERVE_MS
-      : deadlineMs;
-    if (ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS) {
+    const searchDeadlineMs = Math.min(
+      schedule.autoReply
+        ? deadlineMs - SEARCH_REPLY_RESERVE_MS
+        : deadlineMs,
+      analysisDeadlineMs - SEARCH_ANALYSIS_RESERVE_MS,
+    );
+    if (
+      ctx.now().getTime() < deadlineMs - MIN_SEARCH_START_BUDGET_MS &&
+      ctx.now().getTime() < searchDeadlineMs
+    ) {
       const searchStart = ctx.now();
       const rotationSeed = Math.floor(searchStart.getTime() / 3_600_000);
       // runSearch and connectors compare deadlines against the real clock, so
@@ -638,14 +648,12 @@ async function runOneSchedule(
     );
 
     if (queuedNewHistoryId) {
-      const analysisDeadline =
-        deadlineMs - (schedule.autoReply ? REPLY_RESERVE_MS : 0);
-      if (ctx.now().getTime() < analysisDeadline) {
+      if (ctx.now().getTime() < analysisDeadlineMs) {
         const drained = await drainHistoryAnalysis(
           ctx,
           userId,
           queuedNewHistoryId,
-          analysisDeadline,
+          analysisDeadlineMs,
           deadlineMs,
           automationState,
         );
@@ -1070,6 +1078,23 @@ export async function runScheduledAnalysisQueue(
           replied: 0,
           errors: [],
         });
+        if (batch.done && batch.processed > 0) {
+          await recordAutomationEventSafe(store, schedule.userId, {
+            kind: "scheduled_analysis_completed",
+            level: batch.history.status === "partial" ? "warning" : "info",
+            message:
+              batch.history.status === "partial"
+                ? "Background analysis finished with failed posts. Review the search results to retry them."
+                : `Background analysis finished automatically for ${batch.processed} queued ${
+                    batch.processed === 1 ? "post" : "posts"
+                  }.`,
+            metadata: {
+              historyId: history.id,
+              processed: batch.processed,
+              status: batch.history.status,
+            },
+          });
+        }
       } catch (error) {
         results.push({
           userId: schedule.userId,

@@ -993,8 +993,18 @@ describe("hourly search scheduler", () => {
     );
     const history = await store.getSearchHistory(userId, outcome.history.id);
     assert.equal(history?.status, "completed");
+    const completionEvents = (
+      await store.listAutomationEvents(userId, { limit: 20 })
+    ).filter((event) => event.kind === "scheduled_analysis_completed");
+    assert.equal(completionEvents.length, 1);
+    assert.equal(completionEvents[0].level, "info");
+    assert.match(
+      completionEvents[0].message,
+      /Background analysis finished automatically for 1 queued post/,
+    );
 
-    // A second queue tick finds nothing pending and never double-sends.
+    // A second queue tick finds nothing pending, never double-sends, and does
+    // not duplicate the completion event.
     const second = await runScheduledAnalysisQueue({
       store,
       schedules: [schedule],
@@ -1004,6 +1014,10 @@ describe("hourly search scheduler", () => {
     assert.equal(second.totalProcessed, 0);
     assert.equal(second.totalReplied, 0);
     assert.equal(fetchCalls, 3);
+    const completionEventsAfter = (
+      await store.listAutomationEvents(userId, { limit: 20 })
+    ).filter((event) => event.kind === "scheduled_analysis_completed");
+    assert.equal(completionEventsAfter.length, 1);
   });
 
   it("queue worker marks a lead contacted without replying when the account already commented", async () => {

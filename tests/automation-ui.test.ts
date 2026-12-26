@@ -186,7 +186,15 @@ describe("automation monitoring UI contract", () => {
       src,
       /import \{ computeReplyQualityMetrics \} from "@\/lib\/services\/reply-quality"/,
     );
+    assert.match(
+      src,
+      /import \{\s*presentAutomationRun,\s*type AutomationRunView,\s*\} from "@\/lib\/services\/automation-run-status"/,
+    );
     assert.match(src, /getWorkspaceHealthForUser\(user\.id, \{ store \}\)\.catch\(\(\) => null\)/);
+    assert.match(src, /\.listSearchHistory\(user\.id, 100, 0\)/);
+    assert.match(src, /store\.getSearchHistory\(user\.id, id\)/);
+    assert.match(src, /const latestRunView = latestRun \? runView\(latestRun\) : null/);
+    assert.match(src, /presentAutomationRun\(\s*run,\s*run\.searchHistoryId/);
     assert.match(src, /\.listAutomationEvents\(user\.id, \{ limit: 20 \}\)/);
     assert.match(src, /\.listAutomationAlerts\(user\.id, \{ limit: 20 \}\)/);
     assert.match(src, /\.listAutomationJobs\(user\.id, \{ limit: 50 \}\)/);
@@ -227,7 +235,13 @@ describe("automation monitoring UI contract", () => {
     assert.match(src, /formatCooldown\(key\.cooldownRemainingMs\)/);
     assert.match(src, /Auth failed/);
     assert.match(src, /function formatCooldown/);
-    assert.match(src, /href="\/api\/health"/);
+    assert.doesNotMatch(src, /href="\/api\/health"/);
+    assert.doesNotMatch(src, /Health JSON/);
+    assert.doesNotMatch(src, /healthy \?/);
+    assert.doesNotMatch(src, /pending \?/);
+    assert.doesNotMatch(src, /Available \{[^}]+\} \? Updated/);
+    assert.match(src, /RunMetrics run=\{latestRun\} view=\{latestRunView\}/);
+    assert.match(src, /<RunMetrics run=\{run\} view=\{view\} \/>/);
 
     // Durable jobs with dead-letter-only retry
     assert.match(src, /Durable job queue/);
@@ -283,11 +297,15 @@ describe("automation monitoring UI contract", () => {
 });
 
 describe("automation API route contracts", () => {
-  it("exposes an authenticated health GET without echoing configuration", () => {
+  it("exposes an owner-only health GET without echoing configuration", () => {
     const src = sources.healthRoute;
     assert.match(src, /export async function GET\(\)/);
+    assert.match(src, /import \{ isThreadsHomeFeedOwner \} from "@\/lib\/owner"/);
     assert.match(src, /const user = await getSessionUser\(\)/);
     assert.match(src, /if \(!user\) return unauthorizedResponse\(\)/);
+    assert.match(src, /if \(!isThreadsHomeFeedOwner\(user\)\)/);
+    assert.match(src, /"FORBIDDEN"/);
+    assert.match(src, /Workspace health is restricted to the workspace owner\./);
     assert.match(src, /const health = await getWorkspaceHealthForUser\(user\.id\)/);
     assert.match(src, /return jsonSuccess\(\{ health \}\)/);
     assert.match(src, /return handleRouteError\(error\)/);
