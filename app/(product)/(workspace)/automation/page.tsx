@@ -845,12 +845,14 @@ export default async function AutomationPage({
               Automation activity log
             </h2>
           </div>
-          <Link
+          <a
             href="/api/health"
+            target="_blank"
+            rel="noreferrer"
             className="text-xs font-medium text-accent underline-offset-4 hover:underline"
           >
             Health JSON
-          </Link>
+          </a>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-muted">
           Persisted operational events with secret-free metadata.
