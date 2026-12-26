@@ -4,17 +4,29 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
   isAnalysisStatus,
+  isAutomationAlertSeverity,
+  isAutomationEventLevel,
+  isAutomationJobStatus,
+  isAutomationJobType,
+  isLeadCategory,
   isPostIntent,
+  isReplyOutcomeEvaluation,
+  isReplyRejectionReason,
   isReplySendSource,
   isScheduleRunStatus,
   isScheduleRunTrigger,
   isSearchPostLanguage,
   isSearchSource,
   type AnalysisStatus,
+  type AutomationAlertRecord,
+  type AutomationEventRecord,
+  type AutomationJobRecord,
+  type AutomationReplyClaim,
   type ConnectedAccount,
   type LeadAnalysisRecord,
   type PostRecord,
   type LeadRecord,
+  type ReplyOutcomeRecord,
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
   type SearchSchedule,
@@ -25,6 +37,7 @@ import {
 } from "@/lib/domain";
 import { getDemoDataFile } from "@/lib/env";
 import { normalizeLearnedPreferences } from "@/lib/learning";
+import { sanitizeAutomationMetadata, sanitizeAutomationText } from "@/lib/observability";
 
 export type DemoUserRecord = User & { passwordHash: string };
 
@@ -64,6 +77,11 @@ export type DemoDatabase = {
   learningProfiles: UserLearningProfile[];
   searchSchedules: SearchSchedule[];
   searchScheduleRuns: SearchScheduleRun[];
+  automationEvents: AutomationEventRecord[];
+  automationAlerts: AutomationAlertRecord[];
+  automationReplyClaims: AutomationReplyClaim[];
+  automationJobs: AutomationJobRecord[];
+  replyOutcomes: ReplyOutcomeRecord[];
 };
 
 export function emptyDemoDatabase(): DemoDatabase {
@@ -82,6 +100,11 @@ export function emptyDemoDatabase(): DemoDatabase {
     learningProfiles: [],
     searchSchedules: [],
     searchScheduleRuns: [],
+    automationEvents: [],
+    automationAlerts: [],
+    automationReplyClaims: [],
+    automationJobs: [],
+    replyOutcomes: [],
   };
 }
 
@@ -358,6 +381,150 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
         })
         .filter((item) => item.id.length > 0 && item.userId.length > 0)
     : [];
+  const objects = (raw: unknown): Record<string, unknown>[] =>
+    Array.isArray(raw)
+      ? (raw as unknown[]).filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === "object",
+        )
+      : [];
+  const text = (raw: unknown, fallback = "") =>
+    typeof raw === "string" ? raw : fallback;
+  const nullable = (raw: unknown): string | null =>
+    typeof raw === "string" && raw.length > 0 ? raw : null;
+  const int = (raw: unknown, fallback = 0, min = 0, max = 1000) =>
+    typeof raw === "number" && Number.isFinite(raw)
+      ? Math.min(max, Math.max(min, Math.floor(raw)))
+      : fallback;
+
+  const automationEvents: AutomationEventRecord[] = objects(
+    value.automationEvents,
+  )
+    .map((item) => ({
+      id: text(item.id),
+      userId: text(item.userId),
+      kind: sanitizeAutomationText(text(item.kind, "automation"), 80),
+      level: isAutomationEventLevel(item.level) ? item.level : "info",
+      message: sanitizeAutomationText(text(item.message)),
+      metadata: sanitizeAutomationMetadata(item.metadata),
+      createdAt: text(item.createdAt),
+    }))
+    .filter((item) => item.id.length > 0 && item.userId.length > 0);
+
+  const automationAlerts: AutomationAlertRecord[] = objects(value.automationAlerts)
+    .map((item) => {
+      const firstSeenAt = text(item.firstSeenAt) || text(item.createdAt);
+      return {
+        id: text(item.id),
+        userId: text(item.userId),
+        alertKey: sanitizeAutomationText(text(item.alertKey), 160),
+        severity: isAutomationAlertSeverity(item.severity)
+          ? item.severity
+          : "warning",
+        title: sanitizeAutomationText(text(item.title), 160),
+        message: sanitizeAutomationText(text(item.message)),
+        metadata: sanitizeAutomationMetadata(item.metadata),
+        firstSeenAt,
+        lastSeenAt: text(item.lastSeenAt) || firstSeenAt,
+        resolvedAt: nullable(item.resolvedAt),
+        createdAt: text(item.createdAt) || firstSeenAt,
+        updatedAt: text(item.updatedAt) || text(item.lastSeenAt) || firstSeenAt,
+      };
+    })
+    .filter(
+      (item) =>
+        item.id.length > 0 && item.userId.length > 0 && item.alertKey.length > 0,
+    );
+
+  const automationReplyClaims: AutomationReplyClaim[] = objects(
+    value.automationReplyClaims,
+  )
+    .map((item) => ({
+      userId: text(item.userId),
+      postId: text(item.postId),
+      leadId: text(item.leadId),
+      historyId: text(item.historyId),
+      status: (item.status === "sent" ? "sent" : "claimed") as
+        | "sent"
+        | "claimed",
+      claimedAt: text(item.claimedAt),
+      leaseExpiresAt: nullable(item.leaseExpiresAt),
+      replyId: nullable(item.replyId),
+      updatedAt: text(item.updatedAt) || text(item.claimedAt),
+    }))
+    .filter(
+      (item) =>
+        item.userId.length > 0 &&
+        item.postId.length > 0 &&
+        item.leadId.length > 0 &&
+        item.historyId.length > 0,
+    );
+
+  const automationJobs: AutomationJobRecord[] = objects(value.automationJobs)
+    .map((item) => ({
+      id: text(item.id),
+      userId: text(item.userId),
+      type: isAutomationJobType(item.type) ? item.type : "analysis",
+      dedupeKey: sanitizeAutomationText(text(item.dedupeKey), 200),
+      status: isAutomationJobStatus(item.status) ? item.status : "pending",
+      attempts: int(item.attempts, 0, 0, 1000),
+      maxAttempts: int(item.maxAttempts, 3, 1, 20),
+      availableAt: text(item.availableAt) || text(item.createdAt),
+      leaseExpiresAt: nullable(item.leaseExpiresAt),
+      lastError: nullable(item.lastError)
+        ? sanitizeAutomationText(item.lastError)
+        : null,
+      payload: sanitizeAutomationMetadata(item.payload),
+      createdAt: text(item.createdAt),
+      updatedAt: text(item.updatedAt) || text(item.createdAt),
+      completedAt: nullable(item.completedAt),
+    }))
+    .filter(
+      (item) =>
+        item.id.length > 0 &&
+        item.userId.length > 0 &&
+        item.dedupeKey.length > 0,
+    );
+
+  const replyOutcomes: ReplyOutcomeRecord[] = objects(value.replyOutcomes)
+    .map((item) => ({
+      id: text(item.id),
+      userId: text(item.userId),
+      replyId: text(item.replyId),
+      leadId: text(item.leadId),
+      sentAt: nullable(item.sentAt),
+      evaluation: isReplyOutcomeEvaluation(item.evaluation)
+        ? item.evaluation
+        : "pending",
+      rejectionReason: isReplyRejectionReason(item.rejectionReason)
+        ? item.rejectionReason
+        : null,
+      rejectionNotes: nullable(item.rejectionNotes)
+        ? sanitizeAutomationText(item.rejectionNotes)
+        : null,
+      modelProvider: sanitizeAutomationText(
+        text(item.modelProvider, "unknown"),
+        80,
+      ),
+      promptVersion: nullable(item.promptVersion),
+      leadScore:
+        typeof item.leadScore === "number" && Number.isFinite(item.leadScore)
+          ? item.leadScore
+          : null,
+      leadCategory: isLeadCategory(item.leadCategory)
+        ? item.leadCategory
+        : null,
+      createdAt: text(item.createdAt),
+      updatedAt: text(item.updatedAt) || text(item.createdAt),
+    }))
+    .filter(
+      (item) =>
+        item.id.length > 0 &&
+        item.userId.length > 0 &&
+        item.replyId.length > 0 &&
+        item.leadId.length > 0,
+    );
+
   return {
     version: 1,
     users: Array.isArray(value.users) ? value.users : [],
@@ -396,6 +563,11 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     learningProfiles,
     searchSchedules,
     searchScheduleRuns,
+    automationEvents,
+    automationAlerts,
+    automationReplyClaims,
+    automationJobs,
+    replyOutcomes,
   };
 }
 

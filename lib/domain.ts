@@ -777,3 +777,183 @@ export function applyLeadFilters<T extends FilterableItem>(
     return true;
   });
 }
+
+/** Safe metadata stored with automation events, alerts, and jobs. */
+export type AutomationMetadata = Record<
+  string,
+  string | number | boolean | null
+>;
+
+export const AUTOMATION_EVENT_LEVELS = ["info", "warning", "error"] as const;
+export type AutomationEventLevel = (typeof AUTOMATION_EVENT_LEVELS)[number];
+
+export function isAutomationEventLevel(
+  value: unknown,
+): value is AutomationEventLevel {
+  return (
+    typeof value === "string" &&
+    (AUTOMATION_EVENT_LEVELS as readonly string[]).includes(value)
+  );
+}
+
+/** One persisted, secret-free automation observation. */
+export type AutomationEventRecord = {
+  id: string;
+  userId: string;
+  kind: string;
+  level: AutomationEventLevel;
+  message: string;
+  metadata: AutomationMetadata;
+  createdAt: string;
+};
+
+export type AutomationAlertSeverity = "warning" | "error";
+
+export function isAutomationAlertSeverity(
+  value: unknown,
+): value is AutomationAlertSeverity {
+  return value === "warning" || value === "error";
+}
+
+/** A deduplicated alert that stays open until resolved or auto-cleared. */
+export type AutomationAlertRecord = {
+  id: string;
+  userId: string;
+  alertKey: string;
+  severity: AutomationAlertSeverity;
+  title: string;
+  message: string;
+  metadata: AutomationMetadata;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const AUTOMATION_JOB_TYPES = [
+  "discovery",
+  "analysis",
+  "reply",
+] as const;
+export type AutomationJobType = (typeof AUTOMATION_JOB_TYPES)[number];
+
+export function isAutomationJobType(value: unknown): value is AutomationJobType {
+  return (
+    typeof value === "string" &&
+    (AUTOMATION_JOB_TYPES as readonly string[]).includes(value)
+  );
+}
+
+export const AUTOMATION_JOB_STATUSES = [
+  "pending",
+  "running",
+  "completed",
+  "dead_letter",
+] as const;
+export type AutomationJobStatus = (typeof AUTOMATION_JOB_STATUSES)[number];
+
+export function isAutomationJobStatus(
+  value: unknown,
+): value is AutomationJobStatus {
+  return (
+    typeof value === "string" &&
+    (AUTOMATION_JOB_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+/** Durable unit of automation work with bounded retries and dead-lettering. */
+export type AutomationJobRecord = {
+  id: string;
+  userId: string;
+  type: AutomationJobType;
+  dedupeKey: string;
+  status: AutomationJobStatus;
+  attempts: number;
+  maxAttempts: number;
+  availableAt: string;
+  leaseExpiresAt: string | null;
+  lastError: string | null;
+  payload: AutomationMetadata;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+};
+
+/** Atomic per-post reply lock with a recoverable lease. */
+export type AutomationReplyClaim = {
+  userId: string;
+  postId: string;
+  leadId: string;
+  historyId: string;
+  status: "claimed" | "sent";
+  claimedAt: string;
+  leaseExpiresAt: string | null;
+  replyId: string | null;
+  updatedAt: string;
+};
+
+export const REPLY_REJECTION_REASONS = [
+  "off_topic",
+  "too_generic",
+  "too_salesy",
+  "wrong_language",
+  "wrong_details",
+  "other",
+] as const;
+export type ReplyRejectionReason = (typeof REPLY_REJECTION_REASONS)[number];
+
+export const REPLY_REJECTION_REASON_LABELS: Record<
+  ReplyRejectionReason,
+  string
+> = {
+  off_topic: "Off topic / not relevant",
+  too_generic: "Too generic",
+  too_salesy: "Too salesy or pushy",
+  wrong_language: "Wrong language",
+  wrong_details: "Incorrect details about the post",
+  other: "Other",
+};
+
+export function isReplyRejectionReason(
+  value: unknown,
+): value is ReplyRejectionReason {
+  return (
+    typeof value === "string" &&
+    (REPLY_REJECTION_REASONS as readonly string[]).includes(value)
+  );
+}
+
+export const REPLY_OUTCOME_EVALUATIONS = ["pending", "good", "bad"] as const;
+export type ReplyOutcomeEvaluation =
+  (typeof REPLY_OUTCOME_EVALUATIONS)[number];
+
+export function isReplyOutcomeEvaluation(
+  value: unknown,
+): value is ReplyOutcomeEvaluation {
+  return (
+    typeof value === "string" &&
+    (REPLY_OUTCOME_EVALUATIONS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Real-world quality record for a sent reply. Human evaluation and rejection
+ * reasons are stored without exposing the reply text or account secrets.
+ */
+export type ReplyOutcomeRecord = {
+  id: string;
+  userId: string;
+  replyId: string;
+  leadId: string;
+  sentAt: string | null;
+  evaluation: ReplyOutcomeEvaluation;
+  rejectionReason: ReplyRejectionReason | null;
+  rejectionNotes: string | null;
+  modelProvider: string;
+  promptVersion: string | null;
+  leadScore: number | null;
+  leadCategory: LeadCategory | null;
+  createdAt: string;
+  updatedAt: string;
+};

@@ -4,6 +4,10 @@ import {
   replySendSourcesForTrigger,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
+  type AutomationAlertRecord,
+  type AutomationEventRecord,
+  type AutomationJobRecord,
+  type AutomationReplyClaim,
   type AutomationSentReply,
   type ConnectedAccount,
   type ConnectionStatus,
@@ -13,6 +17,7 @@ import {
   type LeadListItem,
   type LeadRecord,
   type PostRecord,
+  type ReplyOutcomeRecord,
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
   type SearchResultItem,
@@ -24,14 +29,25 @@ import {
   type UserLearningProfile,
 } from "@/lib/domain";
 import { normalizeLearnedPreferences } from "@/lib/learning";
+import {
+  sanitizeAutomationMetadata,
+  sanitizeAutomationText,
+} from "@/lib/observability";
 import { toPublicUser, withDemoDb } from "./demo-db";
 import type {
+  ClaimAutomationJobInput,
+  ClaimAutomationReplyInput,
   ClaimedSearchResultAnalysis,
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
+  EnqueueAutomationJobInput,
+  ListAutomationEventsOptions,
+  ListAutomationJobsOptions,
   ListAutomationSentRepliesOptions,
   MarkReplySentInput,
+  RecordAutomationAlertInput,
+  RecordAutomationEventInput,
   SaveConnectionInput,
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
@@ -39,6 +55,7 @@ import type {
   UpdateSearchScheduleRunInput,
   UpsertAnalysisInput,
   UpsertPostInput,
+  UpsertReplyOutcomeInput,
 } from "./types";
 
 function now(): string {
@@ -1087,8 +1104,561 @@ export class DemoStore implements DataStore {
     });
   }
 
+  async recordAutomationEvent(
+    input: RecordAutomationEventInput,
+  ): Promise<AutomationEventRecord> {
+    return withDemoDb((db) => {
+      const created: AutomationEventRecord = {
+        id: randomUUID(),
+        userId: input.userId,
+        kind:
+          sanitizeAutomationText(input.kind, 80).replace(/\s+/g, "_") ||
+          "automation",
+        level: input.level ?? "info",
+        message: sanitizeAutomationText(input.message, 240),
+        metadata: sanitizeAutomationMetadata(input.metadata),
+        createdAt: now(),
+      };
+      db.automationEvents.push(created);
+      const userEvents = db.automationEvents.filter(
+        (item) => item.userId === input.userId,
+      );
+      if (userEvents.length > 2_000) {
+        const keep = new Set(
+          userEvents.slice(-2_000).map((item) => item.id),
+        );
+        db.automationEvents = db.automationEvents.filter(
+          (item) => item.userId !== input.userId || keep.has(item.id),
+        );
+      }
+      return { ...created };
+    });
+  }
+
+  async listAutomationEvents(
+    userId: string,
+    options: ListAutomationEventsOptions = {},
+  ): Promise<AutomationEventRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    return withDemoDb((db) =>
+      db.automationEvents
+        .filter(
+          (item) =>
+            item.userId === userId &&
+            (options.level === undefined || item.level === options.level) &&
+            (options.kind === undefined || item.kind === options.kind),
+        )
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .slice(offset, offset + limit)
+        .map((item) => ({ ...item, metadata: { ...item.metadata } })),
+    );
+  }
+
+  async countAutomationEvents(userId: string): Promise<number> {
+    return withDemoDb(
+      (db) => db.automationEvents.filter((item) => item.userId === userId).length,
+    );
+  }
+
+  async recordAutomationAlert(
+    input: RecordAutomationAlertInput,
+  ): Promise<AutomationAlertRecord> {
+    return withDemoDb((db) => {
+      const timestamp = now();
+      const alertKey = sanitizeAutomationText(input.alertKey, 160);
+      const existing = db.automationAlerts.find(
+        (item) => item.userId === input.userId && item.alertKey === alertKey,
+      );
+      if (existing) {
+        existing.severity = input.severity ?? existing.severity;
+        existing.title = sanitizeAutomationText(input.title, 160);
+        existing.message = sanitizeAutomationText(input.message, 240);
+        existing.metadata = sanitizeAutomationMetadata(input.metadata);
+        existing.lastSeenAt = timestamp;
+        existing.updatedAt = timestamp;
+        existing.resolvedAt = null;
+        return { ...existing, metadata: { ...existing.metadata } };
+      }
+      const created: AutomationAlertRecord = {
+        id: randomUUID(),
+        userId: input.userId,
+        alertKey,
+        severity: input.severity ?? "warning",
+        title: sanitizeAutomationText(input.title, 160),
+        message: sanitizeAutomationText(input.message, 240),
+        metadata: sanitizeAutomationMetadata(input.metadata),
+        firstSeenAt: timestamp,
+        lastSeenAt: timestamp,
+        resolvedAt: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      db.automationAlerts.push(created);
+      const userAlerts = db.automationAlerts.filter(
+        (item) => item.userId === input.userId,
+      );
+      if (userAlerts.length > 500) {
+        const keep = new Set(userAlerts.slice(-500).map((item) => item.id));
+        db.automationAlerts = db.automationAlerts.filter(
+          (item) => item.userId !== input.userId || keep.has(item.id),
+        );
+      }
+      return { ...created, metadata: { ...created.metadata } };
+    });
+  }
+
+  async listAutomationAlerts(
+    userId: string,
+    options: { includeResolved?: boolean; limit?: number } = {},
+  ): Promise<AutomationAlertRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    return withDemoDb((db) =>
+      db.automationAlerts
+        .filter(
+          (item) =>
+            item.userId === userId &&
+            (options.includeResolved === true || item.resolvedAt === null),
+        )
+        .sort(
+          (a, b) =>
+            b.lastSeenAt.localeCompare(a.lastSeenAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .slice(0, limit)
+        .map((item) => ({ ...item, metadata: { ...item.metadata } })),
+    );
+  }
+
+  async resolveAutomationAlert(
+    userId: string,
+    alertKey: string,
+  ): Promise<boolean> {
+    return withDemoDb((db) => {
+      const alert = db.automationAlerts.find(
+        (item) =>
+          item.userId === userId &&
+          item.alertKey === alertKey &&
+          item.resolvedAt === null,
+      );
+      if (!alert) return false;
+      const timestamp = now();
+      alert.resolvedAt = timestamp;
+      alert.updatedAt = timestamp;
+      return true;
+    });
+  }
+
+  async claimAutomationReply(
+    input: ClaimAutomationReplyInput,
+  ): Promise<AutomationReplyClaim | null> {
+    return withDemoDb((db) => {
+      const existing = db.automationReplyClaims.find(
+        (item) =>
+          item.userId === input.userId && item.postId === input.postId,
+      );
+      if (existing) {
+        if (existing.status === "sent") return null;
+        if (
+          existing.leaseExpiresAt !== null &&
+          existing.leaseExpiresAt > input.nowIso
+        ) {
+          return null;
+        }
+        existing.leadId = input.leadId;
+        existing.historyId = input.historyId;
+        existing.status = "claimed";
+        existing.claimedAt = input.nowIso;
+        existing.leaseExpiresAt = input.leaseExpiresAt;
+        existing.replyId = null;
+        existing.updatedAt = input.nowIso;
+        return { ...existing };
+      }
+      const created: AutomationReplyClaim = {
+        userId: input.userId,
+        postId: input.postId,
+        leadId: input.leadId,
+        historyId: input.historyId,
+        status: "claimed",
+        claimedAt: input.nowIso,
+        leaseExpiresAt: input.leaseExpiresAt,
+        replyId: null,
+        updatedAt: input.nowIso,
+      };
+      db.automationReplyClaims.push(created);
+      return { ...created };
+    });
+  }
+
+  async completeAutomationReply(
+    userId: string,
+    postId: string,
+    input: { replyId?: string | null } = {},
+  ): Promise<void> {
+    await withDemoDb((db) => {
+      const claim = db.automationReplyClaims.find(
+        (item) => item.userId === userId && item.postId === postId,
+      );
+      if (!claim) return;
+      claim.status = "sent";
+      if (input.replyId !== undefined) claim.replyId = input.replyId;
+      claim.leaseExpiresAt = null;
+      claim.updatedAt = now();
+    });
+  }
+
+  async releaseAutomationReply(
+    userId: string,
+    postId: string,
+  ): Promise<void> {
+    await withDemoDb((db) => {
+      db.automationReplyClaims = db.automationReplyClaims.filter(
+        (item) =>
+          !(
+            item.userId === userId &&
+            item.postId === postId &&
+            item.status === "claimed"
+          ),
+      );
+    });
+  }
+
+  async getAutomationReplyClaim(
+    userId: string,
+    postId: string,
+  ): Promise<AutomationReplyClaim | null> {
+    return withDemoDb((db) => {
+      const claim = db.automationReplyClaims.find(
+        (item) => item.userId === userId && item.postId === postId,
+      );
+      return claim ? { ...claim } : null;
+    });
+  }
+
+  async enqueueAutomationJob(
+    input: EnqueueAutomationJobInput,
+  ): Promise<AutomationJobRecord> {
+    return withDemoDb((db) => {
+      const dedupeKey = sanitizeAutomationText(input.dedupeKey, 200);
+      const existing = db.automationJobs.find(
+        (item) =>
+          item.userId === input.userId && item.dedupeKey === dedupeKey,
+      );
+      if (existing) {
+        return { ...existing, payload: { ...existing.payload } };
+      }
+      const timestamp = now();
+      const created: AutomationJobRecord = {
+        id: randomUUID(),
+        userId: input.userId,
+        type: input.type,
+        dedupeKey,
+        status: "pending",
+        attempts: 0,
+        maxAttempts: Math.min(
+          20,
+          Math.max(1, Math.floor(input.maxAttempts ?? 3)),
+        ),
+        availableAt: input.availableAt ?? timestamp,
+        leaseExpiresAt: null,
+        lastError: null,
+        payload: sanitizeAutomationMetadata(input.payload),
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+      };
+      db.automationJobs.push(created);
+      return { ...created, payload: { ...created.payload } };
+    });
+  }
+
+  async claimAutomationJob(
+    input: ClaimAutomationJobInput,
+  ): Promise<AutomationJobRecord | null> {
+    return withDemoDb((db) => {
+      const types = input.types ? new Set(input.types) : null;
+      const candidates = db.automationJobs
+        .filter((item) => {
+          if (item.userId !== input.userId) return false;
+          if (input.jobId !== undefined && item.id !== input.jobId) {
+            return false;
+          }
+          if (types && !types.has(item.type)) return false;
+          if (item.status === "pending") {
+            return item.availableAt <= input.nowIso;
+          }
+          if (item.status === "running") {
+            return (
+              item.leaseExpiresAt !== null &&
+              item.leaseExpiresAt <= input.nowIso
+            );
+          }
+          return false;
+        })
+        .sort(
+          (a, b) =>
+            a.availableAt.localeCompare(b.availableAt) ||
+            a.createdAt.localeCompare(b.createdAt),
+        );
+      const job = candidates[0];
+      if (!job) return null;
+      job.status = "running";
+      job.attempts += 1;
+      job.leaseExpiresAt = input.leaseExpiresAt;
+      job.updatedAt = input.nowIso;
+      return { ...job, payload: { ...job.payload } };
+    });
+  }
+
+  async completeAutomationJob(
+    userId: string,
+    jobId: string,
+  ): Promise<AutomationJobRecord | null> {
+    return withDemoDb((db) => {
+      const job = db.automationJobs.find(
+        (item) => item.userId === userId && item.id === jobId,
+      );
+      if (!job) return null;
+      const timestamp = now();
+      job.status = "completed";
+      job.leaseExpiresAt = null;
+      job.lastError = null;
+      job.completedAt = timestamp;
+      job.updatedAt = timestamp;
+      return { ...job, payload: { ...job.payload } };
+    });
+  }
+
+  async failAutomationJob(
+    userId: string,
+    jobId: string,
+    input: { error: string; retryDelayMs?: number; nowIso?: string },
+  ): Promise<AutomationJobRecord | null> {
+    return withDemoDb((db) => {
+      const job = db.automationJobs.find(
+        (item) => item.userId === userId && item.id === jobId,
+      );
+      if (!job) return null;
+      const timestamp = input.nowIso ?? now();
+      const delayMs =
+        input.retryDelayMs ??
+        Math.min(3_600_000, 60_000 * 2 ** Math.max(0, job.attempts - 1));
+      job.lastError = sanitizeAutomationText(input.error, 240);
+      job.leaseExpiresAt = null;
+      job.updatedAt = timestamp;
+      if (job.attempts >= job.maxAttempts) {
+        job.status = "dead_letter";
+      } else {
+        job.status = "pending";
+        const baseMs = Date.parse(timestamp);
+        job.availableAt = new Date(
+          (Number.isFinite(baseMs) ? baseMs : Date.now()) +
+            Math.max(0, delayMs),
+        ).toISOString();
+      }
+      return { ...job, payload: { ...job.payload } };
+    });
+  }
+
+  async retryAutomationJob(
+    userId: string,
+    jobId: string,
+    nowIso?: string,
+  ): Promise<AutomationJobRecord | null> {
+    return withDemoDb((db) => {
+      const job = db.automationJobs.find(
+        (item) => item.userId === userId && item.id === jobId,
+      );
+      if (!job) return null;
+      const timestamp = nowIso ?? now();
+      job.status = "pending";
+      job.attempts = 0;
+      job.availableAt = timestamp;
+      job.leaseExpiresAt = null;
+      job.lastError = null;
+      job.completedAt = null;
+      job.updatedAt = timestamp;
+      return { ...job, payload: { ...job.payload } };
+    });
+  }
+
+  async listAutomationJobs(
+    userId: string,
+    options: ListAutomationJobsOptions = {},
+  ): Promise<AutomationJobRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    return withDemoDb((db) =>
+      db.automationJobs
+        .filter(
+          (item) =>
+            item.userId === userId &&
+            (options.status === undefined || item.status === options.status) &&
+            (options.type === undefined || item.type === options.type),
+        )
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .slice(offset, offset + limit)
+        .map((item) => ({ ...item, payload: { ...item.payload } })),
+    );
+  }
+
+  async countAutomationJobs(
+    userId: string,
+    status?: AutomationJobRecord["status"],
+  ): Promise<number> {
+    return withDemoDb(
+      (db) =>
+        db.automationJobs.filter(
+          (item) =>
+            item.userId === userId &&
+            (status === undefined || item.status === status),
+        ).length,
+    );
+  }
+
+  async upsertReplyOutcome(
+    input: UpsertReplyOutcomeInput,
+  ): Promise<ReplyOutcomeRecord> {
+    return withDemoDb((db) => {
+      const timestamp = now();
+      const existing = db.replyOutcomes.find(
+        (item) =>
+          item.userId === input.userId && item.replyId === input.replyId,
+      );
+      const reply = db.replies.find(
+        (item) => item.id === input.replyId && item.userId === input.userId,
+      );
+      const lead = db.leads.find(
+        (item) => item.id === input.leadId && item.userId === input.userId,
+      );
+      const analysis = lead
+        ? db.analyses.find(
+            (item) =>
+              item.id === lead.analysisId && item.userId === input.userId,
+          )
+        : undefined;
+      const rejectionReason =
+        input.rejectionReason !== undefined
+          ? input.rejectionReason
+          : existing?.rejectionReason ?? null;
+      const evaluation =
+        input.evaluation ??
+        (rejectionReason !== null && !existing ? "bad" : undefined) ??
+        existing?.evaluation ??
+        "pending";
+      const next = {
+        sentAt:
+          input.sentAt !== undefined
+            ? input.sentAt
+            : existing?.sentAt ?? reply?.sentAt ?? null,
+        evaluation,
+        rejectionReason:
+          evaluation === "good" && input.rejectionReason === undefined
+            ? null
+            : rejectionReason,
+        rejectionNotes:
+          input.rejectionNotes !== undefined
+            ? input.rejectionNotes
+              ? sanitizeAutomationText(input.rejectionNotes)
+              : null
+            : evaluation === "good" && input.rejectionReason === undefined
+              ? null
+              : existing?.rejectionNotes ?? null,
+        modelProvider:
+          sanitizeAutomationText(
+            input.modelProvider ??
+              existing?.modelProvider ??
+              reply?.modelProvider ??
+              "unknown",
+            80,
+          ) || "unknown",
+        promptVersion:
+          input.promptVersion !== undefined
+            ? input.promptVersion
+            : existing?.promptVersion ?? analysis?.promptVersion ?? null,
+        leadScore:
+          input.leadScore !== undefined
+            ? input.leadScore
+            : existing?.leadScore ?? analysis?.score ?? null,
+        leadCategory:
+          input.leadCategory !== undefined
+            ? input.leadCategory
+            : existing?.leadCategory ?? analysis?.classification ?? null,
+      };
+      if (existing) {
+        Object.assign(existing, next, { updatedAt: timestamp });
+        return { ...existing };
+      }
+      const created: ReplyOutcomeRecord = {
+        id: randomUUID(),
+        userId: input.userId,
+        replyId: input.replyId,
+        leadId: input.leadId,
+        ...next,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      db.replyOutcomes.push(created);
+      return { ...created };
+    });
+  }
+
+  async getReplyOutcome(
+    userId: string,
+    replyId: string,
+  ): Promise<ReplyOutcomeRecord | null> {
+    return withDemoDb((db) => {
+      const outcome = db.replyOutcomes.find(
+        (item) => item.userId === userId && item.replyId === replyId,
+      );
+      return outcome ? { ...outcome } : null;
+    });
+  }
+
+  async listReplyOutcomes(
+    userId: string,
+    options: { limit?: number; offset?: number } = {},
+  ): Promise<ReplyOutcomeRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    return withDemoDb((db) =>
+      db.replyOutcomes
+        .filter((item) => item.userId === userId)
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .slice(offset, offset + limit)
+        .map((item) => ({ ...item })),
+    );
+  }
+
   async deleteWorkspaceData(userId: string): Promise<void> {
     await withDemoDb((db) => {
+      db.automationEvents = db.automationEvents.filter(
+        (item) => item.userId !== userId,
+      );
+      db.automationAlerts = db.automationAlerts.filter(
+        (item) => item.userId !== userId,
+      );
+      db.automationReplyClaims = db.automationReplyClaims.filter(
+        (item) => item.userId !== userId,
+      );
+      db.automationJobs = db.automationJobs.filter(
+        (item) => item.userId !== userId,
+      );
+      db.replyOutcomes = db.replyOutcomes.filter(
+        (item) => item.userId !== userId,
+      );
       db.connectedAccounts = db.connectedAccounts.filter(
         (item) => item.userId !== userId,
       );

@@ -1,6 +1,15 @@
 import type {
   AnalysisFeedback,
   AnalysisStatus,
+  AutomationAlertRecord,
+  AutomationAlertSeverity,
+  AutomationEventLevel,
+  AutomationEventRecord,
+  AutomationJobRecord,
+  AutomationJobStatus,
+  AutomationJobType,
+  AutomationMetadata,
+  AutomationReplyClaim,
   AutomationSentReply,
   ConnectedAccount,
   ConnectionStatus,
@@ -14,6 +23,9 @@ import type {
   PostRecord,
   PostIntent,
   Priority,
+  ReplyOutcomeEvaluation,
+  ReplyOutcomeRecord,
+  ReplyRejectionReason,
   ReplySendSource,
   ReplySuggestionRecord,
   SearchHistoryRecord,
@@ -152,6 +164,78 @@ export type UpdateSearchScheduleRunInput = {
   lastRunError: string | null;
   lastFetchedCount: number;
   lastRepliedCount: number;
+};
+
+export type RecordAutomationEventInput = {
+  userId: string;
+  kind: string;
+  level?: AutomationEventLevel;
+  message: string;
+  metadata?: AutomationMetadata;
+};
+
+export type ListAutomationEventsOptions = {
+  limit?: number;
+  offset?: number;
+  level?: AutomationEventLevel;
+  kind?: string;
+};
+
+export type RecordAutomationAlertInput = {
+  userId: string;
+  alertKey: string;
+  severity?: AutomationAlertSeverity;
+  title: string;
+  message: string;
+  metadata?: AutomationMetadata;
+};
+
+export type EnqueueAutomationJobInput = {
+  userId: string;
+  type: AutomationJobType;
+  dedupeKey: string;
+  maxAttempts?: number;
+  availableAt?: string;
+  payload?: AutomationMetadata;
+};
+
+export type ClaimAutomationJobInput = {
+  userId: string;
+  types?: AutomationJobType[];
+  /** Restrict the claim to one specific queued job. */
+  jobId?: string;
+  nowIso: string;
+  leaseExpiresAt: string;
+};
+
+export type ListAutomationJobsOptions = {
+  limit?: number;
+  offset?: number;
+  status?: AutomationJobStatus;
+  type?: AutomationJobType;
+};
+
+export type ClaimAutomationReplyInput = {
+  userId: string;
+  postId: string;
+  leadId: string;
+  historyId: string;
+  nowIso: string;
+  leaseExpiresAt: string;
+};
+
+export type UpsertReplyOutcomeInput = {
+  userId: string;
+  replyId: string;
+  leadId: string;
+  sentAt?: string | null;
+  evaluation?: ReplyOutcomeEvaluation;
+  rejectionReason?: ReplyRejectionReason | null;
+  rejectionNotes?: string | null;
+  modelProvider?: string;
+  promptVersion?: string | null;
+  leadScore?: number | null;
+  leadCategory?: LeadCategory | null;
 };
 
 /**
@@ -349,6 +433,82 @@ export interface DataStore {
     replyId: string,
     input: MarkReplySentInput,
   ): Promise<ReplySuggestionRecord | null>;
+
+  /** Durable, secret-free automation observability. */
+  recordAutomationEvent(
+    input: RecordAutomationEventInput,
+  ): Promise<AutomationEventRecord>;
+  listAutomationEvents(
+    userId: string,
+    options?: ListAutomationEventsOptions,
+  ): Promise<AutomationEventRecord[]>;
+  countAutomationEvents(userId: string): Promise<number>;
+  recordAutomationAlert(
+    input: RecordAutomationAlertInput,
+  ): Promise<AutomationAlertRecord>;
+  listAutomationAlerts(
+    userId: string,
+    options?: { includeResolved?: boolean; limit?: number },
+  ): Promise<AutomationAlertRecord[]>;
+  resolveAutomationAlert(userId: string, alertKey: string): Promise<boolean>;
+
+  /** Atomic per-post auto-reply claim with lease recovery. */
+  claimAutomationReply(
+    input: ClaimAutomationReplyInput,
+  ): Promise<AutomationReplyClaim | null>;
+  completeAutomationReply(
+    userId: string,
+    postId: string,
+    input?: { replyId?: string | null },
+  ): Promise<void>;
+  releaseAutomationReply(userId: string, postId: string): Promise<void>;
+  getAutomationReplyClaim(
+    userId: string,
+    postId: string,
+  ): Promise<AutomationReplyClaim | null>;
+
+  /** Durable automation job queue (discovery, analysis, reply). */
+  enqueueAutomationJob(
+    input: EnqueueAutomationJobInput,
+  ): Promise<AutomationJobRecord>;
+  claimAutomationJob(
+    input: ClaimAutomationJobInput,
+  ): Promise<AutomationJobRecord | null>;
+  completeAutomationJob(
+    userId: string,
+    jobId: string,
+  ): Promise<AutomationJobRecord | null>;
+  failAutomationJob(
+    userId: string,
+    jobId: string,
+    input: { error: string; retryDelayMs?: number; nowIso?: string },
+  ): Promise<AutomationJobRecord | null>;
+  retryAutomationJob(
+    userId: string,
+    jobId: string,
+    nowIso?: string,
+  ): Promise<AutomationJobRecord | null>;
+  listAutomationJobs(
+    userId: string,
+    options?: ListAutomationJobsOptions,
+  ): Promise<AutomationJobRecord[]>;
+  countAutomationJobs(
+    userId: string,
+    status?: AutomationJobStatus,
+  ): Promise<number>;
+
+  /** Real-world reply quality outcomes and human rejection reasons. */
+  upsertReplyOutcome(
+    input: UpsertReplyOutcomeInput,
+  ): Promise<ReplyOutcomeRecord>;
+  getReplyOutcome(
+    userId: string,
+    replyId: string,
+  ): Promise<ReplyOutcomeRecord | null>;
+  listReplyOutcomes(
+    userId: string,
+    options?: { limit?: number; offset?: number },
+  ): Promise<ReplyOutcomeRecord[]>;
 
   /** Clears workspace data but keeps the user account and login. */
   deleteWorkspaceData(userId: string): Promise<void>;

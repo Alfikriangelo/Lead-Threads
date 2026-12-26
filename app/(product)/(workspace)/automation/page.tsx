@@ -5,6 +5,7 @@ import {
   ScheduleRunStatusBadge,
   StatusBadge,
 } from "@/components/app/Badges";
+import AutomationJobRetryButton from "@/components/app/AutomationJobRetryButton";
 import RunScheduleButton from "@/components/app/RunScheduleButton";
 import {
   IconAlert,
@@ -13,7 +14,10 @@ import {
   IconCheck,
   IconClock,
   IconExternal,
+  IconRefresh,
   IconSend,
+  IconShield,
+  IconThumbUp,
 } from "@/components/app/icons";
 import {
   alertSuccessClass,
@@ -34,10 +38,14 @@ import {
   DATA_SOURCE_LABELS,
   REPLY_SEND_SOURCE_LABELS,
   normalizeSearchSource,
+  type AutomationJobStatus,
+  type AutomationJobType,
   type AutomationSentReply,
   type SearchSchedule,
   type SearchScheduleRun,
 } from "@/lib/domain";
+import { getWorkspaceHealthForUser } from "@/lib/services/health";
+import { computeReplyQualityMetrics } from "@/lib/services/reply-quality";
 import { formatDateTime, truncate } from "@/lib/format";
 import { getStore } from "@/lib/store";
 
@@ -53,6 +61,49 @@ type AutomationPageProps = {
 
 const pillEnabled = `${badgeBase} border-[#bfe3d2] bg-positive-soft text-positive`;
 const pillPaused = `${badgeBase} border-line bg-paper text-muted`;
+
+const JOB_TYPE_LABELS: Record<AutomationJobType, string> = {
+  discovery: "Discovery",
+  analysis: "Analysis",
+  reply: "Auto-reply",
+};
+
+const JOB_STATUS_LABELS: Record<AutomationJobStatus, string> = {
+  pending: "Pending",
+  running: "Running",
+  completed: "Completed",
+  dead_letter: "Dead letter",
+};
+
+function jobStatusPill(status: AutomationJobStatus): string {
+  if (status === "completed") {
+    return `${badgeBase} border-[#bfe3d2] bg-positive-soft text-positive`;
+  }
+  if (status === "dead_letter") {
+    return `${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`;
+  }
+  if (status === "running") {
+    return `${badgeBase} border-accent-line bg-accent-soft text-accent-dark`;
+  }
+  return `${badgeBase} border-line bg-paper text-muted`;
+}
+
+function healthStatusPill(status: "ok" | "warning" | "error"): string {
+  if (status === "ok") {
+    return `${badgeBase} border-[#bfe3d2] bg-positive-soft text-positive`;
+  }
+  if (status === "warning") {
+    return `${badgeBase} border-[#f3e3b5] bg-warning-soft text-warning`;
+  }
+  return `${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`;
+}
+
+function formatCooldown(ms: number): string {
+  if (ms <= 0) return "ready";
+  const seconds = Math.ceil(ms / 1_000);
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
 
 type SentTriggerFilter = "all" | "hourly" | "manual";
 
@@ -255,6 +306,14 @@ export default async function AutomationPage({
     sentTotal,
     hourlySentTotal,
     manualSentTotal,
+    workspaceHealth,
+    automationEvents,
+    activeAlerts,
+    automationJobs,
+    pendingJobs,
+    runningJobs,
+    deadLetterJobs,
+    replyOutcomes,
   ] = await Promise.all([
     store.getSearchSchedule(user.id),
     store.listSearchScheduleRuns(user.id, limit, offset).catch(() => []),
@@ -270,7 +329,24 @@ export default async function AutomationPage({
     store.countAutomationSentReplies(user.id, sentTrigger).catch(() => 0),
     store.countAutomationSentReplies(user.id, "hourly").catch(() => 0),
     store.countAutomationSentReplies(user.id, "manual").catch(() => 0),
+    getWorkspaceHealthForUser(user.id, { store }).catch(() => null),
+    store
+      .listAutomationEvents(user.id, { limit: 20 })
+      .catch(() => []),
+    store
+      .listAutomationAlerts(user.id, { limit: 20 })
+      .catch(() => []),
+    store
+      .listAutomationJobs(user.id, { limit: 50 })
+      .catch(() => []),
+    store.countAutomationJobs(user.id, "pending").catch(() => 0),
+    store.countAutomationJobs(user.id, "running").catch(() => 0),
+    store.countAutomationJobs(user.id, "dead_letter").catch(() => 0),
+    store
+      .listReplyOutcomes(user.id, { limit: 200 })
+      .catch(() => []),
   ]);
+  const replyQuality = computeReplyQualityMetrics(replyOutcomes);
   const hasMore = offset + runs.length < totalRuns;
   const totalPages = Math.max(1, Math.ceil(totalRuns / limit));
   const latestRun = latestRuns[0] ?? null;
@@ -537,6 +613,363 @@ export default async function AutomationPage({
           </section>
         </>
       )}
+
+      {activeAlerts.length > 0 ? (
+        <section
+          className={`${cardClass} ${cardPad} mt-6`}
+          aria-labelledby="automation-alerts-title"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-danger-soft text-danger">
+                <IconAlert className="h-4 w-4" />
+              </span>
+              <h2 id="automation-alerts-title" className={sectionTitleClass}>
+                Active automation alerts
+              </h2>
+            </div>
+            <p className="text-xs text-muted" role="status">
+              {activeAlerts.length} {activeAlerts.length === 1 ? "alert" : "alerts"}
+            </p>
+          </div>
+          <ul className="mt-4 divide-y divide-line">
+            {activeAlerts.map((alert) => (
+              <li key={alert.id} className="py-3.5 first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`${badgeBase} ${
+                      alert.severity === "error"
+                        ? "border-[#f2c6c1] bg-danger-soft text-danger"
+                        : "border-[#f3e3b5] bg-warning-soft text-warning"
+                    }`}
+                  >
+                    {alert.severity === "error" ? "Error" : "Warning"}
+                  </span>
+                  <h3 className="break-words text-sm font-medium text-ink">
+                    {alert.title}
+                  </h3>
+                </div>
+                <p className="mt-1 break-words text-xs leading-relaxed text-body">
+                  {alert.message}
+                </p>
+                <p className="mt-1 text-[0.6875rem] text-muted">
+                  First seen {formatDateTime(alert.firstSeenAt)} ? Last seen{" "}
+                  {formatDateTime(alert.lastSeenAt)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {workspaceHealth ? (
+        <section
+          className={`${cardClass} ${cardPad} mt-6`}
+          aria-labelledby="automation-health-title"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+                <IconShield className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 id="automation-health-title" className={sectionTitleClass}>
+                  Workspace health
+                </h2>
+                <p className="mt-0.5 text-xs text-muted">
+                  Checked {formatDateTime(workspaceHealth.checkedAt)}. Secrets
+                  are checked without being displayed.
+                </p>
+              </div>
+            </div>
+            <span className={healthStatusPill(workspaceHealth.status)}>
+              {workspaceHealth.status === "ok"
+                ? "All clear"
+                : workspaceHealth.status === "warning"
+                  ? "Needs attention"
+                  : "Action needed"}
+            </span>
+          </div>
+
+          <ul className="mt-4 grid gap-3 sm:grid-cols-3">
+            {workspaceHealth.checks.map((check) => (
+              <li
+                key={check.id}
+                className="rounded-[14px] border border-line bg-paper/60 p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-ink">
+                    {check.label}
+                  </h3>
+                  <span className={healthStatusPill(check.status)}>
+                    {check.status === "ok"
+                      ? "OK"
+                      : check.status === "warning"
+                        ? "Warning"
+                        : "Error"}
+                  </span>
+                </div>
+                <p className="mt-1.5 break-words text-xs leading-relaxed text-body">
+                  {check.detail}
+                </p>
+              </li>
+            ))}
+          </ul>
+
+          {workspaceHealth.groq.configuredKeys > 0 ? (
+            <div className="mt-4 rounded-[14px] border border-line bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-ink">
+                  Groq key status ({workspaceHealth.groq.model})
+                </h3>
+                <p className="text-xs text-muted">
+                  {workspaceHealth.groq.healthyKeys} healthy ?{" "}
+                  {workspaceHealth.groq.coolingDownKeys} cooling down ?{" "}
+                  {workspaceHealth.groq.authFailedKeys} rejected
+                </p>
+              </div>
+              <ul className="mt-3 space-y-2">
+                {workspaceHealth.groq.keys.map((key) => (
+                  <li
+                    key={key.fingerprint}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-line bg-paper/60 px-3 py-2 text-xs"
+                  >
+                    <span className="font-medium text-ink">{key.label}</span>
+                    <span
+                      className={
+                        key.state === "healthy"
+                          ? "text-positive"
+                          : key.state === "cooldown"
+                            ? "text-warning"
+                            : "text-danger"
+                      }
+                    >
+                      {key.state === "healthy"
+                        ? "Healthy"
+                        : key.state === "cooldown"
+                          ? `Cooling down (${formatCooldown(key.cooldownRemainingMs)} left)`
+                          : "Auth failed"}
+                    </span>
+                    <span className="text-muted">
+                      {key.successes} ok ? {key.failures} failed
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      <section
+        className={`${cardClass} ${cardPad} mt-6`}
+        aria-labelledby="automation-jobs-title"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <IconRefresh className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 id="automation-jobs-title" className={sectionTitleClass}>
+                Durable job queue
+              </h2>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                Discovery, analysis, and reply work with retries and
+                dead-letter recovery.
+              </p>
+            </div>
+          </div>
+          <p className="text-xs text-muted" role="status">
+            {pendingJobs} pending ? {runningJobs} running ? {deadLetterJobs}{" "}
+            dead-letter
+          </p>
+        </div>
+
+        {automationJobs.length === 0 ? (
+          <p className="mt-3 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
+            No durable jobs have been recorded yet. Runs will enqueue
+            discovery, analysis, and reply jobs here.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-line">
+            {automationJobs.slice(0, 12).map((job) => (
+              <li
+                key={job.id}
+                className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-ink">
+                      {JOB_TYPE_LABELS[job.type]}
+                    </span>
+                    <span className={jobStatusPill(job.status)}>
+                      {JOB_STATUS_LABELS[job.status]}
+                    </span>
+                    <span className="text-xs text-muted">
+                      Attempt {job.attempts}/{job.maxAttempts}
+                    </span>
+                  </div>
+                  <p className="mt-1 break-all text-xs text-muted">
+                    {truncate(job.dedupeKey, 120)}
+                  </p>
+                  <p className="mt-0.5 text-[0.6875rem] text-muted">
+                    Available {formatDateTime(job.availableAt)} ? Updated{" "}
+                    {formatDateTime(job.updatedAt)}
+                  </p>
+                  {job.lastError ? (
+                    <p className="mt-1 break-words text-xs leading-relaxed text-warning">
+                      {job.lastError}
+                    </p>
+                  ) : null}
+                </div>
+                {job.status === "dead_letter" ? (
+                  <AutomationJobRetryButton jobId={job.id} />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section
+        className={`${cardClass} ${cardPad} mt-6`}
+        aria-labelledby="automation-events-title"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <IconClock className="h-4 w-4" />
+            </span>
+            <h2 id="automation-events-title" className={sectionTitleClass}>
+              Automation activity log
+            </h2>
+          </div>
+          <Link
+            href="/api/health"
+            className="text-xs font-medium text-accent underline-offset-4 hover:underline"
+          >
+            Health JSON
+          </Link>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-muted">
+          Persisted operational events with secret-free metadata.
+        </p>
+        {automationEvents.length === 0 ? (
+          <p className="mt-3 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
+            No automation events recorded yet.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-line">
+            {automationEvents.slice(0, 15).map((event) => (
+              <li key={event.id} className="py-3 first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`${badgeBase} ${
+                      event.level === "error"
+                        ? "border-[#f2c6c1] bg-danger-soft text-danger"
+                        : event.level === "warning"
+                          ? "border-[#f3e3b5] bg-warning-soft text-warning"
+                          : "border-line bg-paper text-muted"
+                    }`}
+                  >
+                    {event.level}
+                  </span>
+                  <span className="font-mono text-[0.6875rem] text-muted">
+                    {event.kind}
+                  </span>
+                  <time
+                    dateTime={event.createdAt}
+                    className="ml-auto text-[0.6875rem] text-muted"
+                  >
+                    {formatDateTime(event.createdAt)}
+                  </time>
+                </div>
+                <p className="mt-1 break-words text-xs leading-relaxed text-body">
+                  {event.message}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section
+        className={`${cardClass} ${cardPad} mt-6`}
+        aria-labelledby="automation-quality-title"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <IconThumbUp className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 id="automation-quality-title" className={sectionTitleClass}>
+                Reply quality feedback
+              </h2>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                Outcomes you record on sent replies guide future reply drafts.
+              </p>
+            </div>
+          </div>
+          <span className={`${badgeBase} border-line bg-paper text-muted`}>
+            {replyQuality.evaluated} evaluated
+          </span>
+        </div>
+
+        <dl className="mt-4 grid gap-3 sm:grid-cols-4">
+          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <dt className="text-xs text-muted">Sent replies tracked</dt>
+            <dd className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-ink">
+              {replyQuality.total}
+            </dd>
+          </div>
+          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <dt className="text-xs text-muted">Good replies</dt>
+            <dd className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-positive">
+              {replyQuality.good}
+            </dd>
+          </div>
+          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <dt className="text-xs text-muted">Needs improvement</dt>
+            <dd className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-warning">
+              {replyQuality.bad}
+            </dd>
+          </div>
+          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <dt className="text-xs text-muted">Good rate</dt>
+            <dd className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-ink">
+              {replyQuality.goodRate === null
+                ? "-"
+                : `${Math.round(replyQuality.goodRate * 100)}%`}
+            </dd>
+          </div>
+        </dl>
+
+        {replyQuality.topRejectionReasons.length > 0 ? (
+          <div className="mt-4">
+            <h3 className="text-xs font-semibold text-ink">
+              Most common rejection reasons
+            </h3>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {replyQuality.topRejectionReasons.map((item) => (
+                <li
+                  key={item.reason}
+                  className="rounded-full border border-line bg-paper px-3 py-1 text-xs text-body"
+                >
+                  {item.label}{" "}
+                  <span className="font-medium text-ink">{item.count}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p className="mt-4 text-xs leading-relaxed text-muted">
+            Open a sent reply on any lead page to mark it good or add
+            rejection feedback. Notes help calibrate future drafts.
+          </p>
+        )}
+      </section>
 
       <section
         className={`${cardClass} ${cardPad} mt-6`}

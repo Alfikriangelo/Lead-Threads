@@ -5,6 +5,7 @@ import {
   LEAD_CATEGORIES,
   LEAD_STATUSES,
   PRIORITIES,
+  REPLY_REJECTION_REASONS,
   SEARCH_POST_LANGUAGES,
   isLeadCategory,
   isLeadStatus,
@@ -439,6 +440,37 @@ export const replySendSchema = z.object({
 export const feedbackSchema = z.object({
   feedback: z.enum(["relevant", "irrelevant"]),
 });
+
+export const replyOutcomeSchema = z
+  .object({
+    evaluation: z.enum(["good", "bad", "pending"]),
+    rejectionReason: z.enum(REPLY_REJECTION_REASONS).nullable().optional(),
+    rejectionNotes: z
+      .string()
+      .trim()
+      .max(300, "Keep rejection notes under 300 characters.")
+      .nullable()
+      .optional()
+      .transform((value) =>
+        value === undefined ? undefined : value ? value : null,
+      ),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (
+      data.evaluation !== "bad" &&
+      data.rejectionReason !== undefined &&
+      data.rejectionReason !== null
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rejectionReason"],
+        message: "Choose a rejection reason only for a rejected reply.",
+      });
+    }
+  });
+
+export type ReplyOutcomeInput = z.output<typeof replyOutcomeSchema>;
 
 export const profileSchema = z.object({
   fullName: z

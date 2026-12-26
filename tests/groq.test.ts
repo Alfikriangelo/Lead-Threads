@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, beforeEach } from "node:test";
 import { AiError } from "@/lib/ai/errors";
 import { generateReply } from "@/lib/ai";
+import { resetGroqKeyHealth } from "@/lib/ai/key-health";
 import { getGroqConfig } from "@/lib/env";
 import {
   analyzeWithGroq,
   generateReplyWithGroq,
 } from "@/lib/ai/groq";
 import { rawAiAnalysisSchema } from "@/lib/ai/schema";
+
+beforeEach(() => {
+  resetGroqKeyHealth();
+});
 
 function validRawAnalysis(overrides: Record<string, unknown> = {}) {
   return {

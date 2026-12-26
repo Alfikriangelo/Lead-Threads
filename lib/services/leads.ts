@@ -38,6 +38,7 @@ import type {
   UpdateLeadInput,
 } from "@/lib/validation";
 import { savePostAnalysis } from "./analysis";
+import { getReplyQualityPromptContextForUser } from "./reply-quality";
 import { loadThreadsHomeFeedCookieForSearch } from "./threads-home-feed";
 
 export type LeadListResult = {
@@ -179,13 +180,19 @@ export async function analyzeLeadForUser(
     throw new ApiError("NOT_FOUND", "Lead not found.", 404);
   }
   const learningProfile = await store.getUserLearningProfile(userId);
+  const qualityContext = await getReplyQualityPromptContextForUser(userId, {
+    store,
+  });
   const { analysis, modelProvider, modelName, promptVersion } = await analyzePost(
     {
       content: lead.post.content,
       authorIdentifier: lead.post.authorIdentifier,
       publishedAt: lead.post.publishedAt,
     },
-    { learningPreferences: learningProfile?.preferences },
+    {
+      learningPreferences: learningProfile?.preferences,
+      qualityContext,
+    },
   );
   return savePostAnalysis(store, userId, lead.postId, analysis, {
     modelProvider,
@@ -220,13 +227,19 @@ export async function importManualLead(
   });
 
   const learningProfile = await store.getUserLearningProfile(userId);
+  const qualityContext = await getReplyQualityPromptContextForUser(userId, {
+    store,
+  });
   const { analysis, modelProvider, modelName, promptVersion } = await analyzePost(
     {
       content: input.content,
       authorIdentifier: post.authorIdentifier,
       publishedAt: post.publishedAt,
     },
-    { learningPreferences: learningProfile?.preferences },
+    {
+      learningPreferences: learningProfile?.preferences,
+      qualityContext,
+    },
   );
 
   const savedAnalysis = await savePostAnalysis(
@@ -269,15 +282,21 @@ export async function generateDraftReplyForLead(
           0,
           options.deadlineAt - (options.now?.() ?? new Date()).getTime(),
         );
+  const qualityContext = await getReplyQualityPromptContextForUser(userId, {
+    store,
+  });
   const draft = await generateReply(
     {
       content: lead.post.content,
       authorIdentifier: lead.post.authorIdentifier,
       analysis: lead.analysis,
     },
-    realDeadlineAt === undefined
-      ? {}
-      : { groqDeps: { deadlineAt: realDeadlineAt } },
+    {
+      ...(qualityContext ? { qualityContext } : {}),
+      ...(realDeadlineAt === undefined
+        ? {}
+        : { groqDeps: { deadlineAt: realDeadlineAt } }),
+    },
   );
   return store.createReply({
     userId,
@@ -621,6 +640,20 @@ export async function sendReplyForUser(
       "This reply was already sent to Threads.",
       409,
     );
+  }
+  try {
+    await store.upsertReplyOutcome({
+      userId,
+      replyId: sent.id,
+      leadId: lead.id,
+      sentAt: sent.sentAt,
+      modelProvider: reply.modelProvider,
+      promptVersion: lead.analysis.promptVersion ?? null,
+      leadScore: lead.analysis.score,
+      leadCategory: lead.analysis.classification,
+    });
+  } catch {
+    // Outcome tracking is best effort and must never fail a published reply.
   }
   return sent;
 }

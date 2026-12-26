@@ -62,6 +62,7 @@ import {
   type ImmediateAutomationContext,
   type ScheduledAutomationOptions,
 } from "./automation-reply";
+import { getReplyQualityPromptContextForUser } from "./reply-quality";
 import { loadThreadsHomeFeedCookieForSearch } from "./threads-home-feed";
 
 export type SearchOutcome = {
@@ -528,6 +529,7 @@ async function processClaimedItem(
   claimed: ClaimedSearchResultAnalysis,
   deadlineAt: number,
   learningPreferences: LearnedPreferences | null,
+  qualityContext: string | null,
   automation: ImmediateAutomationContext | null,
 ): Promise<boolean> {
   const { item, attempts } = claimed;
@@ -600,6 +602,7 @@ async function processClaimedItem(
       await analyzePost(analysisInput, {
         groqDeps: { deadlineAt },
         learningPreferences,
+        qualityContext,
       });
     const savedAnalysis = await savePostAnalysis(store, userId, post.id, analysis, {
       modelProvider,
@@ -745,6 +748,9 @@ export async function processSearchAnalysisBatch(
 
   const learningPreferences =
     (await store.getUserLearningProfile(userId))?.preferences ?? null;
+  const qualityContext = await getReplyQualityPromptContextForUser(userId, {
+    store,
+  }).catch(() => null);
   const now = options.now ?? Date.now;
   const budgetMs = Math.max(
     0,
@@ -828,6 +834,7 @@ export async function processSearchAnalysisBatch(
       claimed,
       deadlineAt,
       learningPreferences,
+      qualityContext,
       automationContext,
     );
     if (itemDeferred) {

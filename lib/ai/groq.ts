@@ -11,6 +11,13 @@ import { buildLearningPromptContext } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { AiError } from "./errors";
+import {
+  markGroqKeyAuthFailed,
+  markGroqKeyProviderError,
+  markGroqKeyRateLimited,
+  markGroqKeySuccess,
+  orderGroqKeysByHealth,
+} from "./key-health";
 import { getAiRequestLimiter } from "./limiter";
 import { ensurePortfolioLink } from "./reply-text";
 import { rawAiAnalysisSchema, type RawAiAnalysis } from "./schema";
@@ -67,6 +74,8 @@ export type GroqDeps = {
   fallbackModels?: readonly string[];
   /** Called with the model that produced the successful response. */
   onModelUsed?: (model: string) => void;
+  /** Set false to isolate tests that exercise raw key order without cooldowns. */
+  keyHealth?: boolean;
 };
 
 type GroqChatPayload = {
@@ -435,6 +444,10 @@ async function requestGroqJson<T>(args: {
     let rateLimitFailures = 0;
     let providerFailures = 0;
     let keyIndex = 0;
+    // Prefer keys that are not in a provider cooldown/auth-failed window while
+    // preserving the configured failover order among healthy keys. Unhealthy
+    // keys stay as ordered last-resort fallbacks until their window expires.
+    let orderedKeys = orderGroqKeysByHealth(apiKeys);
 
     for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
       if (deps.deadlineAt !== undefined && Date.now() >= deps.deadlineAt) {
@@ -442,9 +455,10 @@ async function requestGroqJson<T>(args: {
         throw timeoutError(true);
       }
       recordMetric("ai_requests_total");
+      const activeKey = orderedKeys[keyIndex] ?? apiKeys[0];
       try {
         const content = await groqChat(
-          apiKeys[keyIndex] ?? apiKeys[0],
+          activeKey,
           model,
           args.messages,
           args.maxTokens,
@@ -452,6 +466,7 @@ async function requestGroqJson<T>(args: {
           args.temperature,
           args.invalidMessage,
         );
+        markGroqKeySuccess(activeKey);
         const parsed = parseJsonObject(content);
         const result = args.parse(parsed);
         deps.onModelUsed?.(model);
@@ -467,7 +482,7 @@ async function requestGroqJson<T>(args: {
         const switchKey = (): boolean => {
           const nextKeyIndex = keyIndex + 1;
           if (
-            nextKeyIndex >= apiKeys.length ||
+            nextKeyIndex >= orderedKeys.length ||
             rateLimitFailures >= effectiveRateLimitMaxAttempts
           ) {
             return false;
@@ -479,6 +494,7 @@ async function requestGroqJson<T>(args: {
         };
 
         if (error instanceof AiError && error.code === "auth") {
+          markGroqKeyAuthFailed(activeKey);
           if (switchKey()) continue;
           // All configured keys were rejected by the provider.
           throw error;
@@ -495,6 +511,11 @@ async function requestGroqJson<T>(args: {
         }
         if (error instanceof AiError && error.code === "rate_limit") {
           rateLimitFailures += 1;
+          const keyHealthApplied = deps.keyHealth !== false;
+          if (keyHealthApplied) {
+            markGroqKeyRateLimited(activeKey, error.retryAfterMs);
+            recordMetric("ai_key_cooldowns_total");
+          }
           // Each API key has its own quota, so rotate to the next configured
           // key immediately before sleeping or switching models.
           if (switchKey()) continue;
@@ -521,6 +542,7 @@ async function requestGroqJson<T>(args: {
             }
             recordMetric("ai_retry_attempts_total");
             keyIndex = 0;
+            orderedKeys = orderGroqKeysByHealth(apiKeys);
             await resolveSleep(deps)(delay);
             continue;
           }
@@ -535,6 +557,7 @@ async function requestGroqJson<T>(args: {
             error.status === 425)
         ) {
           providerFailures += 1;
+          markGroqKeyProviderError(activeKey, error.status);
           if (switchToFallback) {
             switchModel();
             break;
@@ -602,6 +625,7 @@ export async function analyzeWithGroq(
     authorIdentifier?: string | null;
     publishedAt?: string | null;
     learningPreferences?: LearnedPreferences | null;
+    qualityContext?: string | null;
   },
   apiKey: GroqApiKeyInput,
   model: string,
@@ -620,6 +644,7 @@ export async function analyzeWithGroq(
     contentText,
     "[POST_CONTENT_END]",
     ...(learningContext ? [learningContext] : []),
+    ...(input.qualityContext ? [input.qualityContext] : []),
   ].join("\n");
 
   const messages: ChatMessage[] = [
@@ -672,6 +697,7 @@ export async function generateReplyWithGroq(
     intent: string;
     requirements?: readonly string[];
     topics?: readonly string[];
+    qualityContext?: string | null;
   },
   apiKey: GroqApiKeyInput,
   model: string,
@@ -695,6 +721,7 @@ export async function generateReplyWithGroq(
         ]
       : []),
     "[POST_CONTENT_END]",
+    ...(input.qualityContext ? [input.qualityContext] : []),
   ].join("\n");
   const messages: ChatMessage[] = [
     { role: "system", content: REPLY_SYSTEM_PROMPT },

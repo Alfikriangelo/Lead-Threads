@@ -85,6 +85,8 @@ export async function analyzePost(
     fallbackHeuristicOnRateLimit?: boolean;
     groqDeps?: GroqDeps;
     learningPreferences?: LearnedPreferences | null;
+    /** Optional real-world reply outcome guidance appended after the post. */
+    qualityContext?: string | null;
   } = {},
 ): Promise<AnalyzePostResult> {
   const provider = getAiProviderInfo();
@@ -109,6 +111,7 @@ export async function analyzePost(
       {
         ...input,
         learningPreferences,
+        qualityContext: options.qualityContext,
       },
       config.apiKeys,
       config.model,
@@ -172,6 +175,8 @@ export async function generateReply(input: {
   forceHeuristic?: boolean;
   fallbackHeuristicOnRateLimit?: boolean;
   groqDeps?: GroqDeps;
+  /** Optional real-world reply outcome guidance for future draft style. */
+  qualityContext?: string | null;
 } = {}): Promise<{
   content: string;
   modelProvider: string;
@@ -207,6 +212,7 @@ export async function generateReply(input: {
         intent: input.analysis.intent,
         requirements: input.analysis.requirements,
         topics: input.analysis.topics,
+        qualityContext: options.qualityContext,
       },
       config.apiKeys,
       config.model,

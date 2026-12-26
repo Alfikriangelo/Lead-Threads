@@ -15,6 +15,11 @@ import {
 import { matchesSearchItemCriteria } from "@/lib/search-plan";
 import type { DataStore } from "@/lib/store/types";
 import {
+  recordAutomationEventSafe,
+  raiseAutomationAlertSafe,
+  safeErrorText,
+} from "./automation-observability";
+import {
   generateDraftReplyForLead,
   getReplySendReadinessForUser,
   isAlreadyCommentedReplyError,
@@ -252,10 +257,113 @@ export async function sendAutomatedReplyForScheduledItem(input: {
   });
   if (!readiness.ready) {
     if (readiness.postSendable && readiness.reason) {
+      await recordAutomationEventSafe(store, userId, {
+        kind: "auto_reply_blocked",
+        level: "warning",
+        message: readiness.reason,
+        metadata: { postId: item.post.id, leadId: lead.id },
+      });
       return { kind: "blocked", reason: readiness.reason };
     }
     return { kind: "skipped" };
   }
+
+  // Durable reply job: attempts are bounded and exhausted jobs dead-letter
+  // until a human retries them from the lead page.
+  const createdAtMs = now().getTime();
+  const claimNowIso = new Date(createdAtMs).toISOString();
+  const jobLeaseMs = 2 * 60_000;
+  let replyJobId: string | null = null;
+  try {
+    const queued = await store.enqueueAutomationJob({
+      userId,
+      type: "reply",
+      dedupeKey: `reply:${history.id}:${item.post.id}`,
+      maxAttempts: 3,
+      availableAt: claimNowIso,
+      payload: { leadId: lead.id, historyId: history.id },
+    });
+    if (queued.status === "completed" || queued.status === "dead_letter") {
+      return { kind: "skipped" };
+    }
+    const claimedJob = await store.claimAutomationJob({
+      userId,
+      types: ["reply"],
+      jobId: queued.id,
+      nowIso: claimNowIso,
+      leaseExpiresAt: new Date(createdAtMs + jobLeaseMs).toISOString(),
+    });
+    if (!claimedJob) return { kind: "skipped" };
+    replyJobId = claimedJob.id;
+  } catch {
+    // Queue bookkeeping must not block the atomic reply claim below.
+    replyJobId = null;
+  }
+  const finishReplyJob = async (): Promise<void> => {
+    if (!replyJobId) return;
+    try {
+      await store.completeAutomationJob(userId, replyJobId);
+    } catch {
+      // Best effort; the sent reply/claim is the source of truth.
+    }
+  };
+  const retryReplyJob = async (): Promise<void> => {
+    if (!replyJobId) return;
+    try {
+      await store.retryAutomationJob(userId, replyJobId);
+    } catch {
+      // Best effort.
+    }
+  };
+  const failReplyJob = async (message: string): Promise<void> => {
+    if (!replyJobId) return;
+    try {
+      await store.failAutomationJob(userId, replyJobId, { error: message });
+    } catch {
+      // Best effort.
+    }
+  };
+
+  // Atomic per-post claim with a lease so hourly and minute workers (or
+  // concurrent requests) can never publish two replies for the same post.
+  let claimedReply = false;
+  try {
+    const claim = await store.claimAutomationReply({
+      userId,
+      postId: item.post.id,
+      leadId: lead.id,
+      historyId: history.id,
+      nowIso: claimNowIso,
+      leaseExpiresAt: new Date(createdAtMs + 2 * 60_000).toISOString(),
+    });
+    if (!claim) {
+      await retryReplyJob();
+      return { kind: "skipped" };
+    }
+    claimedReply = true;
+  } catch (error) {
+    const message = safeErrorMessage(
+      error,
+      "Could not lock this post for an automated reply.",
+    );
+    await failReplyJob(message);
+    await recordAutomationEventSafe(store, userId, {
+      kind: "auto_reply_claim_error",
+      level: "error",
+      message,
+      metadata: { postId: item.post.id, leadId: lead.id },
+    });
+    return { kind: "error", message };
+  }
+  const releaseReplyClaim = async (): Promise<void> => {
+    if (!claimedReply) return;
+    claimedReply = false;
+    try {
+      await store.releaseAutomationReply(userId, item.post.id);
+    } catch {
+      // The lease expiry remains the recovery path.
+    }
+  };
 
   try {
     const draft =
@@ -266,9 +374,11 @@ export async function sendAutomatedReplyForScheduledItem(input: {
         deadlineAt,
       }));
     if (now().getTime() >= deadlineAt) {
+      await releaseReplyClaim();
+      await retryReplyJob();
       return { kind: "incomplete" };
     }
-    await sendReplyForUser(userId, draft.id, draft.generatedContent, {
+    const sent = await sendReplyForUser(userId, draft.id, draft.generatedContent, {
       store,
       now,
       deadlineAt,
@@ -281,6 +391,40 @@ export async function sendAutomatedReplyForScheduledItem(input: {
       // The reply was already published; a failed status update must not
       // trigger a duplicate send on the next run.
     }
+    try {
+      await store.completeAutomationReply(userId, item.post.id, {
+        replyId: sent.id,
+      });
+    } catch {
+      // The sent reply and lead status still prevent future duplicates.
+    }
+    await finishReplyJob();
+    try {
+      await store.upsertReplyOutcome({
+        userId,
+        replyId: sent.id,
+        leadId: lead.id,
+        sentAt: sent.sentAt,
+        modelProvider: draft.modelProvider,
+        promptVersion: detail.analysis.promptVersion ?? null,
+        leadScore: detail.analysis.score,
+        leadCategory: detail.analysis.classification,
+      });
+    } catch {
+      // Quality feedback can be recorded later from the lead page.
+    }
+    await recordAutomationEventSafe(store, userId, {
+      kind: "auto_reply_sent",
+      level: "info",
+      message: "Automated reply sent.",
+      metadata: {
+        postId: item.post.id,
+        leadId: lead.id,
+        replyId: sent.id,
+        trigger,
+        score: detail.analysis.score,
+      },
+    });
     return { kind: "sent" };
   } catch (error) {
     if (isAlreadyCommentedReplyError(error)) {
@@ -292,22 +436,51 @@ export async function sendAutomatedReplyForScheduledItem(input: {
       } catch {
         // Best effort; the comment check still prevents duplicate replies.
       }
+      try {
+        await store.completeAutomationReply(userId, item.post.id);
+      } catch {
+        // Best effort.
+      }
+      await finishReplyJob();
+      await recordAutomationEventSafe(store, userId, {
+        kind: "auto_reply_already_commented",
+        level: "info",
+        message: "The connected account already commented on this post.",
+        metadata: { postId: item.post.id, leadId: lead.id },
+      });
       return { kind: "skipped" };
     }
     if (
       now().getTime() >= deadlineAt ||
       (error instanceof AiError && error.deadlineExhausted)
     ) {
+      await releaseReplyClaim();
+      await retryReplyJob();
       return { kind: "incomplete" };
     }
     const message = safeErrorMessage(
       error,
       "Could not send an automated reply.",
     );
-    if (
+    await releaseReplyClaim();
+    await failReplyJob(message);
+    const globalError =
       error instanceof ConnectorError &&
-      GLOBAL_REPLY_ERROR_CODES.has(error.code)
-    ) {
+      GLOBAL_REPLY_ERROR_CODES.has(error.code);
+    await recordAutomationEventSafe(store, userId, {
+      kind: globalError ? "auto_reply_global_error" : "auto_reply_error",
+      level: "error",
+      message,
+      metadata: { postId: item.post.id, leadId: lead.id, trigger },
+    });
+    if (globalError) {
+      await raiseAutomationAlertSafe(store, userId, {
+        alertKey: "auto_reply_global_error",
+        severity: "error",
+        title: "Automated replies are halted",
+        message,
+        metadata: { leadId: lead.id, postId: item.post.id },
+      });
       return { kind: "global_error", message };
     }
     return { kind: "error", message };
@@ -359,6 +532,51 @@ export async function handleScheduledAnalysisItem(input: {
   if (!item.analysis?.isRelevant) return;
   if (!matchesScheduleGoalStrictly(history, item)) return;
 
+  // Durable analysis dispatch job: tracks bounded attempts/retries for the
+  // save-lead-and-auto-reply stage that follows classification.
+  let analysisJobId: string | null = null;
+  try {
+    const nowMs = context.now().getTime();
+    const queued = await store.enqueueAutomationJob({
+      userId,
+      type: "analysis",
+      dedupeKey: `analysis:${history.id}:${item.post.id}`,
+      maxAttempts: 3,
+      availableAt: new Date(nowMs).toISOString(),
+      payload: { historyId: history.id, postId: item.post.id },
+    });
+    if (queued.status === "completed" || queued.status === "dead_letter") {
+      return;
+    }
+    const claimed = await store.claimAutomationJob({
+      userId,
+      types: ["analysis"],
+      jobId: queued.id,
+      nowIso: new Date(nowMs).toISOString(),
+      leaseExpiresAt: new Date(nowMs + 120_000).toISOString(),
+    });
+    if (!claimed) return;
+    analysisJobId = claimed.id;
+  } catch {
+    analysisJobId = null;
+  }
+  const completeAnalysisJob = async (): Promise<void> => {
+    if (!analysisJobId) return;
+    try {
+      await store.completeAutomationJob(userId, analysisJobId);
+    } catch {
+      // Best effort.
+    }
+  };
+  const failAnalysisJob = async (message: string): Promise<void> => {
+    if (!analysisJobId) return;
+    try {
+      await store.failAutomationJob(userId, analysisJobId, { error: message });
+    } catch {
+      // Best effort.
+    }
+  };
+
   let lead = await store.findLeadByPost(userId, item.post.id);
   if (!lead) {
     try {
@@ -367,15 +585,30 @@ export async function handleScheduledAnalysisItem(input: {
       });
       state.leadsSaved += 1;
     } catch (error) {
-      state.errors.push(
-        safeErrorMessage(error, "Could not save a scheduled lead."),
+      const message = safeErrorText(
+        error,
+        "Could not save a scheduled lead.",
       );
+      state.errors.push(message);
+      await failAnalysisJob(message);
+      await recordAutomationEventSafe(store, userId, {
+        kind: "scheduled_lead_save_failed",
+        level: "error",
+        message,
+        metadata: { postId: item.post.id, historyId: history.id },
+      });
       return;
     }
   }
 
-  if (state.halted) return;
-  if (state.replied >= state.maxReplies) return;
+  if (state.halted) {
+    await completeAnalysisJob();
+    return;
+  }
+  if (state.replied >= state.maxReplies) {
+    await completeAnalysisJob();
+    return;
+  }
   const outcome = await sendAutomatedReplyForScheduledItem({
     store,
     userId,
@@ -388,4 +621,9 @@ export async function handleScheduledAnalysisItem(input: {
     deadlineAt: context.deadlineAt,
   });
   recordAutomationOutcome(state, outcome);
+  if (outcome.kind === "error" || outcome.kind === "global_error") {
+    await failAnalysisJob(outcome.message);
+  } else {
+    await completeAnalysisJob();
+  }
 }

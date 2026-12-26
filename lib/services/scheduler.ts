@@ -27,6 +27,11 @@ import {
   type AutomationSendState,
 } from "./automation-reply";
 import { saveLeadForUser } from "./leads";
+import {
+  raiseAutomationAlertSafe,
+  recordAutomationEventSafe,
+  resolveAutomationAlertSafe,
+} from "./automation-observability";
 import { processSearchAnalysisBatch, runSearch } from "./search";
 
 /** Stay safely inside the route's 60 second max duration. */
@@ -504,6 +509,46 @@ async function runOneSchedule(
   let searchHistoryId: string | null = null;
   const errors: string[] = [];
 
+  let discoveryJobId: string | null = null;
+  try {
+    const queued = await ctx.store.enqueueAutomationJob({
+      userId,
+      type: "discovery",
+      dedupeKey: `discovery:${userId}:${scheduleForRun.updatedAt || "default"}:${Math.floor(startedAt.getTime() / 3_600_000)}`,
+      maxAttempts: 3,
+      availableAt: startedAt.toISOString(),
+      payload: { trigger: ctx.trigger },
+    });
+    if (queued.status === "pending" || queued.status === "running") {
+      const claimed = await ctx.store.claimAutomationJob({
+        userId,
+        types: ["discovery"],
+        jobId: queued.id,
+        nowIso: startedAt.toISOString(),
+        leaseExpiresAt: new Date(
+          startedAt.getTime() + Math.max(budgetMs, 60_000) + 60_000,
+        ).toISOString(),
+      });
+      if (claimed) discoveryJobId = claimed.id;
+    }
+  } catch {
+    // Durable job bookkeeping is best effort and must not block the sweep.
+  }
+  const finishDiscoveryJob = async (errorMessage: string | null) => {
+    if (!discoveryJobId) return;
+    try {
+      if (errorMessage) {
+        await ctx.store.failAutomationJob(userId, discoveryJobId, {
+          error: errorMessage,
+        });
+      } else {
+        await ctx.store.completeAutomationJob(userId, discoveryJobId);
+      }
+    } catch {
+      // Best effort.
+    }
+  };
+
   try {
     let histories = await listScheduledHistories(ctx.store, userId);
     const active = histories.find(isActiveHistory);
@@ -655,6 +700,27 @@ async function runOneSchedule(
       searchHistoryId,
       errorMessage,
     });
+    await finishDiscoveryJob(null);
+    await recordAutomationEventSafe(ctx.store, userId, {
+      kind: "scheduled_search_run",
+      level: status === "partial" ? "warning" : "info",
+      message: errorMessage
+        ? `Automation run finished with notes: ${errorMessage}`
+        : "Hourly automation run completed.",
+      metadata: {
+        trigger: ctx.trigger,
+        status,
+        fetchedCount,
+        leadsSavedCount,
+        repliedCount,
+        analysisPending,
+      },
+    });
+    await resolveAutomationAlertSafe(
+      ctx.store,
+      userId,
+      "scheduled_search_failed",
+    );
     return {
       userId,
       status,
@@ -688,6 +754,20 @@ async function runOneSchedule(
       analysisPending,
       searchHistoryId,
       errorMessage: message,
+    });
+    await finishDiscoveryJob(message);
+    await recordAutomationEventSafe(ctx.store, userId, {
+      kind: "scheduled_search_run",
+      level: "error",
+      message,
+      metadata: { trigger: ctx.trigger, status: "failed" },
+    });
+    await raiseAutomationAlertSafe(ctx.store, userId, {
+      alertKey: "scheduled_search_failed",
+      severity: "error",
+      title: "Automation run failed",
+      message,
+      metadata: { trigger: ctx.trigger },
     });
     return {
       userId,

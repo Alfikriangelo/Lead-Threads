@@ -10,6 +10,7 @@ import {
   StatusBadge,
   TestDataBadge,
 } from "@/components/app/Badges";
+import LeadAutoReplyPanel from "@/components/app/LeadAutoReplyPanel";
 import LeadControls from "@/components/app/LeadControls";
 import LeadNotesPanel from "@/components/app/LeadNotesPanel";
 import ReanalyzeButton from "@/components/app/ReanalyzeButton";
@@ -30,6 +31,7 @@ import {
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
+import { getLeadAutoReplyEligibility } from "@/lib/services/auto-reply-eligibility";
 import { getReplySendReadinessForUser } from "@/lib/services/leads";
 import { getStore } from "@/lib/store";
 
@@ -50,9 +52,20 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
   if (!lead) notFound();
 
   const { post, analysis } = lead;
-  const replySendReadiness = await getReplySendReadinessForUser(
-    user.id,
-    post,
+  const [replySendReadiness, autoReplyEligibility, replyOutcomes] =
+    await Promise.all([
+      getReplySendReadinessForUser(user.id, post),
+      getLeadAutoReplyEligibility(user.id, lead.id),
+      store.listReplyOutcomes(user.id, { limit: 200 }).catch(() => []),
+    ]);
+  const outcomesByReplyId = new Map(
+    replyOutcomes.map((outcome) => [outcome.replyId, outcome]),
+  );
+  const initialReplyOutcomes = Object.fromEntries(
+    lead.replies
+      .map((reply) => outcomesByReplyId.get(reply.id))
+      .filter((outcome) => outcome !== undefined)
+      .map((outcome) => [outcome.replyId, outcome]),
   );
   const authorLabel = post.authorIdentifier
     ? `@${post.authorIdentifier}`
@@ -222,10 +235,15 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
 
         <aside aria-label="Lead pipeline and reply drafts" className="min-w-0 space-y-6">
           <LeadControls leadId={lead.id} initialStatus={lead.status} />
+          <LeadAutoReplyPanel
+            leadId={lead.id}
+            initialEligibility={autoReplyEligibility}
+          />
           <ReplyPanel
             leadId={lead.id}
             initialReplies={lead.replies}
             sendReadiness={replySendReadiness}
+            initialOutcomes={initialReplyOutcomes}
           />
         </aside>
       </div>

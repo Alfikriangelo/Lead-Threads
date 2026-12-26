@@ -1,0 +1,373 @@
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { before, describe, it } from "node:test";
+
+type SourceName =
+  | "leadPanel"
+  | "outcomeFeedback"
+  | "replyPanel"
+  | "jobRetry"
+  | "leadPage"
+  | "automationPage"
+  | "healthRoute"
+  | "autoReplyRoute"
+  | "outcomeRoute"
+  | "jobRetryRoute";
+
+const FILE_BY_SOURCE: Record<SourceName, string> = {
+  leadPanel: "components/app/LeadAutoReplyPanel.tsx",
+  outcomeFeedback: "components/app/ReplyOutcomeFeedback.tsx",
+  replyPanel: "components/app/ReplyPanel.tsx",
+  jobRetry: "components/app/AutomationJobRetryButton.tsx",
+  leadPage: "app/(product)/(workspace)/leads/[id]/page.tsx",
+  automationPage: "app/(product)/(workspace)/automation/page.tsx",
+  healthRoute: "app/api/health/route.ts",
+  autoReplyRoute: "app/api/leads/[id]/auto-reply/route.ts",
+  outcomeRoute: "app/api/replies/[id]/outcome/route.ts",
+  jobRetryRoute: "app/api/automation/jobs/[id]/retry/route.ts",
+};
+
+let sources: Record<SourceName, string>;
+
+before(async () => {
+  const entries = Object.entries(FILE_BY_SOURCE) as Array<
+    [SourceName, string]
+  >;
+  const loaded = await Promise.all(
+    entries.map(async ([name, relativePath]) => {
+      const content = await fs.readFile(
+        path.resolve(process.cwd(), relativePath),
+        "utf8",
+      );
+      return [name, content] as const;
+    }),
+  );
+  sources = Object.fromEntries(loaded) as Record<SourceName, string>;
+});
+
+describe("lead auto-reply readiness UI contract", () => {
+  it("renders every eligibility check and lets eligible users retry after confirmation", () => {
+    const src = sources.leadPanel;
+    assert.match(src, /^"use client";/m);
+    assert.match(src, /import \{ apiRequest \} from "@\/lib\/client"/);
+    assert.match(
+      src,
+      /import type \{ LeadAutoReplyEligibility \} from "@\/lib\/services\/auto-reply-eligibility"/,
+    );
+    assert.match(src, /initialEligibility: LeadAutoReplyEligibility/);
+    assert.match(src, /useState\(initialEligibility\)/);
+    assert.match(src, /eligibility\.checks\.map\(\(check\) =>/);
+    assert.match(src, /\{check\.label\}/);
+    assert.match(src, /\{check\.detail\}/);
+    assert.match(src, /const passedCount = eligibility\.checks\.filter/);
+    assert.match(src, /Retry auto-reply/);
+    assert.match(src, /Auto-reply readiness/);
+    assert.match(src, /window\.confirm\(/);
+    assert.match(src, /publishes a reply to the Threads post/i);
+    assert.match(src, /`\/api\/leads\/\$\{leadId\}\/auto-reply`/);
+    assert.match(
+      src,
+      /apiRequest<[\s\S]*?>\(`\/api\/leads\/\$\{leadId\}\/auto-reply`, \{\s*method: "POST",?\s*\}\)/,
+    );
+    assert.match(src, /if \(pending \|\| !eligibility\.eligible\) return;/);
+    assert.match(src, /disabled=\{pending \|\| !eligibility\.eligible\}/);
+    assert.match(src, /setEligibility\(result\.data\.eligibility\)/);
+    assert.match(src, /setSentReply\(result\.data\.reply\)/);
+    assert.match(src, /Auto-reply sent \{formatDateTime/);
+    assert.match(src, /role="status"/);
+    assert.match(src, /role="alert"/);
+    assert.match(src, /atomic lock prevents duplicate/);
+    assert.match(src, /Last checked \{formatDateTime\(eligibility\.checkedAt\)\}/);
+  });
+
+  it("wires readiness and outcomes into the lead detail page", () => {
+    const src = sources.leadPage;
+    assert.match(
+      src,
+      /import LeadAutoReplyPanel from "@\/components\/app\/LeadAutoReplyPanel"/,
+    );
+    assert.match(
+      src,
+      /import \{ getLeadAutoReplyEligibility \} from "@\/lib\/services\/auto-reply-eligibility"/,
+    );
+    assert.match(
+      src,
+      /const \[replySendReadiness, autoReplyEligibility, replyOutcomes\] =\s*await Promise\.all\(\[\s*getReplySendReadinessForUser\(user\.id, post\),\s*getLeadAutoReplyEligibility\(user\.id, lead\.id\),\s*store\.listReplyOutcomes\(user\.id, \{ limit: 200 \}\)\.catch\(\(\) => \[\]\),\s*\]\)/,
+    );
+    assert.match(
+      src,
+      /outcomesByReplyId = new Map\(\s*replyOutcomes\.map\(\(outcome\) => \[outcome\.replyId, outcome\]\),\s*\)/,
+    );
+    assert.match(
+      src,
+      /initialReplyOutcomes = Object\.fromEntries\([\s\S]*?outcomesByReplyId\.get\(reply\.id\)[\s\S]*?\.filter\(\(outcome\) => outcome !== undefined\)[\s\S]*?\[outcome\.replyId, outcome\]/,
+    );
+    assert.match(
+      src,
+      /<LeadAutoReplyPanel\s+leadId=\{lead\.id\}\s+initialEligibility=\{autoReplyEligibility\}\s+\/>/,
+    );
+    assert.match(
+      src,
+      /<ReplyPanel\s+leadId=\{lead\.id\}\s+initialReplies=\{lead\.replies\}\s+sendReadiness=\{replySendReadiness\}\s+initialOutcomes=\{initialReplyOutcomes\}\s+\/>/,
+    );
+  });
+});
+
+describe("reply outcome feedback UI contract", () => {
+  it("renders good/bad feedback controls for sent replies only", () => {
+    const src = sources.outcomeFeedback;
+    assert.match(src, /^"use client";/m);
+    assert.match(src, /from "@\/lib\/client"/);
+    assert.match(src, /REPLY_REJECTION_REASONS/);
+    assert.match(src, /REPLY_REJECTION_REASON_LABELS/);
+    assert.match(src, /replyId: string/);
+    assert.match(src, /initialOutcome: ReplyOutcomeRecord \| null/);
+    assert.match(src, /`\/api\/replies\/\$\{replyId\}\/outcome`/);
+    assert.match(
+      src,
+      /apiRequest<\{ outcome: ReplyOutcomeRecord \}>\(\s*`\/api\/replies\/\$\{replyId\}\/outcome`,\s*\{\s*method: "POST",/,
+    );
+    assert.match(src, /How did this sent reply perform\?/);
+    assert.match(src, /Good reply/);
+    assert.match(src, /Needs improvement/);
+    assert.match(src, /Marked good/);
+    assert.match(src, /Marked needs improvement/);
+    assert.match(src, /Not rated yet/);
+    assert.match(src, /REPLY_REJECTION_REASONS\.map\(\(value\) =>/);
+    assert.match(src, /\{REPLY_REJECTION_REASON_LABELS\[value\]\}/);
+    assert.match(src, /maxLength=\{300\}/);
+    assert.match(src, /Save rejection feedback/);
+    assert.match(
+      src,
+      /evaluation: "bad",\s*rejectionReason: reason \|\| null,\s*rejectionNotes: notes\.trim\(\) \|\| null,/,
+    );
+    assert.match(
+      src,
+      /save\(\{ evaluation: "good", rejectionReason: null, rejectionNotes: null \}\)/,
+    );
+    assert.match(src, /setOutcome\(result\.data\.outcome\)/);
+    assert.match(src, /role="status"/);
+    assert.match(src, /role="alert"/);
+    assert.match(src, /savedMessage/);
+    assert.match(src, /setError\(result\.error\.message\)/);
+  });
+
+  it("passes per-reply outcomes from ReplyPanel only inside the sent block", () => {
+    const src = sources.replyPanel;
+    assert.match(src, /import ReplyOutcomeFeedback from "\.\/ReplyOutcomeFeedback"/);
+    assert.match(src, /initialOutcomes = \{\}/);
+    assert.match(src, /initialOutcomes\?: Record<string, ReplyOutcomeRecord>/);
+    assert.match(src, /const sent = Boolean\(reply\.sentAt\)/);
+    assert.match(src, /initialOutcome=\{initialOutcomes\[reply\.id\] \?\? null\}/);
+    const sentBlock = src.indexOf("reply.sentAt ? (\n        <>");
+    const feedback = src.indexOf("<ReplyOutcomeFeedback");
+    assert.ok(sentBlock >= 0, "Expected sent-reply block");
+    assert.ok(feedback > sentBlock, "Feedback must render inside sent block");
+    assert.match(
+      src.slice(feedback, feedback + 220),
+      /<ReplyOutcomeFeedback\s+replyId=\{reply\.id\}\s+initialOutcome=\{initialOutcome\}\s+\/>/,
+    );
+  });
+});
+
+describe("automation monitoring UI contract", () => {
+  it("renders persisted alerts, health, jobs, events, and reply quality", () => {
+    const src = sources.automationPage;
+    assert.match(
+      src,
+      /import AutomationJobRetryButton from "@\/components\/app\/AutomationJobRetryButton"/,
+    );
+    assert.match(
+      src,
+      /import \{ getWorkspaceHealthForUser \} from "@\/lib\/services\/health"/,
+    );
+    assert.match(
+      src,
+      /import \{ computeReplyQualityMetrics \} from "@\/lib\/services\/reply-quality"/,
+    );
+    assert.match(src, /getWorkspaceHealthForUser\(user\.id, \{ store \}\)\.catch\(\(\) => null\)/);
+    assert.match(src, /\.listAutomationEvents\(user\.id, \{ limit: 20 \}\)/);
+    assert.match(src, /\.listAutomationAlerts\(user\.id, \{ limit: 20 \}\)/);
+    assert.match(src, /\.listAutomationJobs\(user\.id, \{ limit: 50 \}\)/);
+    assert.match(src, /\.listReplyOutcomes\(user\.id, \{ limit: 200 \}\)/);
+    assert.match(src, /\.countAutomationJobs\(user\.id, "pending"\)/);
+    assert.match(src, /\.countAutomationJobs\(user\.id, "running"\)/);
+    assert.match(src, /\.countAutomationJobs\(user\.id, "dead_letter"\)/);
+    assert.match(src, /const replyQuality = computeReplyQualityMetrics\(replyOutcomes\)/);
+
+    for (const id of [
+      "automation-alerts-title",
+      "automation-health-title",
+      "automation-jobs-title",
+      "automation-events-title",
+      "automation-quality-title",
+    ]) {
+      assert.match(src, new RegExp(`aria-labelledby="${id}"`));
+      assert.match(src, new RegExp(`id="${id}"`));
+    }
+
+    // Active alerts
+    assert.match(src, /Active automation alerts/);
+    assert.match(src, /activeAlerts\.map\(\(alert\) =>/);
+    assert.match(src, /\{alert\.title\}/);
+    assert.match(src, /\{alert\.message\}/);
+    assert.match(src, /alert\.severity === "error" \? "Error" : "Warning"/);
+
+    // Workspace health and per-key Groq status
+    assert.match(src, /Workspace health/);
+    assert.match(src, /workspaceHealth\.checks\.map\(\(check\) =>/);
+    assert.match(src, /\{check\.label\}/);
+    assert.match(src, /\{check\.detail\}/);
+    assert.match(src, /workspaceHealth\.groq\.configuredKeys > 0/);
+    assert.match(src, /workspaceHealth\.groq\.keys\.map\(\(key\) =>/);
+    assert.match(src, /\{key\.label\}/);
+    assert.match(src, /key\.state === "healthy"/);
+    assert.match(src, /key\.state === "cooldown"/);
+    assert.match(src, /formatCooldown\(key\.cooldownRemainingMs\)/);
+    assert.match(src, /Auth failed/);
+    assert.match(src, /function formatCooldown/);
+    assert.match(src, /href="\/api\/health"/);
+
+    // Durable jobs with dead-letter-only retry
+    assert.match(src, /Durable job queue/);
+    assert.match(src, /automationJobs\.slice\(0, 12\)\.map\(\(job\) =>/);
+    assert.match(src, /\{JOB_TYPE_LABELS\[job\.type\]\}/);
+    assert.match(src, /\{JOB_STATUS_LABELS\[job\.status\]\}/);
+    assert.match(src, /Attempt \{job\.attempts\}\/\{job\.maxAttempts\}/);
+    assert.match(src, /\{job\.lastError\}/);
+    assert.match(
+      src,
+      /job\.status === "dead_letter" \? \(\s*<AutomationJobRetryButton jobId=\{job\.id\} \/>\s*\) : null/,
+    );
+
+    // Activity log
+    assert.match(src, /Automation activity log/);
+    assert.match(src, /automationEvents\.slice\(0, 15\)\.map\(\(event\) =>/);
+    assert.match(src, /\{event\.kind\}/);
+    assert.match(src, /\{event\.message\}/);
+    assert.match(src, /\{event\.level\}/);
+
+    // Reply quality summary
+    assert.match(src, /Reply quality feedback/);
+    assert.match(src, /\{replyQuality\.evaluated\} evaluated/);
+    assert.match(src, /\{replyQuality\.total\}/);
+    assert.match(src, /\{replyQuality\.good\}/);
+    assert.match(src, /\{replyQuality\.bad\}/);
+    assert.match(src, /replyQuality\.goodRate === null/);
+    assert.match(src, /Math\.round\(replyQuality\.goodRate \* 100\)/);
+    assert.match(src, /Most common rejection reasons/);
+    assert.match(src, /replyQuality\.topRejectionReasons\.map\(\(item\) =>/);
+    assert.match(src, /\{item\.label\}/);
+    assert.match(src, /\{item\.count\}/);
+  });
+
+  it("retries only dead-lettered jobs through the authenticated retry endpoint", () => {
+    const src = sources.jobRetry;
+    assert.match(src, /^"use client";/m);
+    assert.match(src, /import \{ useRouter \} from "next\/navigation"/);
+    assert.match(src, /import \{ apiRequest \} from "@\/lib\/client"/);
+    assert.match(src, /function AutomationJobRetryButton\(\{ jobId \}: \{ jobId: string \}\)/);
+    assert.match(src, /`\/api\/automation\/jobs\/\$\{jobId\}\/retry`/);
+    assert.match(
+      src,
+      /apiRequest<\{ job: \{ id: string \} \}>\(\s*`\/api\/automation\/jobs\/\$\{jobId\}\/retry`,\s*\{\s*method: "POST",?\s*\},?\s*\)/,
+    );
+    assert.match(src, /router\.refresh\(\)/);
+    assert.match(src, /disabled=\{pending\}/);
+    assert.match(src, /role="alert"/);
+    assert.match(src, /Retry job/);
+    assert.match(src, /Queueing\.\.\./);
+    assert.match(src, /setError\(result\.error\.message\)/);
+  });
+});
+
+describe("automation API route contracts", () => {
+  it("exposes an authenticated health GET without echoing configuration", () => {
+    const src = sources.healthRoute;
+    assert.match(src, /export async function GET\(\)/);
+    assert.match(src, /const user = await getSessionUser\(\)/);
+    assert.match(src, /if \(!user\) return unauthorizedResponse\(\)/);
+    assert.match(src, /const health = await getWorkspaceHealthForUser\(user\.id\)/);
+    assert.match(src, /return jsonSuccess\(\{ health \}\)/);
+    assert.match(src, /return handleRouteError\(error\)/);
+    assert.doesNotMatch(src, /process\.env/);
+    assert.doesNotMatch(src, /GROQ_API_KEY|GROQ_API_KEYS|TOKEN_ENCRYPTION_KEY|THREADS_APP_SECRET/);
+  });
+
+  it("retries a lead auto-reply through the shared eligibility service with rate limiting", () => {
+    const src = sources.autoReplyRoute;
+    assert.match(src, /export async function POST\(_request: Request, context: RouteContext\)/);
+    assert.match(src, /const user = await getSessionUser\(\)/);
+    assert.match(src, /if \(!user\) return unauthorizedResponse\(\)/);
+    assert.match(src, /const \{ id \} = await context\.params/);
+    assert.match(
+      src,
+      /enforceRateLimit\(user\.id, "auto-reply-retry", \{\s*limit: 10,\s*windowMs: 60_000,?\s*\}\)/,
+    );
+    assert.match(src, /const result = await retryAutomatedReplyForLead\(user\.id, id\)/);
+    assert.match(src, /return jsonSuccess\(result\)/);
+    assert.match(src, /return handleRouteError\(error\)/);
+    assert.doesNotMatch(src, /store\.upsertReplyOutcome|markReplySent/);
+  });
+
+  it("validates reply outcome feedback and rejects unsent replies with a conflict", () => {
+    const src = sources.outcomeRoute;
+    assert.match(src, /export async function POST\(request: Request, context: RouteContext\)/);
+    assert.match(src, /const user = await getSessionUser\(\)/);
+    assert.match(src, /if \(!user\) return unauthorizedResponse\(\)/);
+    assert.match(src, /const \{ id \} = await context\.params/);
+    assert.match(
+      src,
+      /enforceRateLimit\(user\.id, "reply-outcome", \{\s*limit: 60,\s*windowMs: 60_000,?\s*\}\)/,
+    );
+    assert.match(src, /replyOutcomeSchema\.safeParse\(await readJsonBody\(request\)\)/);
+    assert.match(src, /"VALIDATION_ERROR", firstIssue\(parsed\.error\), 400/);
+    assert.match(src, /const reply = await store\.getReply\(user\.id, id\)/);
+    assert.match(src, /"NOT_FOUND", "Reply draft not found\.", 404/);
+    assert.match(src, /if \(!reply\.sentAt\)/);
+    assert.match(
+      src,
+      /"REPLY_NOT_SENT",\s*"Quality feedback can be recorded after the reply is sent\.",\s*409,/,
+    );
+    assert.match(src, /const existing = await store\.getReplyOutcome\(user\.id, id\)/);
+    assert.match(src, /store\.upsertReplyOutcome\(\{/);
+    assert.match(src, /leadId: reply\.leadId/);
+    assert.match(src, /sentAt: reply\.sentAt/);
+    assert.match(
+      src,
+      /rejectionReason:\s*evaluation === "bad"\s*\?\s*parsed\.data\.rejectionReason !== undefined\s*\?\s*parsed\.data\.rejectionReason\s*:\s*existing\?\.rejectionReason \?\? null\s*:\s*null/,
+    );
+    assert.match(
+      src,
+      /rejectionNotes:\s*evaluation === "bad"\s*\?\s*parsed\.data\.rejectionNotes !== undefined\s*\?\s*parsed\.data\.rejectionNotes\s*:\s*existing\?\.rejectionNotes \?\? null\s*:\s*null/,
+    );
+    assert.match(src, /modelProvider: reply\.modelProvider/);
+    assert.match(src, /promptVersion: existing\?\.promptVersion \?\? null/);
+    assert.match(src, /return jsonSuccess\(\{ outcome \}\)/);
+    assert.match(src, /return handleRouteError\(error\)/);
+  });
+
+  it("re-queues only dead-letter jobs and reports missing or non-dead-letter jobs", () => {
+    const src = sources.jobRetryRoute;
+    assert.match(src, /export async function POST\(_request: Request, context: RouteContext\)/);
+    assert.match(src, /const user = await getSessionUser\(\)/);
+    assert.match(src, /if \(!user\) return unauthorizedResponse\(\)/);
+    assert.match(
+      src,
+      /enforceRateLimit\(user\.id, "automation-job-retry", \{\s*limit: 20,\s*windowMs: 60_000,?\s*\}\)/,
+    );
+    assert.match(src, /const \{ id \} = await context\.params/);
+    assert.match(src, /const jobs = await store\.listAutomationJobs\(user\.id, \{ limit: 200 \}\)/);
+    assert.match(src, /const job = jobs\.find\(\(item\) => item\.id === id\)/);
+    assert.match(src, /"NOT_FOUND", "Automation job not found\.", 404/);
+    assert.match(
+      src,
+      /if \(job\.status !== "dead_letter"\) \{\s*return jsonError\(\s*"JOB_NOT_DEAD_LETTER",\s*"Only dead-lettered jobs can be retried\.",\s*409,\s*\);\s*\}/,
+    );
+    assert.match(src, /const retried = await store\.retryAutomationJob\(user\.id, id\)/);
+    assert.match(src, /if \(!retried\) \{\s*return jsonError\("NOT_FOUND", "Automation job not found\.", 404\);\s*\}/);
+    assert.match(src, /return jsonSuccess\(\{ job: retried \}\)/);
+    assert.match(src, /return handleRouteError\(error\)/);
+  });
+});

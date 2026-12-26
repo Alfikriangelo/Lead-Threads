@@ -6,11 +6,13 @@ import { apiRequest } from "@/lib/client";
 import { copyText } from "@/lib/clipboard";
 import {
   REPLY_SEND_SOURCE_LABELS,
+  type ReplyOutcomeRecord,
   type ReplySuggestionRecord,
 } from "@/lib/domain";
 import { formatDateTime } from "@/lib/format";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { ProviderBadge } from "./Badges";
+import ReplyOutcomeFeedback from "./ReplyOutcomeFeedback";
 import {
   IconAlert,
   IconCheck,
@@ -49,10 +51,12 @@ export default function ReplyPanel({
   leadId,
   initialReplies,
   sendReadiness = DEFAULT_SEND_READINESS,
+  initialOutcomes = {},
 }: {
   leadId: string;
   initialReplies: ReplySuggestionRecord[];
   sendReadiness?: ReplySendReadiness;
+  initialOutcomes?: Record<string, ReplyOutcomeRecord>;
 }) {
   const [replies, setReplies] = useState(initialReplies);
   const [generating, setGenerating] = useState(false);
@@ -148,6 +152,7 @@ export default function ReplyPanel({
               <ReplyDraftCard
                 reply={reply}
                 sendReadiness={sendReadiness}
+                initialOutcome={initialOutcomes[reply.id] ?? null}
                 onUpdated={replaceReply}
               />
             </li>
@@ -161,10 +166,12 @@ export default function ReplyPanel({
 function ReplyDraftCard({
   reply,
   sendReadiness,
+  initialOutcome,
   onUpdated,
 }: {
   reply: ReplySuggestionRecord;
   sendReadiness: ReplySendReadiness;
+  initialOutcome: ReplyOutcomeRecord | null;
   onUpdated: (updated: ReplySuggestionRecord) => void;
 }) {
   const [content, setContent] = useState(reply.generatedContent);
@@ -323,16 +330,22 @@ function ReplyDraftCard({
       </div>
 
       {reply.sentAt ? (
-        <p className={`${alertSuccessClass} mt-3`} role="status">
-          <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            Sent to Threads {formatDateTime(reply.sentAt)} via{" "}
-            {REPLY_SEND_SOURCE_LABELS[reply.sendSource]}.
-            {reply.remoteReplyId
-              ? ` Threads reply ID: ${reply.remoteReplyId}.`
-              : ""}
-          </span>
-        </p>
+        <>
+          <p className={`${alertSuccessClass} mt-3`} role="status">
+            <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Sent to Threads {formatDateTime(reply.sentAt)} via{" "}
+              {REPLY_SEND_SOURCE_LABELS[reply.sendSource]}.
+              {reply.remoteReplyId
+                ? ` Threads reply ID: ${reply.remoteReplyId}.`
+                : ""}
+            </span>
+          </p>
+          <ReplyOutcomeFeedback
+            replyId={reply.id}
+            initialOutcome={initialOutcome}
+          />
+        </>
       ) : null}
       {copied === "ok" ? (
         <p className={`${alertSuccessClass} mt-3`} role="status">

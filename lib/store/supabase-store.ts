@@ -1,6 +1,13 @@
 import "server-only";
 import {
+  isAutomationAlertSeverity,
+  isAutomationEventLevel,
+  isAutomationJobStatus,
+  isAutomationJobType,
+  isLeadCategory,
   isPostIntent,
+  isReplyOutcomeEvaluation,
+  isReplyRejectionReason,
   isReplySendSource,
   isScheduleRunStatus,
   isSearchPostLanguage,
@@ -8,6 +15,11 @@ import {
   replySendSourcesForTrigger,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
+  type AutomationAlertRecord,
+  type AutomationEventRecord,
+  type AutomationJobRecord,
+  type AutomationMetadata,
+  type AutomationReplyClaim,
   type AutomationSentReply,
   type ConnectedAccount,
   type ConnectionStatus,
@@ -20,6 +32,7 @@ import {
   type LeadStatus,
   type PostRecord,
   type Priority,
+  type ReplyOutcomeRecord,
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
   type SearchParameters,
@@ -32,15 +45,26 @@ import {
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
+import {
+  sanitizeAutomationMetadata,
+  sanitizeAutomationText,
+} from "@/lib/observability";
 import { normalizeLearnedPreferences } from "@/lib/learning";
 import type { SupabaseServerClient } from "./supabase/server";
 import type {
+  ClaimAutomationJobInput,
+  ClaimAutomationReplyInput,
   ClaimedSearchResultAnalysis,
   CreateReplyInput,
   CreateSearchHistoryInput,
   DataStore,
+  EnqueueAutomationJobInput,
+  ListAutomationEventsOptions,
+  ListAutomationJobsOptions,
   ListAutomationSentRepliesOptions,
   MarkReplySentInput,
+  RecordAutomationAlertInput,
+  RecordAutomationEventInput,
   SaveConnectionInput,
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
@@ -48,6 +72,7 @@ import type {
   UpdateSearchScheduleRunInput,
   UpsertAnalysisInput,
   UpsertPostInput,
+  UpsertReplyOutcomeInput,
 } from "./types";
 
 type Row = Record<string, unknown>;
@@ -306,6 +331,101 @@ function mapLeadJoin(row: Row): LeadListItem | null {
     ...mapLead(row),
     post: mapPost(asRow(postRow)),
     analysis: mapAnalysis(asRow(analysisRow)),
+  };
+}
+
+function mapJobPayload(value: unknown): AutomationMetadata {
+  return sanitizeAutomationMetadata(value);
+}
+
+function mapAutomationEvent(row: Row): AutomationEventRecord {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    kind: asString(row.kind, "automation"),
+    level: isAutomationEventLevel(row.level) ? row.level : "info",
+    message: asString(row.message),
+    metadata: mapJobPayload(row.metadata),
+    createdAt: asString(row.created_at),
+  };
+}
+
+function mapAutomationAlert(row: Row): AutomationAlertRecord {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    alertKey: asString(row.alert_key),
+    severity: isAutomationAlertSeverity(row.severity)
+      ? row.severity
+      : "warning",
+    title: asString(row.title),
+    message: asString(row.message),
+    metadata: mapJobPayload(row.metadata),
+    firstSeenAt: asString(row.first_seen_at),
+    lastSeenAt: asString(row.last_seen_at),
+    resolvedAt: asNullableString(row.resolved_at),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapAutomationJob(row: Row): AutomationJobRecord {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    type: isAutomationJobType(row.type) ? row.type : "analysis",
+    dedupeKey: asString(row.dedupe_key),
+    status: isAutomationJobStatus(row.status) ? row.status : "pending",
+    attempts: Math.max(0, asNumber(row.attempts)),
+    maxAttempts: Math.max(1, asNumber(row.max_attempts) || 3),
+    availableAt: asString(row.available_at),
+    leaseExpiresAt: asNullableString(row.lease_expires_at),
+    lastError: asNullableString(row.last_error),
+    payload: mapJobPayload(row.payload),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+    completedAt: asNullableString(row.completed_at),
+  };
+}
+
+function mapAutomationReplyClaim(row: Row): AutomationReplyClaim {
+  return {
+    userId: asString(row.user_id),
+    postId: asString(row.post_id),
+    leadId: asString(row.lead_id),
+    historyId: asString(row.history_id),
+    status: row.status === "sent" ? "sent" : "claimed",
+    claimedAt: asString(row.claimed_at),
+    leaseExpiresAt: asNullableString(row.lease_expires_at),
+    replyId: asNullableString(row.reply_id),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapReplyOutcome(row: Row): ReplyOutcomeRecord {
+  const leadScore =
+    row.lead_score === null || row.lead_score === undefined
+      ? null
+      : asNumber(row.lead_score);
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    replyId: asString(row.reply_id),
+    leadId: asString(row.lead_id),
+    sentAt: asNullableString(row.sent_at),
+    evaluation: isReplyOutcomeEvaluation(row.evaluation)
+      ? row.evaluation
+      : "pending",
+    rejectionReason: isReplyRejectionReason(row.rejection_reason)
+      ? row.rejection_reason
+      : null,
+    rejectionNotes: asNullableString(row.rejection_notes),
+    modelProvider: asString(row.model_provider, "unknown") || "unknown",
+    promptVersion: asNullableString(row.prompt_version),
+    leadScore,
+    leadCategory: isLeadCategory(row.lead_category) ? row.lead_category : null,
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
   };
 }
 
@@ -1517,11 +1637,545 @@ export class SupabaseStore implements DataStore {
     return data ? mapReply(asRow(data)) : null;
   }
 
+  async recordAutomationEvent(
+    input: RecordAutomationEventInput,
+  ): Promise<AutomationEventRecord> {
+    const { data, error } = await this.supabase
+      .from("automation_events")
+      .insert({
+        user_id: input.userId,
+        kind:
+          sanitizeAutomationText(input.kind, 80).replace(/\s+/g, "_") ||
+          "automation",
+        level: input.level ?? "info",
+        message: sanitizeAutomationText(input.message, 240),
+        metadata: sanitizeAutomationMetadata(input.metadata),
+      })
+      .select("*")
+      .single();
+    if (error) fail("Could not record automation event", error);
+    return mapAutomationEvent(asRow(data));
+  }
+
+  async listAutomationEvents(
+    userId: string,
+    options: ListAutomationEventsOptions = {},
+  ): Promise<AutomationEventRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    let query = this.supabase
+      .from("automation_events")
+      .select("*")
+      .eq("user_id", userId);
+    if (options.level !== undefined) query = query.eq("level", options.level);
+    if (options.kind !== undefined) query = query.eq("kind", options.kind);
+    const { data, error } = await query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + limit - 1);
+    if (error) fail("Could not load automation events", error);
+    return asRows(data).map(mapAutomationEvent);
+  }
+
+  async countAutomationEvents(userId: string): Promise<number> {
+    const { count, error } = await this.supabase
+      .from("automation_events")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    if (error) fail("Could not count automation events", error);
+    return count ?? 0;
+  }
+
+  async recordAutomationAlert(
+    input: RecordAutomationAlertInput,
+  ): Promise<AutomationAlertRecord> {
+    const timestamp = new Date().toISOString();
+    const alertKey = sanitizeAutomationText(input.alertKey, 160);
+    const payload = {
+      severity: input.severity ?? "warning",
+      title: sanitizeAutomationText(input.title, 160),
+      message: sanitizeAutomationText(input.message, 240),
+      metadata: sanitizeAutomationMetadata(input.metadata),
+      last_seen_at: timestamp,
+      updated_at: timestamp,
+      resolved_at: null,
+    };
+    const existing = await this.supabase
+      .from("automation_alerts")
+      .select("*")
+      .eq("user_id", input.userId)
+      .eq("alert_key", alertKey)
+      .maybeSingle();
+    if (existing.error) fail("Could not load automation alert", existing.error);
+    if (existing.data) {
+      const { data, error } = await this.supabase
+        .from("automation_alerts")
+        .update(payload)
+        .eq("id", asString(asRow(existing.data).id))
+        .eq("user_id", input.userId)
+        .select("*")
+        .single();
+      if (error) fail("Could not update automation alert", error);
+      return mapAutomationAlert(asRow(data));
+    }
+    const { data, error } = await this.supabase
+      .from("automation_alerts")
+      .insert({
+        user_id: input.userId,
+        alert_key: alertKey,
+        ...payload,
+        first_seen_at: timestamp,
+        created_at: timestamp,
+      })
+      .select("*")
+      .single();
+    if (error) fail("Could not record automation alert", error);
+    return mapAutomationAlert(asRow(data));
+  }
+
+  async listAutomationAlerts(
+    userId: string,
+    options: { includeResolved?: boolean; limit?: number } = {},
+  ): Promise<AutomationAlertRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    let query = this.supabase
+      .from("automation_alerts")
+      .select("*")
+      .eq("user_id", userId);
+    if (options.includeResolved !== true) query = query.is("resolved_at", null);
+    const { data, error } = await query
+      .order("last_seen_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit);
+    if (error) fail("Could not load automation alerts", error);
+    return asRows(data).map(mapAutomationAlert);
+  }
+
+  async resolveAutomationAlert(
+    userId: string,
+    alertKey: string,
+  ): Promise<boolean> {
+    const timestamp = new Date().toISOString();
+    const { data, error } = await this.supabase
+      .from("automation_alerts")
+      .update({ resolved_at: timestamp, updated_at: timestamp })
+      .eq("user_id", userId)
+      .eq("alert_key", alertKey)
+      .is("resolved_at", null)
+      .select("id");
+    if (error) fail("Could not resolve automation alert", error);
+    return asRows(data).length > 0;
+  }
+
+  async claimAutomationReply(
+    input: ClaimAutomationReplyInput,
+  ): Promise<AutomationReplyClaim | null> {
+    const { data, error } = await this.supabase.rpc(
+      "claim_automation_reply",
+      {
+        p_user_id: input.userId,
+        p_post_id: input.postId,
+        p_lead_id: input.leadId,
+        p_history_id: input.historyId,
+        p_now: input.nowIso,
+        p_lease_expires_at: input.leaseExpiresAt,
+      },
+    );
+    if (error) fail("Could not claim automation reply", error);
+    const rows = Array.isArray(data) ? data : data ? [data] : [];
+    const row = rows[0];
+    return row ? mapAutomationReplyClaim(asRow(row)) : null;
+  }
+
+  async completeAutomationReply(
+    userId: string,
+    postId: string,
+    input: { replyId?: string | null } = {},
+  ): Promise<void> {
+    const patch: Record<string, unknown> = {
+      status: "sent",
+      lease_expires_at: null,
+      updated_at: new Date().toISOString(),
+    };
+    if (input.replyId !== undefined) patch.reply_id = input.replyId;
+    const { error } = await this.supabase
+      .from("automation_reply_claims")
+      .update(patch)
+      .eq("user_id", userId)
+      .eq("post_id", postId);
+    if (error) fail("Could not complete automation reply claim", error);
+  }
+
+  async releaseAutomationReply(
+    userId: string,
+    postId: string,
+  ): Promise<void> {
+    const { error } = await this.supabase
+      .from("automation_reply_claims")
+      .delete()
+      .eq("user_id", userId)
+      .eq("post_id", postId)
+      .eq("status", "claimed");
+    if (error) fail("Could not release automation reply claim", error);
+  }
+
+  async getAutomationReplyClaim(
+    userId: string,
+    postId: string,
+  ): Promise<AutomationReplyClaim | null> {
+    const { data, error } = await this.supabase
+      .from("automation_reply_claims")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("post_id", postId)
+      .maybeSingle();
+    if (error) fail("Could not load automation reply claim", error);
+    return data ? mapAutomationReplyClaim(asRow(data)) : null;
+  }
+
+  async enqueueAutomationJob(
+    input: EnqueueAutomationJobInput,
+  ): Promise<AutomationJobRecord> {
+    const dedupeKey = sanitizeAutomationText(input.dedupeKey, 200);
+    const timestamp = new Date().toISOString();
+    const { data, error } = await this.supabase
+      .from("automation_jobs")
+      .upsert(
+        {
+          user_id: input.userId,
+          type: input.type,
+          dedupe_key: dedupeKey,
+          max_attempts: Math.min(
+            20,
+            Math.max(1, Math.floor(input.maxAttempts ?? 3)),
+          ),
+          available_at: input.availableAt ?? timestamp,
+          payload: sanitizeAutomationMetadata(input.payload),
+        },
+        { onConflict: "user_id,dedupe_key", ignoreDuplicates: true },
+      )
+      .select("*");
+    if (error) fail("Could not enqueue automation job", error);
+    const inserted = asRows(data)[0];
+    if (inserted) return mapAutomationJob(inserted);
+    const existing = await this.supabase
+      .from("automation_jobs")
+      .select("*")
+      .eq("user_id", input.userId)
+      .eq("dedupe_key", dedupeKey)
+      .single();
+    if (existing.error) fail("Could not load automation job", existing.error);
+    return mapAutomationJob(asRow(existing.data));
+  }
+
+  async claimAutomationJob(
+    input: ClaimAutomationJobInput,
+  ): Promise<AutomationJobRecord | null> {
+    const { data, error } = await this.supabase.rpc("claim_automation_job", {
+      p_user_id: input.userId,
+      p_types: input.types ?? null,
+      p_now: input.nowIso,
+      p_lease_expires_at: input.leaseExpiresAt,
+      p_job_id: input.jobId ?? null,
+    });
+    if (error) fail("Could not claim automation job", error);
+    const rows = Array.isArray(data) ? data : data ? [data] : [];
+    const row = rows[0];
+    return row ? mapAutomationJob(asRow(row)) : null;
+  }
+
+  async completeAutomationJob(
+    userId: string,
+    jobId: string,
+  ): Promise<AutomationJobRecord | null> {
+    const timestamp = new Date().toISOString();
+    const { data, error } = await this.supabase
+      .from("automation_jobs")
+      .update({
+        status: "completed",
+        lease_expires_at: null,
+        last_error: null,
+        completed_at: timestamp,
+        updated_at: timestamp,
+      })
+      .eq("user_id", userId)
+      .eq("id", jobId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not complete automation job", error);
+    return data ? mapAutomationJob(asRow(data)) : null;
+  }
+
+  async failAutomationJob(
+    userId: string,
+    jobId: string,
+    input: { error: string; retryDelayMs?: number; nowIso?: string },
+  ): Promise<AutomationJobRecord | null> {
+    const current = await this.supabase
+      .from("automation_jobs")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("id", jobId)
+      .maybeSingle();
+    if (current.error) fail("Could not load automation job", current.error);
+    if (!current.data) return null;
+    const job = mapAutomationJob(asRow(current.data));
+    const timestamp = input.nowIso ?? new Date().toISOString();
+    const delayMs =
+      input.retryDelayMs ??
+      Math.min(3_600_000, 60_000 * 2 ** Math.max(0, job.attempts - 1));
+    const deadLetter = job.attempts >= job.maxAttempts;
+    const baseMs = Date.parse(timestamp);
+    const patch = {
+      status: deadLetter ? "dead_letter" : "pending",
+      last_error: sanitizeAutomationText(input.error, 240),
+      lease_expires_at: null,
+      updated_at: timestamp,
+      ...(deadLetter
+        ? {}
+        : {
+            available_at: new Date(
+              (Number.isFinite(baseMs) ? baseMs : Date.now()) +
+                Math.max(0, delayMs),
+            ).toISOString(),
+          }),
+    };
+    const { data, error } = await this.supabase
+      .from("automation_jobs")
+      .update(patch)
+      .eq("user_id", userId)
+      .eq("id", jobId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not fail automation job", error);
+    return data ? mapAutomationJob(asRow(data)) : null;
+  }
+
+  async retryAutomationJob(
+    userId: string,
+    jobId: string,
+    nowIso?: string,
+  ): Promise<AutomationJobRecord | null> {
+    const timestamp = nowIso ?? new Date().toISOString();
+    const { data, error } = await this.supabase
+      .from("automation_jobs")
+      .update({
+        status: "pending",
+        attempts: 0,
+        available_at: timestamp,
+        lease_expires_at: null,
+        last_error: null,
+        completed_at: null,
+        updated_at: timestamp,
+      })
+      .eq("user_id", userId)
+      .eq("id", jobId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not retry automation job", error);
+    return data ? mapAutomationJob(asRow(data)) : null;
+  }
+
+  async listAutomationJobs(
+    userId: string,
+    options: ListAutomationJobsOptions = {},
+  ): Promise<AutomationJobRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    let query = this.supabase
+      .from("automation_jobs")
+      .select("*")
+      .eq("user_id", userId);
+    if (options.status !== undefined) {
+      query = query.eq("status", options.status);
+    }
+    if (options.type !== undefined) query = query.eq("type", options.type);
+    const { data, error } = await query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + limit - 1);
+    if (error) fail("Could not load automation jobs", error);
+    return asRows(data).map(mapAutomationJob);
+  }
+
+  async countAutomationJobs(
+    userId: string,
+    status?: AutomationJobRecord["status"],
+  ): Promise<number> {
+    let query = this.supabase
+      .from("automation_jobs")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    if (status !== undefined) query = query.eq("status", status);
+    const { count, error } = await query;
+    if (error) fail("Could not count automation jobs", error);
+    return count ?? 0;
+  }
+
+  async upsertReplyOutcome(
+    input: UpsertReplyOutcomeInput,
+  ): Promise<ReplyOutcomeRecord> {
+    const timestamp = new Date().toISOString();
+    const existingResult = await this.supabase
+      .from("reply_outcomes")
+      .select("*")
+      .eq("user_id", input.userId)
+      .eq("reply_id", input.replyId)
+      .maybeSingle();
+    if (existingResult.error) {
+      fail("Could not load reply outcome", existingResult.error);
+    }
+    const existing = existingResult.data
+      ? mapReplyOutcome(asRow(existingResult.data))
+      : null;
+    const replyResult = await this.supabase
+      .from("reply_suggestions")
+      .select("*")
+      .eq("id", input.replyId)
+      .eq("user_id", input.userId)
+      .maybeSingle();
+    if (replyResult.error) fail("Could not load reply draft", replyResult.error);
+    const reply = replyResult.data ? mapReply(asRow(replyResult.data)) : null;
+    let analysis: LeadAnalysisRecord | null = null;
+    if (input.leadScore === undefined || input.leadCategory === undefined || input.promptVersion === undefined) {
+      const leadResult = await this.supabase
+        .from("leads")
+        .select("*")
+        .eq("id", input.leadId)
+        .eq("user_id", input.userId)
+        .maybeSingle();
+      if (leadResult.error) fail("Could not load lead", leadResult.error);
+      if (leadResult.data) {
+        const lead = mapLead(asRow(leadResult.data));
+        const analysisResult = await this.supabase
+          .from("lead_analysis")
+          .select("*")
+          .eq("id", lead.analysisId)
+          .eq("user_id", input.userId)
+          .maybeSingle();
+        if (analysisResult.error) {
+          fail("Could not load lead analysis", analysisResult.error);
+        }
+        analysis = analysisResult.data
+          ? mapAnalysis(asRow(analysisResult.data))
+          : null;
+      }
+    }
+    const rejectionReason =
+      input.rejectionReason !== undefined
+        ? input.rejectionReason
+        : existing?.rejectionReason ?? null;
+    const evaluation =
+      input.evaluation ??
+      (rejectionReason !== null && !existing ? "bad" : undefined) ??
+      existing?.evaluation ??
+      "pending";
+    const next = {
+      sent_at:
+        input.sentAt !== undefined
+          ? input.sentAt
+          : existing?.sentAt ?? reply?.sentAt ?? null,
+      evaluation,
+      rejection_reason:
+        evaluation === "good" && input.rejectionReason === undefined
+          ? null
+          : rejectionReason,
+      rejection_notes:
+        input.rejectionNotes !== undefined
+          ? input.rejectionNotes
+            ? sanitizeAutomationText(input.rejectionNotes)
+            : null
+          : evaluation === "good" && input.rejectionReason === undefined
+            ? null
+            : existing?.rejectionNotes ?? null,
+      model_provider: sanitizeAutomationText(
+        input.modelProvider ??
+          existing?.modelProvider ??
+          reply?.modelProvider ??
+          "unknown",
+        80,
+      ) || "unknown",
+      prompt_version:
+        input.promptVersion !== undefined
+          ? input.promptVersion
+          : existing?.promptVersion ?? analysis?.promptVersion ?? null,
+      lead_score:
+        input.leadScore !== undefined
+          ? input.leadScore
+          : existing?.leadScore ?? analysis?.score ?? null,
+      lead_category:
+        input.leadCategory !== undefined
+          ? input.leadCategory
+          : existing?.leadCategory ?? analysis?.classification ?? null,
+      updated_at: timestamp,
+    };
+    if (existing) {
+      const { data, error } = await this.supabase
+        .from("reply_outcomes")
+        .update(next)
+        .eq("id", existing.id)
+        .eq("user_id", input.userId)
+        .select("*")
+        .single();
+      if (error) fail("Could not update reply outcome", error);
+      return mapReplyOutcome(asRow(data));
+    }
+    const { data, error } = await this.supabase
+      .from("reply_outcomes")
+      .insert({
+        user_id: input.userId,
+        reply_id: input.replyId,
+        lead_id: input.leadId,
+        ...next,
+        created_at: timestamp,
+      })
+      .select("*")
+      .single();
+    if (error) fail("Could not record reply outcome", error);
+    return mapReplyOutcome(asRow(data));
+  }
+
+  async getReplyOutcome(
+    userId: string,
+    replyId: string,
+  ): Promise<ReplyOutcomeRecord | null> {
+    const { data, error } = await this.supabase
+      .from("reply_outcomes")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("reply_id", replyId)
+      .maybeSingle();
+    if (error) fail("Could not load reply outcome", error);
+    return data ? mapReplyOutcome(asRow(data)) : null;
+  }
+
+  async listReplyOutcomes(
+    userId: string,
+    options: { limit?: number; offset?: number } = {},
+  ): Promise<ReplyOutcomeRecord[]> {
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    const { data, error } = await this.supabase
+      .from("reply_outcomes")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + limit - 1);
+    if (error) fail("Could not load reply outcomes", error);
+    return asRows(data).map(mapReplyOutcome);
+  }
+
   async deleteWorkspaceData(userId: string): Promise<void> {
     const steps: Array<{
       table: string;
       label: string;
     }> = [
+      { table: "reply_outcomes", label: "reply outcomes" },
+      { table: "automation_reply_claims", label: "reply claims" },
+      { table: "automation_jobs", label: "automation jobs" },
+      { table: "automation_events", label: "automation events" },
+      { table: "automation_alerts", label: "automation alerts" },
       { table: "reply_suggestions", label: "reply drafts" },
       { table: "leads", label: "leads" },
       { table: "lead_analysis", label: "analyses" },
