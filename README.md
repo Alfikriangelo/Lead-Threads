@@ -622,8 +622,9 @@ iterates enabled schedules:
   `Contacted`, `Converted`, or `Not Interested`. It also checks the same send
   readiness as manual Send (`THREADS_META_API_ENABLED=true`, credentials,
   `TOKEN_ENCRYPTION_KEY`, connected unexpired account with
-  `threads_content_publish`, numeric Threads post ID, and for ckelepel posts a
-  resolvable permalink), then marks sent leads `Contacted`. If the account
+  `threads_content_publish`, numeric Threads post ID, and for merged public
+  search and home-feed posts a resolvable Threads permalink), then marks sent
+  leads `Contacted`. If the account
   already commented, the lead is marked `Contacted` without sending a second
   reply. Auto-send is off by default. If Meta sending is unavailable, leads are
   still saved and the run is marked `partial` with a safe note.
@@ -702,12 +703,13 @@ encrypted at rest, never shown in the browser, and never written to logs.
 Sending a reply draft (`POST /api/replies/:id/send`) also uses the optional
 Meta Threads API. It requires `THREADS_META_API_ENABLED=true`, complete app
 credentials, `TOKEN_ENCRYPTION_KEY`, a connected and unexpired Threads account
-that granted `threads_content_publish`, and a post with a numeric Threads post
-ID (demo and manual posts are rejected). Meta Threads API posts already carry
-the Graph API media ID; `ckelepel_threads` posts carry the Threads web `pk`, so
-the server resolves the Graph API media ID (`fbid`) from the post's public
-permalink before publishing (a missing or invalid permalink is rejected with
-`REPLY_NOT_SENDABLE`). The server decrypts the stored token,
+that granted `threads_content_publish`, and a post whose Threads reply target
+can be resolved (demo and manual posts are rejected). Meta Threads API posts
+already carry the Graph API media ID; `ckelepel_threads` and
+`threads_home_feed` posts carry the Threads web `pk`/code instead, so the
+server resolves the Graph API media ID (`fbid`) from the post's public
+permalink before checking existing comments and publishing (a missing or
+invalid permalink is rejected with `REPLY_NOT_SENDABLE`). The server decrypts the stored token,
 creates a text container with `POST /v1.0/:userId/threads` (`media_type=TEXT`,
 `text`, `reply_to_id`), publishes it with
 `POST /v1.0/:userId/threads_publish` (`creation_id`, retrying the transient

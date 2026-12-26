@@ -145,13 +145,18 @@ function threadsPostTargetFromPermalink(
 }
 
 /**
- * Whether a ckclepel web post has enough stored information to resolve its
- * public Threads page into the Graph API media ID required by reply_to_id.
+ * Sources whose stored post ID is the Threads web `pk`/code rather than the
+ * Graph API media ID required by `reply_to_id`. Their public permalink is
+ * resolved to the Graph API media ID before checking comments or publishing.
  */
-export function canResolveCkelepelThreadsReplyTarget(
+export function canResolveThreadsReplyTargetFromPermalink(
   permalink: string | null,
 ): boolean {
   return Boolean(threadsPostTargetFromPermalink(permalink));
+}
+
+export function requiresThreadsPermalinkResolution(source: string): boolean {
+  return source === "ckelepel_threads" || source === "threads_home_feed";
 }
 
 /**
@@ -183,8 +188,8 @@ export function extractThreadsMediaIdFromHtml(
 
 /**
  * Resolves the ID to use as `reply_to_id` for a stored post. Meta Threads API
- * posts already carry a Graph API media ID; ckclepel posts carry the web `pk`
- * and must be mapped through their public permalink.
+ * posts already carry a Graph API media ID; ckclepel and home-feed posts carry
+ * the Threads web `pk`/code and must be mapped through their public permalink.
  */
 export async function resolveThreadsReplyTargetId(
   input: {
@@ -194,13 +199,9 @@ export async function resolveThreadsReplyTargetId(
   },
   deps: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<string> {
-  if (input.source === "threads_home_feed") {
-    throw new ConnectorError(
-      "provider_error",
-      "Threads home-feed reply-target resolution is not verified yet, so this reply was not sent automatically. Copy the reply and post it yourself.",
-    );
+  if (!requiresThreadsPermalinkResolution(input.source)) {
+    return input.externalPostId;
   }
-  if (input.source !== "ckelepel_threads") return input.externalPostId;
 
   const target = threadsPostTargetFromPermalink(input.permalink);
   if (!target) {

@@ -20,7 +20,7 @@ import {
   type ConnectorSearchResult,
   type ConnectorStatus,
 } from "@/lib/connectors/types";
-import { decryptSecret } from "@/lib/crypto";
+import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import type { SearchSource, User } from "@/lib/domain";
 import {
   isThreadsHomeFeedOwner,
@@ -1023,71 +1023,158 @@ describe("Threads home-feed supplemental search", () => {
     await store.saveSearchSchedule({ ...schedule, enabled: false });
   });
 
-  it("fails closed for owner scheduled home-feed auto-send", async () => {
-    await saveThreadsHomeFeedCookieForUser({
-      userId: ownerUser.id,
-      user: ownerUser,
-      cookie: RAW_COOKIE,
-      store,
-    });
-    await store.saveSearchSchedule({
-      userId: ownerUser.id,
-      enabled: true,
-      goal: "",
-      keywords: ["website"],
-      source: "threads_home_feed",
-      language: "all",
-      limit: 1,
-      autoReply: true,
-      maxRepliesPerRun: 2,
-      lastRunAt: null,
-      lastRunStatus: null,
-      lastRunError: null,
-      lastFetchedCount: 0,
-      lastRepliedCount: 0,
-      createdAt: "2026-12-25T00:00:00.000Z",
-      updatedAt: "2026-12-25T00:00:00.000Z",
-    });
-    const homeConnector = new StubConnector("threads_home_feed", () => ({
-      posts: [connectorPost("home-autosend", "2026-12-25T09:30:00.000Z")],
-      hasMore: false,
-    }));
-    const publicConnector = new StubConnector("ckelepel_threads", () => ({
-      posts: [],
-      hasMore: false,
-    }));
-    let metaCalls = 0;
-    globalThis.fetch = (async () => {
-      metaCalls += 1;
-      return new Response(JSON.stringify({ id: "unexpected" }), { status: 200 });
-    }) as typeof fetch;
-    const schedule = await store.getSearchSchedule(ownerUser.id);
-    assert.ok(schedule);
-    const result = await runSearchSchedule(schedule, {
-      store,
-      connector: publicConnector,
-      homeFeedConnector: homeConnector,
-      now: () => new Date("2026-12-25T10:00:00.000Z"),
-      budgetMs: 30_000,
-    });
-    assert.equal(result.repliedCount, 0);
-    assert.equal(metaCalls, 0);
-    const leads = await store.listLeads(ownerUser.id);
-    const homeLead = leads.find(
-      (lead) => lead.post.source === "threads_home_feed",
-    );
-    assert.ok(homeLead);
-    assert.equal(homeLead.status, "New");
-    const detail = await store.getLeadDetail(ownerUser.id, homeLead.id);
-    assert.ok(detail);
-    assert.equal(
-      detail.replies.some((reply) => Boolean(reply.sentAt)),
-      false,
-    );
-    await store.saveSearchSchedule({ ...schedule, enabled: false });
-    await deleteThreadsHomeFeedCookieForUser({
-      userId: ownerUser.id,
-      store,
-    });
+  it("auto-sends to a qualifying owner home-feed lead after resolving its permalink", async () => {
+    const previousMetaEnv = {
+      enabled: process.env.THREADS_META_API_ENABLED,
+      appId: process.env.THREADS_APP_ID,
+      appSecret: process.env.THREADS_APP_SECRET,
+    };
+    process.env.THREADS_META_API_ENABLED = "true";
+    process.env.THREADS_APP_ID = "app-id";
+    process.env.THREADS_APP_SECRET = "app-secret";
+    try {
+      await saveThreadsHomeFeedCookieForUser({
+        userId: ownerUser.id,
+        user: ownerUser,
+        cookie: RAW_COOKIE,
+        store,
+      });
+      await store.saveConnection({
+        userId: ownerUser.id,
+        provider: "threads",
+        providerUserId: "threads-owner-1",
+        username: "owner_threads",
+        accessTokenEncrypted: encryptSecret(
+          "owner-access-token",
+          ENCRYPTION_KEY,
+        ),
+        tokenExpiresAt: "2027-01-01T00:00:00.000Z",
+      });
+      await store.saveSearchSchedule({
+        userId: ownerUser.id,
+        enabled: true,
+        goal: "",
+        keywords: ["website"],
+        source: "threads_home_feed",
+        language: "all",
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: null,
+        lastRunStatus: null,
+        lastRunError: null,
+        lastFetchedCount: 0,
+        lastRepliedCount: 0,
+        createdAt: "2026-12-25T00:00:00.000Z",
+        updatedAt: "2026-12-25T00:00:00.000Z",
+      });
+      const homeConnector = new StubConnector("threads_home_feed", () => ({
+        posts: [
+          connectorPost(
+            "home-autosend",
+            "2026-12-25T09:30:00.000Z",
+            "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan. Rekomendasi ada?",
+          ),
+        ],
+        hasMore: false,
+      }));
+      const publicConnector = new StubConnector("ckelepel_threads", () => ({
+        posts: [],
+        hasMore: false,
+      }));
+      const calls: string[] = [];
+      globalThis.fetch = (async (input) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.includes("/@author_home-autosend/post/home-autosend")) {
+          return new Response(
+            '<script>{"code":"home-autosend","fbid":"17963897994015999"}</script>',
+            { status: 200, headers: { "Content-Type": "text/html" } },
+          );
+        }
+        if (url.includes("/conversation?")) {
+          return new Response(JSON.stringify({ data: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/threads")) {
+          return new Response(JSON.stringify({ id: "creation-home" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/threads_publish")) {
+          return new Response(JSON.stringify({ id: "reply-home" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ id: "unexpected" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const schedule = await store.getSearchSchedule(ownerUser.id);
+      assert.ok(schedule);
+      const result = await runSearchSchedule(schedule, {
+        store,
+        connector: publicConnector,
+        homeFeedConnector: homeConnector,
+        now: () => new Date("2026-12-25T10:00:00.000Z"),
+        budgetMs: 30_000,
+      });
+      assert.equal(result.repliedCount, 1);
+      assert.equal(
+        calls[0],
+        "https://www.threads.com/@author_home-autosend/post/home-autosend",
+      );
+      assert.match(
+        calls[1],
+        /^https:\/\/graph\.threads\.com\/v1\.0\/17963897994015999\/conversation\?/,
+      );
+      assert.equal(
+        calls[2],
+        "https://graph.threads.com/v1.0/threads-owner-1/threads",
+      );
+      assert.equal(
+        calls[3],
+        "https://graph.threads.com/v1.0/threads-owner-1/threads_publish",
+      );
+      const leads = await store.listLeads(ownerUser.id);
+      const homeLead = leads.find(
+        (lead) => lead.post.source === "threads_home_feed",
+      );
+      assert.ok(homeLead);
+      assert.equal(homeLead.status, "Contacted");
+      const detail = await store.getLeadDetail(ownerUser.id, homeLead.id);
+      assert.ok(detail);
+      const sent = detail.replies.filter((reply) => Boolean(reply.sentAt));
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].sendSource, "hourly_automation");
+      assert.equal(sent[0].remoteReplyId, "reply-home");
+      await store.saveSearchSchedule({ ...schedule, enabled: false });
+      await deleteThreadsHomeFeedCookieForUser({
+        userId: ownerUser.id,
+        store,
+      });
+    } finally {
+      if (previousMetaEnv.enabled === undefined) {
+        delete process.env.THREADS_META_API_ENABLED;
+      } else {
+        process.env.THREADS_META_API_ENABLED = previousMetaEnv.enabled;
+      }
+      if (previousMetaEnv.appId === undefined) {
+        delete process.env.THREADS_APP_ID;
+      } else {
+        process.env.THREADS_APP_ID = previousMetaEnv.appId;
+      }
+      if (previousMetaEnv.appSecret === undefined) {
+        delete process.env.THREADS_APP_SECRET;
+      } else {
+        process.env.THREADS_APP_SECRET = previousMetaEnv.appSecret;
+      }
+    }
   });
 });

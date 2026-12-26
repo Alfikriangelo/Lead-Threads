@@ -703,6 +703,29 @@ describe("Threads media ID resolution", () => {
     assert.deepEqual(calls, [
       "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
     ]);
+
+    const homeCalls: string[] = [];
+    const homeMediaId = await resolveThreadsReplyTargetId(
+      {
+        source: "threads_home_feed",
+        externalPostId: "4058907362031199220",
+        permalink: "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+      },
+      {
+        fetchImpl: (async (input) => {
+          homeCalls.push(String(input));
+          return new Response(
+            '<script>{"code":"DhUIr2iFmP0","fbid":"17963897994015816"}</script>',
+            { status: 200 },
+          );
+        }) as typeof fetch,
+        timeoutMs: 2000,
+      },
+    );
+    assert.equal(homeMediaId, "17963897994015816");
+    assert.deepEqual(homeCalls, [
+      "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+    ]);
   });
 
   it("rejects unsupported or invalid permalinks safely", async () => {
@@ -726,57 +749,97 @@ describe("Threads media ID resolution", () => {
   });
 });
 
-describe("Threads home-feed fail-closed replies", () => {
-  it("keeps home-feed replies unsent and fails closed until target resolution is verified", async () => {
+describe("Threads home-feed replies", () => {
+  it("resolves the home-feed permalink and publishes the reply", async () => {
     setMetaEnv();
     const userId = "send-user-home-feed";
+    const permalink = "https://www.threads.com/@owner/post/DhUIr2iFmP0";
     const { store, post, reply } = await seedReply(userId, {
       source: "threads_home_feed",
       externalPostId: "4058907362031199220",
-      permalink: "https://www.threads.com/@owner/post/DhUIr2iFmP0",
+      permalink,
+    });
+    const readiness = await getReplySendReadinessForUser(userId, post, {
+      store,
+    });
+    assert.deepEqual(readiness, {
+      ready: true,
+      postSendable: true,
+      reason: null,
+    });
+
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+      if (url === permalink) {
+        return new Response(
+          '<html><script>{"code":"DhUIr2iFmP0","fbid":"17963897994015816"}</script></html>',
+          { status: 200, headers: { "Content-Type": "text/html" } },
+        );
+      }
+      if (isConversationUrl(url)) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads")) return jsonResponse({ id: "creation-home" });
+      return jsonResponse({ id: "reply-home" });
+    }) as typeof fetch;
+
+    const sent = await sendReplyForUser(userId, reply.id, "Halo", { store });
+
+    assert.equal(calls.length, 4);
+    assert.equal(calls[0].url, permalink);
+    assert.equal(calls[0].init.method, "GET");
+    assert.equal(
+      (calls[0].init.headers as Record<string, string>).Authorization,
+      undefined,
+    );
+    assert.match(
+      calls[1].url,
+      /^https:\/\/graph\.threads\.com\/v1\.0\/17963897994015816\/conversation\?/,
+    );
+    assert.equal(
+      calls[2].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads",
+    );
+    const containerBody = new URLSearchParams(String(calls[2].init.body));
+    assert.equal(containerBody.get("reply_to_id"), "17963897994015816");
+    assert.equal(
+      calls[3].url,
+      "https://graph.threads.com/v1.0/threads-user-1/threads_publish",
+    );
+    assert.equal(sent.remoteReplyId, "reply-home");
+  });
+
+  it("rejects home-feed posts without a resolvable permalink before calling Meta", async () => {
+    setMetaEnv();
+    const userId = "send-user-home-feed-no-permalink";
+    const { store, post, reply } = await seedReply(userId, {
+      source: "threads_home_feed",
+      externalPostId: "4058907362031199220",
+      permalink: null,
     });
     const readiness = await getReplySendReadinessForUser(userId, post, {
       store,
     });
     assert.equal(readiness.ready, false);
     assert.equal(readiness.postSendable, false);
-    assert.match(readiness.reason ?? "", /not verified/i);
+    assert.match(readiness.reason ?? "", /permalink/i);
 
     let calls = 0;
-    const unexpectedFetch = (async () => {
+    globalThis.fetch = (async () => {
       calls += 1;
       return jsonResponse({ id: "unexpected" });
     }) as typeof fetch;
-    globalThis.fetch = unexpectedFetch;
     await assert.rejects(
-      sendReplyForUser(userId, reply.id, "Halo, siap bantu buat website-nya.", {
-        store,
-      }),
+      sendReplyForUser(userId, reply.id, "Halo", { store }),
       (error: unknown) =>
         error instanceof ApiError &&
         error.code === "REPLY_NOT_SENDABLE" &&
         error.status === 422 &&
-        /not verified/i.test(error.message),
+        /permalink/i.test(error.message),
     );
     assert.equal(calls, 0);
     const reloaded = await store.getReply(userId, reply.id);
     assert.equal(reloaded?.sentAt, null);
     assert.equal(reloaded?.remoteReplyId, null);
-
-    await assert.rejects(
-      resolveThreadsReplyTargetId(
-        {
-          source: "threads_home_feed",
-          externalPostId: "4058907362031199220",
-          permalink: "https://www.threads.com/@owner/post/DhUIr2iFmP0",
-        },
-        { fetchImpl: unexpectedFetch },
-      ),
-      (error: unknown) =>
-        error instanceof ConnectorError &&
-        error.code === "provider_error" &&
-        /not verified/i.test(error.message),
-    );
-    assert.equal(calls, 0);
   });
 });

@@ -539,29 +539,23 @@ export type AutomationSentReply = {
 
 /**
  * Whether a stored post can be replied to through the Meta Threads API.
- * Only live Threads posts with a numeric Threads post ID qualify; demo and
- * manual imports have synthetic IDs and must be replied to by hand.
+ * Meta Threads API posts need a numeric Graph API media ID; ckclepel and
+ * home-feed web posts may carry a web `pk` or shortcode instead and resolve
+ * their media ID from a public permalink (validated separately). Demo and
+ * manual imports must be replied to by hand.
  */
 export function isThreadsReplyTarget(post: {
   source: DataSource;
   externalPostId: string;
 }): boolean {
-  return (
-    post.source !== "demo" &&
-    post.source !== "manual" &&
-    /^\d+$/.test(post.externalPostId)
-  );
-}
-
-/**
- * Home-feed posts carry a web post id that has not been verified against the
- * Meta Threads reply API. Auto-send must fail closed to manual review until
- * that mapping is live-verified.
- */
-export function isUnverifiedHomeFeedReplyTarget(post: {
-  source: DataSource;
-}): boolean {
-  return post.source === "threads_home_feed";
+  if (post.source === "demo" || post.source === "manual") return false;
+  if (
+    post.source === "ckelepel_threads" ||
+    post.source === "threads_home_feed"
+  ) {
+    return post.externalPostId.trim().length > 0;
+  }
+  return /^\d+$/.test(post.externalPostId);
 }
 
 export type LeadListItem = LeadRecord & {

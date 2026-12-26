@@ -8,9 +8,10 @@ import {
 import { ApiError } from "@/lib/api";
 import { checkCkelepelPostForOwnReply } from "@/lib/connectors/ckelepel";
 import {
-  canResolveCkelepelThreadsReplyTarget,
+  canResolveThreadsReplyTargetFromPermalink,
   hasOwnThreadsReplyInConversation,
   publishThreadsReply,
+  requiresThreadsPermalinkResolution,
   resolveThreadsReplyTargetId,
 } from "@/lib/connectors/threads";
 import { ConnectorError } from "@/lib/connectors/types";
@@ -18,7 +19,6 @@ import { decryptSecret } from "@/lib/crypto";
 import {
   applyLeadFilters,
   isThreadsReplyTarget,
-  isUnverifiedHomeFeedReplyTarget,
   type ConnectedAccount,
   type LeadAnalysisRecord,
   type LeadDetail,
@@ -316,23 +316,15 @@ export async function getReplySendReadinessForUser(
         "This post is from demo data or a manual import, so it cannot be sent directly. Copy the reply and post it yourself.",
     };
   }
-  if (isUnverifiedHomeFeedReplyTarget(post)) {
-    return {
-      ready: false,
-      postSendable: false,
-      reason:
-        "Replies to Threads home-feed posts cannot be sent directly yet because reply-target resolution is not verified. The lead stays available for manual review.",
-    };
-  }
   if (
-    post.source === "ckelepel_threads" &&
-    !canResolveCkelepelThreadsReplyTarget(post.permalink)
+    requiresThreadsPermalinkResolution(post.source) &&
+    !canResolveThreadsReplyTargetFromPermalink(post.permalink)
   ) {
     return {
       ready: false,
       postSendable: false,
       reason:
-        "This Threads post is missing a valid public permalink, so it cannot be sent directly. Copy the reply and post it yourself.",
+        "This Threads post is missing a valid public permalink, so its reply target cannot be verified. Copy the reply and post it yourself.",
     };
   }
   if (!isThreadsConfigured()) {
@@ -529,20 +521,13 @@ export async function sendReplyForUser(
       422,
     );
   }
-  if (isUnverifiedHomeFeedReplyTarget(lead.post)) {
-    throw new ApiError(
-      "REPLY_NOT_SENDABLE",
-      "Replies to Threads home-feed posts cannot be sent directly yet because reply-target resolution is not verified. Copy the reply and post it yourself.",
-      422,
-    );
-  }
   if (
-    lead.post.source === "ckelepel_threads" &&
-    !canResolveCkelepelThreadsReplyTarget(lead.post.permalink)
+    requiresThreadsPermalinkResolution(lead.post.source) &&
+    !canResolveThreadsReplyTargetFromPermalink(lead.post.permalink)
   ) {
     throw new ApiError(
       "REPLY_NOT_SENDABLE",
-      "This Threads post is missing a valid public permalink, so it cannot be sent directly. Copy the reply and post it yourself.",
+      "This Threads post is missing a valid public permalink, so its reply target cannot be verified. Copy the reply and post it yourself.",
       422,
     );
   }
