@@ -150,6 +150,56 @@ describe("search validation", () => {
     );
   });
 
+  it("validates owner-selected Threads Communities on live Threads searches", () => {
+    const ai = "18399895213044171";
+    const tech = "18385410463067787";
+    const parsed = searchSchema.parse({
+      keywords: ["website"],
+      source: "ckelepel_threads",
+      communityIds: [ai, tech, ai],
+    });
+    assert.deepEqual(parsed.communityIds, [ai, tech]);
+    assert.deepEqual(
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "ckelepel_threads",
+      }).communityIds,
+      [],
+    );
+    assert.deepEqual(
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads_home_feed",
+        communityIds: [ai],
+      }).communityIds,
+      [ai],
+    );
+    for (const candidate of [
+      {
+        keywords: ["website"],
+        source: "ckelepel_threads",
+        communityIds: ["999999"],
+      },
+      {
+        keywords: ["website"],
+        source: "demo",
+        communityIds: [ai],
+      },
+      {
+        keywords: ["website"],
+        source: "threads",
+        communityIds: [ai],
+      },
+      {
+        keywords: ["website"],
+        source: "ckelepel_threads",
+        communityIds: [ai, tech, "18277495162083069", ai],
+      },
+    ]) {
+      assert.equal(searchSchema.safeParse(candidate).success, false);
+    }
+  });
+
   it("accepts and trims an opaque pagination cursor", () => {
     const parsed = searchSchema.parse({
       keywords: ["website"],
@@ -287,6 +337,39 @@ describe("schedule validation", () => {
     assert.equal(parsed.autoReply, true);
     assert.equal(parsed.maxRepliesPerRun, 20);
     assert.equal(parsed.language, "id");
+  });
+
+  it("validates owner-selected Threads Communities on schedules", () => {
+    const ai = "18399895213044171";
+    const parsed = searchScheduleSchema.parse({
+      keywords: ["website"],
+      source: "ckelepel_threads",
+      communityIds: [ai, ai],
+    });
+    assert.deepEqual(parsed.communityIds, [ai]);
+    assert.deepEqual(
+      searchScheduleSchema.parse({
+        keywords: ["website"],
+        source: "ckelepel_threads",
+      }).communityIds,
+      [],
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        keywords: ["website"],
+        source: "ckelepel_threads",
+        communityIds: ["unknown"],
+      }).success,
+      false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        communityIds: [ai],
+      }).success,
+      false,
+    );
   });
 
   it("rejects empty schedules, invalid limits, and extra keys", () => {

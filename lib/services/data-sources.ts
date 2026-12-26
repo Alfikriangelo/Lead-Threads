@@ -76,13 +76,13 @@ async function combinedLiveThreadsStatus(
       return {
         ...base,
         message:
-          "Live public Threads search is unavailable right now. Save your Threads session cookie below to include home-feed posts in searches.",
+          "Live public Threads search is unavailable right now. Save your Threads session cookie below to include home-feed and Threads Communities posts in searches.",
       };
     }
     return {
       ...base,
       message:
-        "Public Threads search is enabled. Save your Threads session cookie below to add home-feed posts to the same searches and hourly automation.",
+        "Public Threads search is enabled. Save your Threads session cookie below to add home-feed and Threads Communities posts to the same searches and hourly automation.",
     };
   }
   if (!base.available) {
@@ -91,7 +91,7 @@ async function combinedLiveThreadsStatus(
       state: "available",
       available: true,
       message:
-        "Public Threads search is currently unavailable, but your saved Threads home feed is included in searches. Result badges show Normal search or Home feed.",
+        "Public Threads search is currently unavailable, but your saved Threads home feed and selected Threads Communities are included in searches. Result badges show Normal search, Home feed, or a Threads Community.",
     };
   }
   return {
@@ -99,7 +99,7 @@ async function combinedLiveThreadsStatus(
     state: "connected",
     available: true,
     message:
-      "Public Threads search and your saved Threads home feed are combined. Result badges show whether each post came from Normal search or Home feed.",
+      "Public Threads search, your saved Threads home feed, and selected Threads Communities are combined. Result badges show whether each post came from Normal search, Home feed, or a Threads Community.",
   };
 }
 

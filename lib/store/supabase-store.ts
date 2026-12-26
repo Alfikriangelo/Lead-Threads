@@ -12,6 +12,8 @@ import {
   isScheduleRunStatus,
   isSearchPostLanguage,
   isSearchSource,
+  isThreadsCommunityId,
+  normalizeThreadsCommunityIds,
   replySendSourcesForTrigger,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
@@ -177,6 +179,9 @@ function mapPost(row: Row): PostRecord {
     permalink: asNullableString(row.permalink),
     publishedAt: asNullableString(row.published_at),
     retrievedAt: asNullableString(row.retrieved_at),
+    communityId: isThreadsCommunityId(row.community_id)
+      ? row.community_id
+      : null,
     seenInSearchAt: asNullableString(row.seen_in_search_at),
     createdAt: asString(row.created_at),
   };
@@ -251,6 +256,13 @@ function mapSearchSchedule(row: Row): SearchSchedule {
     limit,
     autoReply: asBoolean(row.auto_reply),
     maxRepliesPerRun,
+    communityIds: normalizeThreadsCommunityIds(
+      Array.isArray(row.community_ids)
+        ? row.community_ids.filter(
+            (item): item is string => typeof item === "string",
+          )
+        : [],
+    ),
     lastRunAt: asNullableString(row.last_run_at),
     lastRunStatus: isScheduleRunStatus(row.last_run_status)
       ? row.last_run_status
@@ -1051,6 +1063,7 @@ export class SupabaseStore implements DataStore {
           permalink: input.permalink,
           published_at: input.publishedAt,
           retrieved_at: input.retrievedAt,
+          community_id: input.communityId ?? null,
         },
         { onConflict: "user_id,source,external_post_id" },
       )
@@ -1269,6 +1282,9 @@ export class SupabaseStore implements DataStore {
           result_limit: schedule.limit,
           auto_reply: schedule.autoReply,
           max_replies_per_run: schedule.maxRepliesPerRun,
+          community_ids: normalizeThreadsCommunityIds(
+            schedule.communityIds ?? [],
+          ),
           last_run_at: schedule.lastRunAt,
           last_run_status: schedule.lastRunStatus,
           last_run_error: schedule.lastRunError,

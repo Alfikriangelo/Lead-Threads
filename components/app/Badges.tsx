@@ -6,10 +6,12 @@ import type {
   Priority,
   SearchScheduleRunStatus,
   SearchStatus,
+  ThreadsCommunityId,
 } from "@/lib/domain";
 import {
   DATA_SOURCE_LABELS,
   SEARCH_STATUS_LABELS,
+  getThreadsCommunity,
   normalizeSearchSource,
 } from "@/lib/domain";
 import type { ConnectorStatusState } from "@/lib/connectors/types";
@@ -103,7 +105,25 @@ export function SourceBadge({ source }: { source: DataSource }) {
  * found through normal public Threads search from posts found on the owner's
  * Threads home feed. Non-live sources fall back to their regular source badge.
  */
-export function ResultOriginBadge({ source }: { source: DataSource }) {
+export function ResultOriginBadge({
+  source,
+  communityId,
+}: {
+  source: DataSource;
+  communityId?: ThreadsCommunityId | null;
+}) {
+  const community = getThreadsCommunity(communityId);
+  if (community) {
+    return (
+      <span
+        className={`${badgeBase} border-[#c9dcfb] bg-[#e8f0fe] text-[#1a4fa0]`}
+        title={`Found in the ${community.name} Threads Community`}
+      >
+        <IconSparkles className="h-3.5 w-3.5" />
+        {community.name}
+      </span>
+    );
+  }
   if (source === "threads_home_feed") {
     return (
       <span

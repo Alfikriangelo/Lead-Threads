@@ -22,7 +22,7 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_HTML_SCAN_CHARS = 3_000_000;
 const MAX_SCRIPT_JSON_ATTEMPTS = 250;
 
-const HOME_FEED_HEADERS = {
+export const HOME_FEED_HEADERS = {
   "User-Agent":
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
   Accept:
@@ -189,7 +189,8 @@ function extractEngagement(
   return hasValue ? engagement : undefined;
 }
 
-function normalizePostRow(
+/** Normalizes one Threads web post row into the connector post contract. */
+export function normalizeThreadsWebPost(
   row: UnknownRecord,
   retrievedAt: string,
 ): ConnectorPost | null {
@@ -374,7 +375,7 @@ export function normalizeHomeFeedHtml(
   for (const blob of blobs) {
     walkJson(blob, (row) => {
       inspected += 1;
-      const post = normalizePostRow(row, retrievedAt);
+      const post = normalizeThreadsWebPost(row, retrievedAt);
       if (!post) return;
       if (seen.has(post.externalPostId)) return;
       seen.add(post.externalPostId);

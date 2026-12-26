@@ -11,6 +11,8 @@ import {
   type SearchPostLanguage,
   type SearchScheduleRunStatus,
   type SearchSource,
+  type ThreadsCommunity,
+  type ThreadsCommunityId,
 } from "@/lib/domain";
 import { formatDateTime } from "@/lib/format";
 import { IconAlert, IconArrowRight, IconCheck, IconClock } from "./icons";
@@ -42,6 +44,7 @@ export type ScheduleFormValues = {
   limit: number;
   autoReply: boolean;
   maxRepliesPerRun: number;
+  communityIds?: ThreadsCommunityId[];
 };
 
 function parseKeywordInput(value: string): string[] {
@@ -75,6 +78,7 @@ export default function SettingsScheduleForm({
   initial,
   saved,
   sources,
+  communities = [],
   maxKeywords,
   maxResults,
   autoReplyAvailable,
@@ -89,6 +93,7 @@ export default function SettingsScheduleForm({
     lastRepliedCount: number;
   };
   sources: ScheduleSourceOption[];
+  communities?: readonly ThreadsCommunity[];
   maxKeywords: number;
   maxResults: number;
   autoReplyAvailable: boolean;
@@ -100,6 +105,9 @@ export default function SettingsScheduleForm({
   const [keywordInput, setKeywordInput] = useState(initial.keywords.join(", "));
   const initialSource = normalizeSearchSource(initial.source) ?? initial.source;
   const [source, setSource] = useState<SearchSource>(initialSource);
+  const [communityIds, setCommunityIds] = useState<ThreadsCommunityId[]>(
+    initialSource === "ckelepel_threads" ? initial.communityIds ?? [] : [],
+  );
   const [language, setLanguage] = useState<SearchPostLanguage>(initial.language);
   const [limit, setLimit] = useState(String(initial.limit));
   const [autoReply, setAutoReply] = useState(initial.autoReply);
@@ -113,6 +121,17 @@ export default function SettingsScheduleForm({
   const optionSources = sources.filter(
     (item) => isSelectableSource(item) || item.source === initialSource,
   );
+  const showCommunityPicker =
+    communities.length > 0 && source === "ckelepel_threads";
+
+  function toggleCommunity(id: ThreadsCommunityId) {
+    setCommunityIds((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id],
+    );
+    setSavedMessage(null);
+  }
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -164,6 +183,7 @@ export default function SettingsScheduleForm({
         limit: parsedLimit,
         autoReply,
         maxRepliesPerRun: parsedMaxReplies,
+        communityIds: source === "ckelepel_threads" ? communityIds : [],
       },
     });
     setSaving(false);
@@ -308,7 +328,9 @@ export default function SettingsScheduleForm({
             name="source"
             value={source}
             onChange={(event) => {
-              setSource(event.target.value as SearchSource);
+              const nextSource = event.target.value as SearchSource;
+              setSource(nextSource);
+              if (nextSource !== "ckelepel_threads") setCommunityIds([]);
               setSavedMessage(null);
             }}
             className={selectClass}
@@ -347,6 +369,44 @@ export default function SettingsScheduleForm({
           </select>
         </div>
       </div>
+
+      {showCommunityPicker ? (
+        <fieldset className="rounded-[14px] border border-line bg-paper/60 p-4">
+          <legend className="px-1 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+            Joined Threads Communities
+          </legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {communities.map((community) => {
+              const checked = communityIds.includes(community.id);
+              return (
+                <label
+                  key={community.id}
+                  className={`flex cursor-pointer items-center gap-2.5 rounded-[10px] border px-3 py-2.5 text-sm transition-colors ${
+                    checked
+                      ? "border-accent bg-accent-soft text-accent-dark"
+                      : "border-line-strong bg-surface text-body hover:border-accent"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    name="communityIds"
+                    value={community.id}
+                    checked={checked}
+                    onChange={() => toggleCommunity(community.id)}
+                    className="h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
+                  />
+                  <span className="font-medium">{community.name}</span>
+                </label>
+              );
+            })}
+          </div>
+          <p className={hintClass}>
+            Optional. Include matching posts from the communities you joined in
+            every hourly search. Leave all unchecked to use public Threads and
+            your home feed only.
+          </p>
+        </fieldset>
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div>

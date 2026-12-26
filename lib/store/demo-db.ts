@@ -17,6 +17,7 @@ import {
   isScheduleRunTrigger,
   isSearchPostLanguage,
   isSearchSource,
+  normalizeThreadsCommunityIds,
   type AnalysisStatus,
   type AutomationAlertRecord,
   type AutomationEventRecord,
@@ -302,6 +303,13 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
             maxRepliesPerRun: Math.max(
               1,
               numeric(item.maxRepliesPerRun, 3, 20),
+            ),
+            communityIds: normalizeThreadsCommunityIds(
+              Array.isArray(item.communityIds)
+                ? item.communityIds.filter(
+                    (value): value is string => typeof value === "string",
+                  )
+                : [],
             ),
             lastRunAt:
               typeof item.lastRunAt === "string" && item.lastRunAt

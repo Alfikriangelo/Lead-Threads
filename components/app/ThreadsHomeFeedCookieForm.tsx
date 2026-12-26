@@ -51,7 +51,7 @@ export default function ThreadsHomeFeedCookieForm({
     if (next) setStatus(next);
     setCookie("");
     setMessage(
-      "Threads session cookie saved encrypted. Live Threads search now includes home-feed posts.",
+      "Threads session cookie saved encrypted. Live Threads search now includes home-feed posts and selected Threads Communities.",
     );
     router.refresh();
   }
@@ -114,9 +114,10 @@ export default function ThreadsHomeFeedCookieForm({
           />
           <p className={hintClass}>
             The cookie is encrypted at rest and never shown again. For the
-            owner account, home-feed posts are merged into Live Threads search
-            and tagged with a Home feed badge. Public Threads search still runs
-            if the cookie is missing, expires, or is challenged.
+            owner account, home-feed posts and posts from selected Threads
+            Communities are merged into Live Threads search and tagged with a
+            Home feed or community badge. Public Threads search still runs if
+            the cookie is missing, expires, or is challenged.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

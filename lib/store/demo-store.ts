@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import {
+  normalizeThreadsCommunityIds,
   replySendSourcesForTrigger,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
@@ -560,6 +561,9 @@ export class DemoStore implements DataStore {
         existing.permalink = input.permalink;
         existing.publishedAt = input.publishedAt;
         existing.retrievedAt = input.retrievedAt;
+        if (input.communityId !== undefined) {
+          existing.communityId = input.communityId;
+        }
         return { ...existing };
       }
       const created: PostRecord = {
@@ -747,6 +751,7 @@ export class DemoStore implements DataStore {
       const normalized: SearchSchedule = {
         ...schedule,
         keywords: [...schedule.keywords],
+        communityIds: normalizeThreadsCommunityIds(schedule.communityIds ?? []),
         updatedAt: schedule.updatedAt || timestamp,
         createdAt:
           index >= 0

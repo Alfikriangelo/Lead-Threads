@@ -7,13 +7,17 @@ import {
   PRIORITIES,
   REPLY_REJECTION_REASONS,
   SEARCH_POST_LANGUAGES,
+  THREADS_COMMUNITIES,
   isLeadCategory,
   isLeadStatus,
   isPriority,
+  isThreadsCommunityId,
   normalizeDataSource,
   normalizeSearchSource,
+  normalizeThreadsCommunityIds,
   type LeadFilters,
   type SearchSource,
+  type ThreadsCommunityId,
 } from "./domain";
 
 const emailFormat = z.email();
@@ -153,6 +157,25 @@ const analysisStatusSchema = z
   .optional()
   .default("all");
 
+const communityIdsSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .refine(isThreadsCommunityId, {
+        message: "Choose a supported Threads Community.",
+      }),
+  )
+  .max(
+    THREADS_COMMUNITIES.length,
+    "Too many Threads Communities selected.",
+  )
+  .optional()
+  .default([])
+  .transform((values): ThreadsCommunityId[] =>
+    normalizeThreadsCommunityIds(values),
+  );
+
 export const searchSchema = z
   .object({
     /** Natural-language goal translated into a search plan by the planner. */
@@ -172,6 +195,8 @@ export const searchSchema = z
     dateTo: optionalIsoDate,
     category: categoryFilterSchema,
     analysisStatus: analysisStatusSchema,
+    /** Owner-only Threads Communities included in combined live search. */
+    communityIds: communityIdsSchema,
     /** Opaque connector cursor for loading the next page of results. */
     cursor: z
       .string()
@@ -211,6 +236,14 @@ export const searchSchema = z
         code: "custom",
         path: ["dateTo"],
         message: "End date must be on or after the start date.",
+      });
+    }
+    if (data.communityIds.length > 0 && data.source !== "ckelepel_threads") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["communityIds"],
+        message:
+          "Threads Communities are only supported by Live Threads search.",
       });
     }
   })
@@ -263,6 +296,8 @@ export const searchScheduleSchema = z
       .max(20, "Send at most 20 replies per run.")
       .optional()
       .default(3),
+    /** Owner-only Threads Communities included in combined live search. */
+    communityIds: communityIdsSchema,
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -288,6 +323,14 @@ export const searchScheduleSchema = z
         code: "custom",
         path: ["limit"],
         message: `Limit must be ${limits.maxResults} or fewer.`,
+      });
+    }
+    if (data.communityIds.length > 0 && data.source !== "ckelepel_threads") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["communityIds"],
+        message:
+          "Threads Communities are only supported by Live Threads search.",
       });
     }
   })

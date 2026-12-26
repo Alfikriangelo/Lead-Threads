@@ -19,6 +19,8 @@ import {
   type SearchResultItem,
   type SearchSource,
   type SearchStatus,
+  type ThreadsCommunity,
+  type ThreadsCommunityId,
 } from "@/lib/domain";
 import {
   getQuickSearchDateRange,
@@ -106,6 +108,8 @@ export default function SearchWorkbench({
   initialLanguage = "all",
   autoRun,
   sources,
+  canUseCommunities = false,
+  communities = [],
   maxKeywords,
   maxResults,
   aiAnalysisCap = 25,
@@ -115,6 +119,8 @@ export default function SearchWorkbench({
   initialLanguage?: SearchPostLanguage;
   autoRun: boolean;
   sources: SearchSourceOption[];
+  canUseCommunities?: boolean;
+  communities?: readonly ThreadsCommunity[];
   maxKeywords: number;
   maxResults: number;
   aiAnalysisCap?: number;
@@ -134,6 +140,7 @@ export default function SearchWorkbench({
   const [source, setSource] = useState<SearchSource>(
     selectableSources[0]?.source ?? "ckelepel_threads",
   );
+  const [communityIds, setCommunityIds] = useState<ThreadsCommunityId[]>([]);
   const [limit, setLimit] = useState(String(defaultLimit));
   const [language, setLanguage] =
     useState<SearchPostLanguage>(initialLanguage);
@@ -197,9 +204,20 @@ export default function SearchWorkbench({
     const next = selectableSources.find((item) => item.source === nextValue);
     if (!next) return;
     setSource(next.source);
+    if (next.source !== "ckelepel_threads") {
+      setCommunityIds([]);
+    }
     if (!next.capabilities.dateFilters) {
       clearDateFilters();
     }
+  }
+
+  function toggleCommunity(id: ThreadsCommunityId) {
+    setCommunityIds((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id],
+    );
   }
 
   async function runSearch() {
@@ -280,6 +298,12 @@ export default function SearchWorkbench({
     };
     if (goal) payload.goal = goal;
     if (keywords.length > 0) payload.keywords = keywords;
+    if (
+      selectedSource.source === "ckelepel_threads" &&
+      communityIds.length > 0
+    ) {
+      payload.communityIds = communityIds;
+    }
     if (selectedSource.capabilities.dateFilters) {
       if (dateFrom) payload.dateFrom = dateFrom;
       if (dateTo) payload.dateTo = dateTo;
@@ -327,6 +351,11 @@ export default function SearchWorkbench({
   const showDateFilters = Boolean(selectedSource?.capabilities.dateFilters);
   const showAnalysisFilters = effectiveAnalyze;
   const showFilters = showDateFilters || showAnalysisFilters;
+
+  const showCommunityPicker =
+    canUseCommunities &&
+    communities.length > 0 &&
+    selectedSource?.source === "ckelepel_threads";
 
   return (
     <div className="space-y-6">
@@ -475,6 +504,45 @@ export default function SearchWorkbench({
               or paste a post manually below.
             </p>
           )}
+
+          {showCommunityPicker ? (
+            <fieldset className="rounded-[14px] border border-line bg-paper/60 p-4">
+              <legend className="px-1 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+                Joined Threads Communities
+              </legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {communities.map((community) => {
+                  const checked = communityIds.includes(community.id);
+                  return (
+                    <label
+                      key={community.id}
+                      className={`flex cursor-pointer items-center gap-2.5 rounded-[10px] border px-3 py-2.5 text-sm transition-colors ${
+                        checked
+                          ? "border-accent bg-accent-soft text-accent-dark"
+                          : "border-line-strong bg-surface text-body hover:border-accent"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        name="communityIds"
+                        value={community.id}
+                        checked={checked}
+                        onChange={() => toggleCommunity(community.id)}
+                        className="h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
+                      />
+                      <span className="font-medium">{community.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className={hintClass}>
+                Optional. Add matching posts from the communities you joined to
+                this live Threads search. Leave all unchecked to search public
+                Threads and your home feed only. A saved Threads session cookie
+                is required.
+              </p>
+            </fieldset>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

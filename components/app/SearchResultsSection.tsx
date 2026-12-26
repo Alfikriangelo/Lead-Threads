@@ -8,6 +8,7 @@ import {
   SEARCH_POST_LANGUAGE_LABELS,
   countSearchResultCategories,
   filterSearchResultsByCategories,
+  getThreadsCommunity,
   type AnalysisStatus,
   type LeadCategory,
   type SearchHistoryRecord,
@@ -335,6 +336,14 @@ export default function SearchResultsSection({
     if (params.keywords && params.keywords.length > 0) {
       payload.keywords = params.keywords;
     }
+    if (
+      params.communityIds &&
+      params.communityIds.length > 0 &&
+      (history.dataSource === "ckelepel_threads" ||
+        history.dataSource === "threads_home_feed")
+    ) {
+      payload.communityIds = params.communityIds;
+    }
     if (params.dateFrom) payload.dateFrom = params.dateFrom;
     if (params.dateTo) payload.dateTo = params.dateTo;
     if (params.category) payload.category = params.category;
@@ -473,6 +482,15 @@ export default function SearchResultsSection({
               Post language:{" "}
               {SEARCH_POST_LANGUAGE_LABELS[history.parameters.language] ??
                 history.parameters.language}
+            </p>
+          ) : null}
+          {history.parameters.communityIds &&
+          history.parameters.communityIds.length > 0 ? (
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Threads Communities:{" "}
+              {history.parameters.communityIds
+                .map((id) => getThreadsCommunity(id)?.name ?? id)
+                .join(", ")}
             </p>
           ) : null}
           {history.parameters.plan ? (

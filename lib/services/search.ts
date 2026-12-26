@@ -7,6 +7,7 @@ import {
 import {
   ConnectorError,
   getConnector,
+  ThreadsCommunityConnector,
   type AuthorizedDataConnector,
 } from "@/lib/connectors";
 import type {
@@ -20,6 +21,7 @@ import {
   connectorErrorResponse,
 } from "@/lib/api";
 import {
+  normalizeThreadsCommunityIds,
   sortByPublishedAtDesc,
   summarizeSearchAnalysis,
   type AnalysisStatus,
@@ -30,6 +32,7 @@ import {
   type SearchResultItem,
   type SearchSource,
   type SearchStatus,
+  type ThreadsCommunityId,
 } from "@/lib/domain";
 import {
   MAX_SEARCH_CANDIDATE_LIMIT,
@@ -255,17 +258,23 @@ const COMBINED_CURSOR_PREFIX = "ct1.";
 type SplitCursors = {
   publicCursor: string | null | undefined;
   homeCursor: string | null | undefined;
+  communityCursor: string | null | undefined;
 };
 
 type CombinedCursorContext = {
   publicResult: ConnectorSearchResult | null;
   homeResult: ConnectorSearchResult | null;
+  communityResult: ConnectorSearchResult | null;
   publicCursor: string | null | undefined;
   homeCursor: string | null | undefined;
+  communityCursor: string | null | undefined;
   publicExhausted: boolean;
   homeExhausted: boolean;
+  communityExhausted: boolean;
   publicFailed: boolean;
   homeFailed: boolean;
+  communityFailed: boolean;
+  communityActive: boolean;
 };
 
 function invalidPaginationError(message = "Search pagination is invalid."): never {
@@ -274,7 +283,7 @@ function invalidPaginationError(message = "Search pagination is invalid."): neve
 
 function validateCursorValue(
   value: unknown,
-  fieldName: "p" | "h",
+  fieldName: "p" | "h" | "c",
 ): string | null {
   if (value === null) return null;
   if (typeof value !== "string") {
@@ -293,13 +302,18 @@ function validateCursorValue(
 }
 
 /**
- * Combined live search carries independent public and home-feed offsets in a
- * single opaque cursor. A missing field starts that source from offset 0, and
- * null means that source is exhausted for this paging session.
+ * Combined live search carries independent public, home-feed, and owner-only
+ * community offsets in a single opaque cursor. A missing field starts that
+ * source from offset 0, and null means that source is exhausted for this
+ * paging session.
  */
 function parseCombinedCursor(cursor: string | undefined): SplitCursors {
   if (cursor === undefined) {
-    return { publicCursor: undefined, homeCursor: undefined };
+    return {
+      publicCursor: undefined,
+      homeCursor: undefined,
+      communityCursor: undefined,
+    };
   }
   const trimmed = cursor.trim();
   if (!trimmed) invalidPaginationError();
@@ -311,8 +325,12 @@ function parseCombinedCursor(cursor: string | undefined): SplitCursors {
     if (parsed < 0 || parsed >= MAX_SEARCH_CANDIDATE_LIMIT) {
       invalidPaginationError("Search pagination is out of range.");
     }
-    // Legacy numeric cursors advanced both sources by the same offset.
-    return { publicCursor: String(parsed), homeCursor: String(parsed) };
+    // Legacy numeric cursors advanced every source by the same offset.
+    return {
+      publicCursor: String(parsed),
+      homeCursor: String(parsed),
+      communityCursor: String(parsed),
+    };
   }
   const encoded = trimmed.slice(COMBINED_CURSOR_PREFIX.length);
   if (!encoded || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
@@ -331,27 +349,37 @@ function parseCombinedCursor(cursor: string | undefined): SplitCursors {
   const keys = Object.keys(record);
   if (
     keys.length === 0 ||
-    keys.some((key) => key !== "p" && key !== "h") ||
-    ("p" in record && "h" in record && record.p === null && record.h === null)
+    keys.some((key) => key !== "p" && key !== "h" && key !== "c")
   ) {
+    invalidPaginationError();
+  }
+  const allNull = keys.every((key) => record[key] === null);
+  if (allNull) {
     invalidPaginationError();
   }
   const publicCursor =
     "p" in record ? validateCursorValue(record.p, "p") : undefined;
   const homeCursor =
     "h" in record ? validateCursorValue(record.h, "h") : undefined;
-  return { publicCursor, homeCursor };
+  const communityCursor =
+    "c" in record ? validateCursorValue(record.c, "c") : undefined;
+  return { publicCursor, homeCursor, communityCursor };
 }
 
 function encodeCombinedCursor(
   publicCursor: string | null | undefined,
   homeCursor: string | null | undefined,
+  communityCursor?: string | null,
 ): string | null {
-  const payload: { p?: string | null; h?: string | null } = {};
+  const payload: { p?: string | null; h?: string | null; c?: string | null } =
+    {};
   if (publicCursor !== undefined) payload.p = publicCursor;
   if (homeCursor !== undefined) payload.h = homeCursor;
+  if (communityCursor !== undefined) payload.c = communityCursor;
   if (Object.keys(payload).length === 0) return null;
-  if (payload.p === null && payload.h === null) return null;
+  if (Object.values(payload).every((value) => value === null)) {
+    return null;
+  }
   return `${COMBINED_CURSOR_PREFIX}${Buffer.from(
     JSON.stringify(payload),
     "utf8",
@@ -1134,6 +1162,8 @@ export type RunSearchOptions = {
   connector?: AuthorizedDataConnector;
   /** Home-feed connector merged into the combined live Threads source. */
   homeFeedConnector?: AuthorizedDataConnector;
+  /** Owner-only Threads Communities connector merged into live search. */
+  communityConnector?: AuthorizedDataConnector;
   /** Marks the search as created by the hourly automation schedule. */
   scheduled?: boolean;
   /** Deterministic seed (e.g. current hour) for rotating planner queries. */
@@ -1163,6 +1193,19 @@ export async function runSearch(
   const homeFeedConnector = isLiveThreadsSource
     ? options.homeFeedConnector ?? getConnector("threads_home_feed")
     : null;
+  const communityConnector = isLiveThreadsSource
+    ? options.communityConnector ?? new ThreadsCommunityConnector()
+    : null;
+  const rawCommunityIds = input.communityIds ?? [];
+  const requestedCommunityIds: ThreadsCommunityId[] = isLiveThreadsSource
+    ? normalizeThreadsCommunityIds(rawCommunityIds)
+    : [];
+  if (rawCommunityIds.length !== requestedCommunityIds.length) {
+    throw new ConnectorError(
+      "invalid_request",
+      "Threads Community selection is invalid.",
+    );
+  }
 
   const parameters: SearchParameters = {
     keywords: input.keywords,
@@ -1170,6 +1213,9 @@ export async function runSearch(
     analyze: input.analyze,
     language: input.language,
   };
+  if (requestedCommunityIds.length > 0) {
+    parameters.communityIds = requestedCommunityIds;
+  }
   if (options.scheduled) parameters.schedule = true;
   if (input.goal) parameters.goal = input.goal;
   if (input.dateFrom) parameters.dateFrom = input.dateFrom;
@@ -1203,23 +1249,39 @@ export async function runSearch(
 
   let homeFeedCookie: string | undefined;
   let homeFeedSkippedNote: string | null = null;
-  if (isLiveThreadsSource && homeFeedConnector) {
+  if (isLiveThreadsSource) {
     const user = await store.getUser(userId);
-    if (isThreadsHomeFeedOwner(user)) {
+    const isOwner = isThreadsHomeFeedOwner(user);
+    if (requestedCommunityIds.length > 0 && !isOwner) {
+      const message =
+        "Threads Communities are only available to the workspace owner.";
+      await recordHistory("failed", 0, message, "SOURCE_NOT_AUTHORIZED");
+      recordMetric("search_status_failed_total");
+      throw new ConnectorError("not_authorized", message);
+    }
+    if (isOwner && homeFeedConnector) {
       try {
         homeFeedCookie = (
           await loadThreadsHomeFeedCookieForSearch({ userId, store })
         ).cookie;
       } catch (error) {
-        // The home feed is supplemental. Missing or unreadable cookies must
-        // not block public Threads discovery or scheduled runs.
+        // The home feed and communities are supplemental. Missing or unreadable
+        // cookies must not block public Threads discovery or scheduled runs.
+        const communitiesRequested = requestedCommunityIds.length > 0;
         homeFeedSkippedNote =
           error instanceof ConnectorError && error.code === "not_connected"
-            ? "Save your Threads session cookie in Settings to include home-feed posts in this search."
-            : `Home-feed posts were skipped: ${errorMessage(
-                error,
-                "The home feed could not be loaded.",
-              )}`;
+            ? communitiesRequested
+              ? "Save your Threads session cookie in Settings to include home-feed and Threads Communities posts in this search."
+              : "Save your Threads session cookie in Settings to include home-feed posts in this search."
+            : communitiesRequested
+              ? `Home-feed and Threads Communities posts were skipped: ${errorMessage(
+                  error,
+                  "The home feed could not be loaded.",
+                )}`
+              : `Home-feed posts were skipped: ${errorMessage(
+                  error,
+                  "The home feed could not be loaded.",
+                )}`;
       }
     }
   }
@@ -1366,53 +1428,84 @@ export async function runSearch(
     };
     if (isLiveThreadsSource && homeFeedConnector && homeFeedCookie) {
       // Combined live Threads search: public Threads search and the owner's
-      // home feed run together and merge per-post origin sources. Each source
-      // keeps its own pagination cursor inside one opaque combined cursor.
+      // home feed run together; owner-selected Threads Communities join the
+      // same merge. Each source keeps its own pagination cursor inside one
+      // opaque combined cursor.
+      const communityActive =
+        requestedCommunityIds.length > 0 && Boolean(communityConnector);
       const splitCursors = parseCombinedCursor(input.cursor);
       const publicExhausted = splitCursors.publicCursor === null;
       const homeExhausted = splitCursors.homeCursor === null;
-      const [publicSettled, homeSettled] = await Promise.allSettled([
-        publicExhausted
-          ? Promise.resolve<ConnectorSearchResult | null>(null)
-          : connector.search({
-              ...baseInput,
-              cursor: splitCursors.publicCursor ?? undefined,
-              cookie: homeFeedCookie,
-            }),
-        homeExhausted
-          ? Promise.resolve<ConnectorSearchResult | null>(null)
-          : homeFeedConnector.search({
-              ...baseInput,
-              cursor: splitCursors.homeCursor ?? undefined,
-              cookie: homeFeedCookie,
-              ownerAuthorized: true,
-            }),
-      ]);
+      const communityExhausted = communityActive
+        ? splitCursors.communityCursor === null
+        : false;
+      const [publicSettled, homeSettled, communitySettled] =
+        await Promise.allSettled([
+          publicExhausted
+            ? Promise.resolve<ConnectorSearchResult | null>(null)
+            : connector.search({
+                ...baseInput,
+                cursor: splitCursors.publicCursor ?? undefined,
+                cookie: homeFeedCookie,
+              }),
+          homeExhausted
+            ? Promise.resolve<ConnectorSearchResult | null>(null)
+            : homeFeedConnector.search({
+                ...baseInput,
+                cursor: splitCursors.homeCursor ?? undefined,
+                cookie: homeFeedCookie,
+                ownerAuthorized: true,
+              }),
+          communityActive && !communityExhausted && communityConnector
+            ? communityConnector.search({
+                ...baseInput,
+                cursor: splitCursors.communityCursor ?? undefined,
+                cookie: homeFeedCookie,
+                ownerAuthorized: true,
+                communityIds: requestedCommunityIds,
+              })
+            : Promise.resolve<ConnectorSearchResult | null>(null),
+        ]);
       const publicResult =
         publicSettled.status === "fulfilled" ? publicSettled.value : null;
       const homeResult =
         homeSettled.status === "fulfilled" ? homeSettled.value : null;
+      const communityResult =
+        communitySettled.status === "fulfilled" ? communitySettled.value : null;
       const publicFailed = !publicExhausted && !publicResult;
       const homeFailed = !homeExhausted && !homeResult;
-      if (publicFailed && homeFailed) {
+      const communityFailed =
+        communityActive && !communityExhausted && !communityResult;
+      if (
+        publicFailed &&
+        homeFailed &&
+        (!communityActive || communityFailed)
+      ) {
         throw homeSettled.status === "rejected"
           ? homeSettled.reason
           : publicSettled.status === "rejected"
             ? publicSettled.reason
-            : new ConnectorError(
-                "provider_error",
-                "The search could not be completed.",
-              );
+            : communitySettled.status === "rejected"
+              ? communitySettled.reason
+              : new ConnectorError(
+                  "provider_error",
+                  "The search could not be completed.",
+                );
       }
       combinedCursorContext = {
         publicResult,
         homeResult,
+        communityResult,
         publicCursor: splitCursors.publicCursor,
         homeCursor: splitCursors.homeCursor,
+        communityCursor: splitCursors.communityCursor,
         publicExhausted,
         homeExhausted,
+        communityExhausted,
         publicFailed,
         homeFailed,
+        communityFailed,
+        communityActive,
       };
 
       const notes: string[] = [];
@@ -1441,6 +1534,21 @@ export async function runSearch(
         if (homeResult.note) notes.push(homeResult.note);
         diagnostics.push(...(homeResult.diagnostics ?? []));
       }
+      if (communityActive) {
+        if (communityFailed) {
+          notes.push(
+            `Threads Communities were skipped: ${errorMessage(
+              communitySettled.status === "rejected"
+                ? communitySettled.reason
+                : null,
+              "The community search could not be completed.",
+            )}`,
+          );
+        } else if (communityResult) {
+          if (communityResult.note) notes.push(communityResult.note);
+          diagnostics.push(...(communityResult.diagnostics ?? []));
+        }
+      }
 
       const tagPosts = (
         result: ConnectorSearchResult | null,
@@ -1451,16 +1559,18 @@ export async function runSearch(
               (post) => ({ ...post, originSource: source }),
             )
           : [];
-      // Public results come first so a post returned by both sources keeps the
-      // verified public origin and only one stored identity.
+      // Public results come first so a post returned by multiple sources keeps
+      // the verified public origin and only one stored identity. Home-feed
+      // posts come next, then community posts tagged with their community.
       const publicOriginSource: SearchSource =
         connector.source === "threads" ? "threads" : "ckelepel_threads";
       const publicPosts = tagPosts(publicResult, publicOriginSource);
       const homePosts = tagPosts(homeResult, "threads_home_feed");
+      const communityPosts = tagPosts(communityResult, "ckelepel_threads");
       const mergedSeen = new Set<string>();
       const merged: SourceTaggedPost[] = [];
       let duplicates = 0;
-      for (const post of [...publicPosts, ...homePosts]) {
+      for (const post of [...publicPosts, ...homePosts, ...communityPosts]) {
         if (mergedSeen.has(post.externalPostId)) {
           duplicates += 1;
           continue;
@@ -1471,13 +1581,19 @@ export async function runSearch(
       if (duplicates > 0) {
         const message = `Merged ${duplicates} duplicate record${
           duplicates === 1 ? "" : "s"
-        } across public Threads search and the home feed.`;
+        } across public Threads search, the home feed${
+          communityActive ? ", and Threads Communities" : ""
+        }.`;
         notes.push(message);
         diagnostics.push({ code: "duplicate_record", message });
       }
       connectorResult = {
         posts: sortByPublishedAtDesc(merged, (post) => post.publishedAt),
-        hasMore: Boolean(publicResult?.hasMore || homeResult?.hasMore),
+        hasMore: Boolean(
+          publicResult?.hasMore ||
+            homeResult?.hasMore ||
+            communityResult?.hasMore,
+        ),
         note: notes.length > 0 ? notes.join(" ") : undefined,
         diagnostics:
           diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
@@ -1586,6 +1702,9 @@ export async function runSearch(
       const homeConsumed = (ctx.homeResult?.posts ?? []).filter((post) =>
         consumedIds.has(post.externalPostId),
       );
+      const communityConsumed = (
+        ctx.communityActive ? (ctx.communityResult?.posts ?? []) : []
+      ).filter((post) => consumedIds.has(post.externalPostId));
       const publicSide = resolveCombinedSidePagination({
         result: ctx.publicResult,
         supportsPagination: connector.capabilities.pagination,
@@ -1604,14 +1723,28 @@ export async function runSearch(
         consumedPosts: homeConsumed,
         candidateLimit,
       });
+      const communitySide = ctx.communityActive
+        ? resolveCombinedSidePagination({
+            result: ctx.communityResult,
+            supportsPagination:
+              communityConnector?.capabilities.pagination ?? false,
+            priorCursor: ctx.communityCursor,
+            exhausted: ctx.communityExhausted,
+            failed: ctx.communityFailed,
+            consumedPosts: communityConsumed,
+            candidateLimit,
+          })
+        : { nextCursor: undefined, hasMore: false };
       nextCursor = encodeCombinedCursor(
         publicSide.nextCursor,
         homeSide.nextCursor,
+        ctx.communityActive ? communitySide.nextCursor : undefined,
       );
       hasMore =
         allowedSourcePosts.length > input.limit ||
         publicSide.hasMore ||
-        homeSide.hasMore;
+        homeSide.hasMore ||
+        communitySide.hasMore;
     } else {
       nextCursor = resolveNextCursor({
         connectorResult,
@@ -1649,6 +1782,7 @@ export async function runSearch(
         permalink: sourcePost.permalink,
         publishedAt: sourcePost.publishedAt,
         retrievedAt: sourcePost.retrievedAt || retrievedFallback,
+        communityId: sourcePost.communityId ?? null,
       });
 
       if (!input.analyze) {

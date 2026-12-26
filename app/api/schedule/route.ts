@@ -6,6 +6,7 @@ import {
   unauthorizedResponse,
 } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { getStore } from "@/lib/store";
 import { firstIssue, searchScheduleSchema } from "@/lib/validation";
@@ -30,6 +31,16 @@ export async function PUT(request: Request) {
     const parsed = searchScheduleSchema.safeParse(await readJsonBody(request));
     if (!parsed.success) {
       return jsonError("INVALID_SCHEDULE", firstIssue(parsed.error), 400);
+    }
+    if (
+      parsed.data.communityIds.length > 0 &&
+      !isThreadsHomeFeedOwner(user)
+    ) {
+      return jsonError(
+        "SOURCE_NOT_AUTHORIZED",
+        "Threads Communities are only available to the workspace owner.",
+        403,
+      );
     }
     enforceRateLimit(user.id, "schedule", { limit: 20, windowMs: 60_000 });
 

@@ -36,6 +36,7 @@ import type {
   SearchScheduleRunStatus,
   SearchScheduleRunTrigger,
   SearchStatus,
+  ThreadsCommunityId,
   ThreadsHomeFeedCookie,
   User,
   UserLearningProfile,
@@ -51,6 +52,8 @@ export type UpsertPostInput = {
   publishedAt: string | null;
   /** UTC ISO-8601 retrieval timestamp. */
   retrievedAt: string;
+  /** Threads Community where an owner-only community search found the post. */
+  communityId?: ThreadsCommunityId | null;
 };
 
 export type UpsertAnalysisInput = {

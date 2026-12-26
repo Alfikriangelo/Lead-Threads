@@ -76,6 +76,8 @@ export type RunScheduleOptions = {
   connector?: AuthorizedDataConnector;
   /** Home-feed connector merged into the combined live Threads source. */
   homeFeedConnector?: AuthorizedDataConnector;
+  /** Owner-only Threads Communities connector merged into live search. */
+  communityConnector?: AuthorizedDataConnector;
   now?: () => Date;
   budgetMs?: number;
   /** Whether the execution came from the hourly sweep or a manual run. */
@@ -116,6 +118,7 @@ type ScheduleContext = {
   store: DataStore;
   connector?: AuthorizedDataConnector;
   homeFeedConnector?: AuthorizedDataConnector;
+  communityConnector?: AuthorizedDataConnector;
   now: () => Date;
   scheduleBudgetMs: number;
   trigger: SearchScheduleRunTrigger;
@@ -244,7 +247,7 @@ async function drainHistoryAnalysis(
 function buildScheduleSearchInput(
   schedule: Pick<
     SearchSchedule,
-    "goal" | "keywords" | "source" | "language" | "limit"
+    "goal" | "keywords" | "source" | "language" | "limit" | "communityIds"
   >,
   now: Date,
 ) {
@@ -262,6 +265,10 @@ function buildScheduleSearchInput(
     dateFrom: freshnessWindow.dateFrom,
     dateTo: freshnessWindow.dateTo,
     analyze: true,
+    communityIds:
+      schedule.communityIds && schedule.communityIds.length > 0
+        ? schedule.communityIds
+        : undefined,
   });
 }
 
@@ -496,6 +503,7 @@ async function runOneSchedule(
     limit: input.limit,
     autoReply: input.autoReply,
     maxRepliesPerRun: input.maxRepliesPerRun,
+    communityIds: input.communityIds ?? [],
   });
   const userId = input.userId;
   const scheduleForRun: SearchSchedule = { ...input, ...schedule };
@@ -600,6 +608,7 @@ async function runOneSchedule(
           store: ctx.store,
           connector: ctx.connector,
           homeFeedConnector: ctx.homeFeedConnector,
+          communityConnector: ctx.communityConnector,
           scheduled: true,
           rotationSeed,
           deadlineAt: searchDeadlineAt,
@@ -804,6 +813,7 @@ export async function runSearchSchedule(
       store,
       connector: options.connector,
       homeFeedConnector: options.homeFeedConnector,
+      communityConnector: options.communityConnector,
       now: options.now ?? (() => new Date()),
       scheduleBudgetMs: budgetMs,
       trigger: options.trigger ?? "hourly",
@@ -832,6 +842,7 @@ export async function runScheduledSearches(
     store,
     connector: options.connector,
     homeFeedConnector: options.homeFeedConnector,
+    communityConnector: options.communityConnector,
     now: options.now ?? (() => new Date()),
     scheduleBudgetMs: sweepBudgetMs,
     trigger: "hourly",

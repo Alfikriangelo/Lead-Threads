@@ -13,7 +13,11 @@ import {
   sectionTitleClass,
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
-import { isSearchPostLanguage } from "@/lib/domain";
+import {
+  THREADS_COMMUNITIES,
+  isSearchPostLanguage,
+} from "@/lib/domain";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getSourceConnector } from "@/lib/connectors";
 import { getAiAnalysisCapPerSearch, getSearchLimits } from "@/lib/env";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
@@ -58,6 +62,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
     }));
   const limits = getSearchLimits();
   const aiAnalysisCap = getAiAnalysisCapPerSearch();
+  const canUseCommunities = isThreadsHomeFeedOwner(user);
 
   return (
     <div>
@@ -79,6 +84,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
             initialLanguage={languageParam}
             autoRun={autoRun}
             sources={sources}
+            canUseCommunities={canUseCommunities}
+            communities={THREADS_COMMUNITIES}
             maxKeywords={limits.maxKeywords}
             maxResults={limits.maxResults}
             aiAnalysisCap={aiAnalysisCap}
@@ -142,9 +149,11 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
               <li>
                 Live Threads search retrieves public posts that match your
                 keywords on Threads and, when your account has home-feed access,
-                merges in your Threads home feed. Result badges show whether
-                each post came from Normal search or Home feed. Searching only
-                reads posts, and nothing is posted or replied to on your behalf.
+                merges in your Threads home feed. The workspace owner can also
+                include posts from joined Threads Communities. Result badges
+                show whether each post came from Normal search, Home feed, or a
+                Threads Community. Searching only reads posts, and nothing is
+                posted or replied to on your behalf.
               </li>
             </ul>
             <Link href="/leads" className={`${buttonSecondary} mt-4 w-full`}>

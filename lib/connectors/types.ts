@@ -1,4 +1,8 @@
-import type { DataSource, SearchPostLanguage } from "@/lib/domain";
+import type {
+  DataSource,
+  SearchPostLanguage,
+  ThreadsCommunityId,
+} from "@/lib/domain";
 
 export type ConnectorEngagement = {
   likes?: number;
@@ -19,6 +23,8 @@ export type ConnectorPost = {
   /** UTC ISO-8601 retrieval timestamp. */
   retrievedAt: string;
   engagement?: ConnectorEngagement;
+  /** Threads Community where an owner-only community search found the post. */
+  communityId?: ThreadsCommunityId | null;
 };
 
 export type ConnectorSearchInput = {
@@ -39,6 +45,8 @@ export type ConnectorSearchInput = {
   cookie?: string;
   /** Server-verified owner authorization for owner-only connectors. */
   ownerAuthorized?: boolean;
+  /** Allowlisted Threads Communities selected for owner-only community search. */
+  communityIds?: ThreadsCommunityId[];
   /** Absolute epoch-ms deadline shared by multi-step connector requests. */
   deadlineAt?: number;
 };

@@ -66,6 +66,58 @@ export const DATA_SOURCE_LABELS: Record<DataSource, string> = {
 };
 
 /**
+ * Threads Communities the workspace owner has joined. Community search is
+ * owner-only and allowlisted to these ids; names are used in the Threads
+ * search URL and UI badges without trusting arbitrary client input.
+ */
+export const THREADS_COMMUNITIES = [
+  { id: "18399895213044171", name: "AI Threads" },
+  { id: "18385410463067787", name: "Tech Threads" },
+  { id: "18277495162083069", name: "Business Threads" },
+] as const;
+
+export type ThreadsCommunityId = (typeof THREADS_COMMUNITIES)[number]["id"];
+
+export type ThreadsCommunity = {
+  id: ThreadsCommunityId;
+  name: string;
+};
+
+export function isThreadsCommunityId(
+  value: unknown,
+): value is ThreadsCommunityId {
+  return (
+    typeof value === "string" &&
+    THREADS_COMMUNITIES.some((community) => community.id === value)
+  );
+}
+
+export function getThreadsCommunity(
+  value: string | null | undefined,
+): ThreadsCommunity | null {
+  if (typeof value !== "string") return null;
+  const community = THREADS_COMMUNITIES.find((item) => item.id === value);
+  return community
+    ? { id: community.id as ThreadsCommunityId, name: community.name }
+    : null;
+}
+
+/** Keeps only allowlisted communities in first-seen order. */
+export function normalizeThreadsCommunityIds(
+  values: readonly string[] | null | undefined,
+): ThreadsCommunityId[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const normalized: ThreadsCommunityId[] = [];
+  for (const value of values) {
+    if (!isThreadsCommunityId(value) || seen.has(value)) continue;
+    seen.add(value);
+    normalized.push(value);
+  }
+  return normalized;
+}
+
+/**
  * PRD v2.2 uses canonical source identifiers (mock, threads_authorized_api,
  * ckelepel_threads, manual_import). The database keeps the v2.0 identifiers for
  * existing sources so previous rows and migrations stay valid; API inputs
@@ -232,6 +284,8 @@ export type SearchSchedule = {
   limit: number;
   autoReply: boolean;
   maxRepliesPerRun: number;
+  /** Allowlisted Threads Communities included by owner-only combined search. */
+  communityIds?: ThreadsCommunityId[];
   lastRunAt: string | null;
   lastRunStatus: SearchScheduleRunStatus | null;
   lastRunError: string | null;
@@ -400,6 +454,8 @@ export type SearchParameters = {
   goal?: string;
   /** Goal-to-search plan generated before querying the source. */
   plan?: SearchPlan;
+  /** Owner-only Threads Communities included in combined live search. */
+  communityIds?: ThreadsCommunityId[];
   limit?: number;
   analyze?: boolean;
   /** Post language filter; omitted means all languages. */
@@ -462,6 +518,8 @@ export type PostRecord = {
   /** Null when the source did not provide a timestamp. Never fabricated. */
   publishedAt: string | null;
   retrievedAt?: string | null;
+  /** Threads Community where an owner-only community search found the post. */
+  communityId?: ThreadsCommunityId | null;
   /** When the post first appeared in a stored search result; null if never. */
   seenInSearchAt?: string | null;
   createdAt: string;

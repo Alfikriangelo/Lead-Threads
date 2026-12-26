@@ -34,7 +34,12 @@ import {
 } from "@/components/app/ui";
 import { getAiProviderInfo } from "@/lib/ai";
 import { requireUser } from "@/lib/auth";
-import { normalizeSearchSource, type SearchSource } from "@/lib/domain";
+import {
+  THREADS_COMMUNITIES,
+  normalizeSearchSource,
+  normalizeThreadsCommunityIds,
+  type SearchSource,
+} from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
@@ -152,6 +157,10 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
     ),
     autoReply: schedule?.autoReply ?? false,
     maxRepliesPerRun: schedule?.maxRepliesPerRun ?? 3,
+    communityIds:
+      isOwner && savedScheduleSource === "ckelepel_threads"
+        ? normalizeThreadsCommunityIds(schedule?.communityIds ?? [])
+        : [],
   };
   const threadsConnected = connection?.connectionStatus === "connected";
   const threadsExpired = connection?.connectionStatus === "expired";
@@ -409,6 +418,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 lastRepliedCount: schedule?.lastRepliedCount ?? 0,
               }}
               sources={scheduleSources}
+              communities={isOwner ? THREADS_COMMUNITIES : []}
               maxKeywords={searchLimits.maxKeywords}
               maxResults={searchLimits.maxResults}
               autoReplyAvailable={autoReplyAvailable}

@@ -75,7 +75,7 @@ export default function SearchResultCard({
   return (
     <article className={`${cardClass} ${cardPad}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <ResultOriginBadge source={post.source} />
+        <ResultOriginBadge source={post.source} communityId={post.communityId} />
         {post.source === "demo" ? <TestDataBadge /> : null}
         {analysis ? (
           <>

@@ -4,6 +4,7 @@ import { CkelepelThreadsConnector } from "./ckelepel";
 import { DemoConnector } from "./demo";
 import { ManualImportConnector } from "./manual";
 import { ThreadsConnector } from "./threads";
+import { ThreadsCommunityConnector } from "./threads-community";
 import { ThreadsHomeFeedConnector } from "./threads-home-feed";
 import type { AuthorizedDataConnector } from "./types";
 
@@ -33,6 +34,7 @@ export {
   CkelepelThreadsConnector,
   DemoConnector,
   ManualImportConnector,
+  ThreadsCommunityConnector,
   ThreadsConnector,
   ThreadsHomeFeedConnector,
 };
