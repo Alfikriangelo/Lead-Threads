@@ -241,9 +241,10 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks, and scheduled jobs across users); never exposed to the browser |
 | `CRON_SECRET` | empty | Shared secret for `/api/cron/learn`, `/api/cron/schedule`, and `/api/cron/process`; stored in Supabase Vault as `lead_threads_cron_secret` and sent by pg_cron/pg_net as `Authorization: Bearer <CRON_SECRET>` |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
-| `GROQ_API_KEY` | empty | Enables Groq analysis and reply drafting; when empty the deterministic local analyzer is used |
+| `GROQ_API_KEY` | empty | Primary Groq key enabling analysis and reply drafting; when both `GROQ_API_KEY` and `GROQ_API_KEYS` are empty the deterministic local analyzer is used |
+| `GROQ_API_KEYS` | empty | Optional comma-separated extra Groq keys tried in order after `GROQ_API_KEY` when a key is rate-limited or rejected |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
-| `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.8-27b` | Comma-separated fallback models tried in order when the primary model is rate-limited or fails; set empty to disable model fallback |
+| `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.8-27b` | Comma-separated fallback models tried in order when every configured key is rate-limited or fails; set empty to disable model fallback |
 | `AI_REQUEST_TIMEOUT_MS` | `30000` | Per-request AI timeout in milliseconds, clamped from 1000 to 120000 |
 | `AI_ANALYSIS_CAP_PER_SEARCH` | `25` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
 | `AI_REQUESTS_PER_MIN` | `10` | Client-side AI request budget per minute, clamped from 1 to 120 |
@@ -357,15 +358,18 @@ running live smoke tests; the runtime expects those columns.
 
 ### Groq setup
 
-Create an API key at Groq and set `GROQ_API_KEY` (optionally `GROQ_MODEL` and
+Create API keys at Groq and set `GROQ_API_KEY` (optionally
+`GROQ_API_KEYS` with additional comma-separated keys, `GROQ_MODEL`, and
 `GROQ_FALLBACK_MODELS`). Requests go to
 `https://api.groq.com/openai/v1/chat/completions` with JSON mode and
-Zod-validated output. When the primary model is rate-limited or errors, the
-request fails over to the next configured fallback model right away instead of
-waiting through that model's rate-limit window; successful analyses store the
-actual model as `groq:<model>`. Without a key, the app uses the deterministic
-local analyzer and labels results `demo-heuristic`. Public post text and any
-text pasted for manual import are sent for analysis and reply drafting only.
+Zod-validated output. When a key is rate-limited or rejected, the request
+rotates to the next configured key right away; when every configured key is
+rate-limited or fails for a model, it fails over to the next configured
+fallback model instead of waiting through that model's rate-limit window.
+Successful analyses store the actual model as `groq:<model>`. Without any key,
+the app uses the deterministic local analyzer and labels results
+`demo-heuristic`. Public post text and any text pasted for manual import are
+sent for analysis and reply drafting only.
 
 AI hardening details:
 

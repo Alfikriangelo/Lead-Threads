@@ -74,8 +74,9 @@ function finalizeAnalysis(
 }
 
 /**
- * Analyzes a post with Groq when GROQ_API_KEY is configured, otherwise with
- * the deterministic local heuristic. Demo seeding can force the heuristic.
+ * Analyzes a post with Groq when GROQ_API_KEY or GROQ_API_KEYS is configured,
+ * otherwise with the deterministic local heuristic. Demo seeding can force
+ * the heuristic.
  */
 export async function analyzePost(
   input: AnalyzeInput,
@@ -109,7 +110,7 @@ export async function analyzePost(
         ...input,
         learningPreferences,
       },
-      config.apiKey!,
+      config.apiKeys,
       config.model,
       {
         fallbackModels: config.fallbackModels,
@@ -207,7 +208,7 @@ export async function generateReply(input: {
         requirements: input.analysis.requirements,
         topics: input.analysis.topics,
       },
-      config.apiKey!,
+      config.apiKeys,
       config.model,
       {
         fallbackModels: config.fallbackModels,

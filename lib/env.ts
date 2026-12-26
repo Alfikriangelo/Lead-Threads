@@ -66,6 +66,8 @@ function readList(name: string): string[] | undefined {
 
 export function getGroqConfig(): {
   apiKey?: string;
+  /** Ordered, deduplicated keys tried for failover. Primary key is first. */
+  apiKeys: string[];
   model: string;
   fallbackModels: string[];
 } {
@@ -74,8 +76,18 @@ export function getGroqConfig(): {
   const fallbackModels = (
     configured === undefined ? [...DEFAULT_GROQ_FALLBACK_MODELS] : configured
   ).filter((candidate) => candidate !== model);
+  const primaryKey = read("GROQ_API_KEY");
+  const additionalKeys = readList("GROQ_API_KEYS") ?? [];
+  const apiKeys = [
+    ...new Set(
+      [primaryKey, ...additionalKeys].filter(
+        (key): key is string => typeof key === "string" && key.length > 0,
+      ),
+    ),
+  ];
   return {
-    apiKey: read("GROQ_API_KEY"),
+    apiKey: apiKeys[0],
+    apiKeys,
     model,
     fallbackModels,
   };

@@ -34,6 +34,7 @@ const REPLY_MAX_COMPLETION_TOKENS = 800;
 const PLANNER_MAX_COMPLETION_TOKENS = 1600;
 
 type ChatMessage = { role: "system" | "user"; content: string };
+export type GroqApiKeyInput = string | readonly string[];
 
 export type GroqDeps = {
   fetchImpl?: typeof fetch;
@@ -178,23 +179,6 @@ async function groqChat(
   temperature = 0.2,
   invalidMessage = "The AI returned a response in an unexpected format. Please try again.",
 ): Promise<string> {
-  const limiter =
-    deps.rateLimiter === undefined ? getAiRequestLimiter() : deps.rateLimiter;
-  if (limiter) {
-    // The limiter may need to sleep through a rolling rate/token window. Pass
-    // the caller's deadline so it declines immediately instead of blocking
-    // past the serverless function timeout.
-    const acquired = await limiter.acquire(
-      estimateRequestTokens(messages, maxTokens),
-      deps.deadlineAt,
-    );
-    if (acquired === false) throw timeoutError(true);
-  }
-  if (deps.deadlineAt !== undefined && Date.now() >= deps.deadlineAt) {
-    throw timeoutError(true);
-  }
-  recordMetric("ai_requests_total");
-
   const fetchImpl = deps.fetchImpl ?? fetch;
   const configuredTimeoutMs = deps.timeoutMs ?? getAiRequestTimeoutMs();
   const remainingMs =
@@ -364,14 +348,29 @@ function uniqueModels(
   return models.length > 0 ? models : [primary];
 }
 
+function uniqueApiKeys(input: GroqApiKeyInput): string[] {
+  const candidates = typeof input === "string" ? [input] : input;
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    keys.push(trimmed);
+  }
+  return keys;
+}
+
 function shouldTryFallbackModel(error: unknown): boolean {
   if (!(error instanceof AiError)) return true;
-  // A bad API key fails identically for every model; surface it immediately.
+  // A bad API key fails identically for every model; another configured key is
+  // tried first, then the error is surfaced without switching models.
   return error.code !== "auth" && error.code !== "not_configured";
 }
 
 async function requestGroqJson<T>(args: {
-  apiKey: string;
+  apiKey: GroqApiKeyInput;
   model: string;
   messages: ChatMessage[];
   maxTokens: number;
@@ -381,6 +380,22 @@ async function requestGroqJson<T>(args: {
   deps?: GroqDeps;
 }): Promise<T> {
   const deps = args.deps ?? {};
+  const apiKeys = uniqueApiKeys(args.apiKey);
+  if (apiKeys.length === 0) {
+    throw new AiError("not_configured", "The AI service is not configured.");
+  }
+  // One local quota slot per logical AI request. Key/model failovers are
+  // alternate attempts at the same prediction and must not be double-charged
+  // or delayed by the client-side limiter.
+  const limiter =
+    deps.rateLimiter === undefined ? getAiRequestLimiter() : deps.rateLimiter;
+  if (limiter) {
+    const acquired = await limiter.acquire(
+      estimateRequestTokens(args.messages, args.maxTokens),
+      deps.deadlineAt,
+    );
+    if (acquired === false) throw timeoutError(true);
+  }
   const models = uniqueModels(args.model, deps.fallbackModels);
   const invalidMaxAttempts = Math.max(
     1,
@@ -400,8 +415,17 @@ async function requestGroqJson<T>(args: {
       deps.providerErrorMaxAttempts ?? PROVIDER_ERROR_MAX_ATTEMPTS,
     ),
   );
+  // Allow every configured key to be tried at least once before a model is
+  // considered exhausted.
+  const effectiveRateLimitMaxAttempts = Math.max(
+    rateLimitMaxAttempts,
+    apiKeys.length,
+  );
   const maxIterations =
-    invalidMaxAttempts + rateLimitMaxAttempts + providerErrorMaxAttempts;
+    invalidMaxAttempts +
+    effectiveRateLimitMaxAttempts +
+    providerErrorMaxAttempts +
+    apiKeys.length;
   let lastError: unknown = null;
 
   for (let modelIndex = 0; modelIndex < models.length; modelIndex += 1) {
@@ -410,15 +434,17 @@ async function requestGroqJson<T>(args: {
     let invalidFailures = 0;
     let rateLimitFailures = 0;
     let providerFailures = 0;
+    let keyIndex = 0;
 
     for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
       if (deps.deadlineAt !== undefined && Date.now() >= deps.deadlineAt) {
         if (lastError !== null) throw lastError;
         throw timeoutError(true);
       }
+      recordMetric("ai_requests_total");
       try {
         const content = await groqChat(
-          args.apiKey,
+          apiKeys[keyIndex] ?? apiKeys[0],
           model,
           args.messages,
           args.maxTokens,
@@ -438,7 +464,25 @@ async function requestGroqJson<T>(args: {
           recordMetric("ai_model_fallback_attempts_total");
           recordMetric(`ai_model_fallback_${modelIndex + 1}_total`);
         };
+        const switchKey = (): boolean => {
+          const nextKeyIndex = keyIndex + 1;
+          if (
+            nextKeyIndex >= apiKeys.length ||
+            rateLimitFailures >= effectiveRateLimitMaxAttempts
+          ) {
+            return false;
+          }
+          keyIndex = nextKeyIndex;
+          recordMetric("ai_key_fallback_attempts_total");
+          recordMetric(`ai_key_fallback_${keyIndex + 1}_total`);
+          return true;
+        };
 
+        if (error instanceof AiError && error.code === "auth") {
+          if (switchKey()) continue;
+          // All configured keys were rejected by the provider.
+          throw error;
+        }
         if (error instanceof AiError && error.code === "invalid_response") {
           invalidFailures += 1;
           // Another model is likely to produce valid JSON sooner than a retry.
@@ -451,13 +495,16 @@ async function requestGroqJson<T>(args: {
         }
         if (error instanceof AiError && error.code === "rate_limit") {
           rateLimitFailures += 1;
+          // Each API key has its own quota, so rotate to the next configured
+          // key immediately before sleeping or switching models.
+          if (switchKey()) continue;
           if (switchToFallback) {
-            // Free-tier quotas are per model, so try the next model right away
-            // instead of sleeping through this model's rate-limit window.
+            // Free-tier quotas are per model/key, so try the next model right
+            // away instead of sleeping through this model's rate-limit window.
             switchModel();
             break;
           }
-          if (rateLimitFailures < rateLimitMaxAttempts) {
+          if (rateLimitFailures < effectiveRateLimitMaxAttempts) {
             const delay = rateLimitDelay(
               rateLimitFailures,
               error.retryAfterMs,
@@ -473,6 +520,7 @@ async function requestGroqJson<T>(args: {
               throw error;
             }
             recordMetric("ai_retry_attempts_total");
+            keyIndex = 0;
             await resolveSleep(deps)(delay);
             continue;
           }
@@ -555,7 +603,7 @@ export async function analyzeWithGroq(
     publishedAt?: string | null;
     learningPreferences?: LearnedPreferences | null;
   },
-  apiKey: string,
+  apiKey: GroqApiKeyInput,
   model: string,
   deps: GroqDeps = {},
 ): Promise<RawAiAnalysis> {
@@ -625,7 +673,7 @@ export async function generateReplyWithGroq(
     requirements?: readonly string[];
     topics?: readonly string[];
   },
-  apiKey: string,
+  apiKey: GroqApiKeyInput,
   model: string,
   deps: GroqDeps = {},
 ): Promise<string> {
@@ -715,7 +763,7 @@ export async function planSearchWithGroq(
     language?: SearchPostLanguage;
     rotationSeed?: number;
   },
-  apiKey: string,
+  apiKey: GroqApiKeyInput,
   model: string,
   deps: GroqDeps = {},
 ): Promise<RawSearchPlanOutput> {

@@ -41,8 +41,8 @@ export async function planSearch(
     recordMetric("search_plan_rules_total");
     return planSearchWithRules(plannerInput);
   };
-  const { apiKey, model, fallbackModels } = getGroqConfig();
-  if (!apiKey) return fallbackPlan();
+  const { apiKeys, model, fallbackModels } = getGroqConfig();
+  if (apiKeys.length === 0) return fallbackPlan();
 
   const limiter =
     options.groqDeps?.rateLimiter === undefined
@@ -54,7 +54,7 @@ export async function planSearch(
   }
 
   try {
-    const raw = await planSearchWithGroq(plannerInput, apiKey, model, {
+    const raw = await planSearchWithGroq(plannerInput, apiKeys, model, {
       fallbackModels,
       maxAttempts: 1,
       rateLimitMaxAttempts: 1,

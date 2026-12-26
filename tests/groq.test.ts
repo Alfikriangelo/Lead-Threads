@@ -545,6 +545,149 @@ describe("Groq analysis hardening", () => {
     assert.equal(authCalls, 1);
   });
 
+  it("rotates to the next API key on 429 before switching models", async () => {
+    const authorizations: string[] = [];
+    const models: string[] = [];
+    const sleeps: number[] = [];
+    let limiterAcquires = 0;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const headers = init?.headers as Record<string, string>;
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      authorizations.push(headers.Authorization);
+      models.push(body.model);
+      if (headers.Authorization !== "Bearer key-b") {
+        return new Response(JSON.stringify({ error: { message: "limit" } }), {
+          status: 429,
+          headers: { "Retry-After": "120" },
+        });
+      }
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      ["key-a", "key-b", "key-a"],
+      "primary-model",
+      {
+        fallbackModels: ["fallback-model"],
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: {
+          acquire: async () => {
+            limiterAcquires += 1;
+            return true;
+          },
+        },
+        rateLimitMaxAttempts: 1,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      },
+    );
+
+    assert.equal(result.is_relevant, true);
+    assert.deepEqual(authorizations, ["Bearer key-a", "Bearer key-b"]);
+    assert.deepEqual(models, ["primary-model", "primary-model"]);
+    assert.deepEqual(sleeps, []);
+    assert.equal(limiterAcquires, 1);
+  });
+
+  it("rotates to the next API key after an auth failure", async () => {
+    const authorizations: string[] = [];
+    const models: string[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const headers = init?.headers as Record<string, string>;
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      authorizations.push(headers.Authorization);
+      models.push(body.model);
+      if (headers.Authorization !== "Bearer key-b") {
+        return new Response("{}", { status: 401 });
+      }
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      ["key-a", "key-b"],
+      "primary-model",
+      {
+        fallbackModels: ["fallback-model"],
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: null,
+      },
+    );
+
+    assert.equal(result.is_relevant, true);
+    assert.deepEqual(authorizations, ["Bearer key-a", "Bearer key-b"]);
+    assert.deepEqual(models, ["primary-model", "primary-model"]);
+  });
+
+  it("tries every configured key before switching models on 429", async () => {
+    const attempts: Array<{ key: string; model: string }> = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const headers = init?.headers as Record<string, string>;
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      attempts.push({ key: headers.Authorization, model: body.model });
+      if (body.model !== "fallback-model") {
+        return new Response(JSON.stringify({ error: { message: "limit" } }), {
+          status: 429,
+          headers: { "Retry-After": "120" },
+        });
+      }
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+
+    const result = await analyzeWithGroq(
+      { content: "Need a website" },
+      ["key-a", "key-b"],
+      "primary-model",
+      {
+        fallbackModels: ["fallback-model"],
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: null,
+        rateLimitMaxAttempts: 1,
+      },
+    );
+
+    assert.equal(result.is_relevant, true);
+    assert.deepEqual(attempts, [
+      { key: "Bearer key-a", model: "primary-model" },
+      { key: "Bearer key-b", model: "primary-model" },
+      { key: "Bearer key-a", model: "fallback-model" },
+    ]);
+  });
+
+  it("surfaces rate_limit after trying every configured key when fallback is disabled", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: { message: "limit" } }), {
+        status: 429,
+        headers: { "Retry-After": "120" },
+      });
+    };
+
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        ["key-a", "key-b"],
+        "model",
+        {
+          fallbackModels: [],
+          fetchImpl,
+          timeoutMs: 2000,
+          rateLimiter: null,
+          rateLimitMaxAttempts: 1,
+        },
+      ),
+      (error: unknown) =>
+        error instanceof AiError && error.code === "rate_limit",
+    );
+    assert.equal(calls, 2);
+  });
+
   it("switches to the next model immediately on 429 and reports the model used", async () => {
     const models: string[] = [];
     const sleeps: number[] = [];
@@ -904,6 +1047,36 @@ describe("Groq reply drafting rate-limit handling", () => {
 });
 
 describe("Groq model configuration", () => {
+  it("orders and deduplicates GROQ_API_KEY and GROQ_API_KEYS", () => {
+    const keys = ["GROQ_API_KEY", "GROQ_API_KEYS"] as const;
+    const previous = new Map<string, string | undefined>();
+    for (const key of keys) previous.set(key, process.env[key]);
+    try {
+      delete process.env.GROQ_API_KEY;
+      delete process.env.GROQ_API_KEYS;
+      let config = getGroqConfig();
+      assert.deepEqual(config.apiKeys, []);
+      assert.equal(config.apiKey, undefined);
+
+      process.env.GROQ_API_KEY = " key-a ";
+      process.env.GROQ_API_KEYS = "key-b, key-a ,, key-c,key-b";
+      config = getGroqConfig();
+      assert.deepEqual(config.apiKeys, ["key-a", "key-b", "key-c"]);
+      assert.equal(config.apiKey, "key-a");
+
+      delete process.env.GROQ_API_KEY;
+      config = getGroqConfig();
+      assert.deepEqual(config.apiKeys, ["key-b", "key-a", "key-c"]);
+      assert.equal(config.apiKey, "key-b");
+    } finally {
+      for (const key of keys) {
+        const value = previous.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   it("uses a default fallback chain and honors GROQ_FALLBACK_MODELS", () => {
     const keys = ["GROQ_MODEL", "GROQ_FALLBACK_MODELS"] as const;
     const previous = new Map<string, string | undefined>();
