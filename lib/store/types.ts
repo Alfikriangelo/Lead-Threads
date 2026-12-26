@@ -100,6 +100,16 @@ export type SearchHistoryResultInput = {
   analysisErrorCode?: string | null;
   analysisErrorMessage?: string | null;
   analysisAttempts?: number;
+  /**
+   * True when the post was queued for background AI analysis after the
+   * priority cap was reached. It stays pending until the queue drains.
+   */
+  analysisDeferred?: boolean;
+  /**
+   * Explicitly false keeps the post marked unseen until analysis completes.
+   * Omitted/default entries are marked seen immediately as before.
+   */
+  seen?: boolean;
 };
 
 export type UpdateSearchResultStatusInput = {
@@ -233,6 +243,8 @@ export interface DataStore {
     source: DataSource,
     externalPostIds: string[],
   ): Promise<Set<string>>;
+  /** Marks stored posts as seen once their deferred analysis completes. */
+  markPostsSeen(userId: string, postIds: string[]): Promise<void>;
   deleteSearchHistory(userId: string, historyId: string): Promise<boolean>;
 
   upsertPost(input: UpsertPostInput): Promise<PostRecord>;

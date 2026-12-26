@@ -10,7 +10,7 @@ import {
   type SearchResultItem,
 } from "@/lib/domain";
 
-export const DEFAULT_PLAN_MAX_QUERIES = 10;
+export const DEFAULT_PLAN_MAX_QUERIES = 20;
 
 const WEBSITE_TOPIC_PATTERN =
   /\b(website|web site|situs|situs web|situs online|landing page|landing|webapp|web app|web apps|aplikasi|aplikasi web|aplikasi mobile|mobile app|android|ios|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|marketplace|e-?commerce|company profile|company website|profil perusahaan|website perusahaan|web perusahaan|web profil|wordpress|shopify|desain web|web design|web development|pengembangan web|jasa website|bikin website|bikinin website|buat website|pembuatan website|platform|dashboard|booking|reservasi|payment gateway|inventory|inventaris|inventori|stok|stock|gudang|warehouse|sku|barcode|purchase order|stock opname|multi[-\s]?(?:harga|price|user|cabang|gudang)|kasir|point of sale|software|erp|crm|otomatisasi|automation|aplikasi custom|sistem custom|aplikasi internal|sistem internal)\b/i;
@@ -856,7 +856,7 @@ function cleanPhrase(value: string): string {
   return value.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function cleanKeywords(values: readonly string[], max = 10): string[] {
+function cleanKeywords(values: readonly string[], max = 20): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const value of values) {
@@ -893,7 +893,7 @@ function cleanQueries(
 }
 
 function userTopicKeywords(keywords: readonly string[] | undefined): string[] {
-  return cleanKeywords(keywords ?? [], 10);
+  return cleanKeywords(keywords ?? [], 20);
 }
 
 function rotateListDeterministically<T>(
@@ -1092,6 +1092,14 @@ export function planSearchWithRules(input: {
           "lowongan fullstack developer",
           "cari kandidat web developer",
           "open recruitment web developer",
+          "lowongan web developer remote",
+          "loker frontend developer",
+          "loker backend developer",
+          "loker fullstack developer",
+          "dibutuhkan programmer website",
+          "lowongan developer aplikasi",
+          "lowongan web designer",
+          "loker software developer",
         ],
         en: [
           "hiring web developer",
@@ -1106,6 +1114,14 @@ export function planSearchWithRules(input: {
           "fullstack developer needed",
           "remote web developer job",
           "open web developer position",
+          "hiring frontend developer",
+          "hiring backend developer",
+          "hiring fullstack developer",
+          "hiring website developer",
+          "web developer vacancy",
+          "software developer hiring",
+          "remote web developer hiring",
+          "web designer hiring",
         ],
       };
     } else if (genericTopic) {
@@ -1118,6 +1134,19 @@ export function planSearchWithRules(input: {
           `dicari ${genericTopic}`,
           `cari kandidat ${genericTopic}`,
           `lowongan kerja ${genericTopic}`,
+          `loker kerja ${genericTopic}`,
+          `lowongan ${genericTopic} remote`,
+          `lowongan ${genericTopic} terbaru`,
+          `open recruitment ${genericTopic}`,
+          `rekrutmen ${genericTopic}`,
+          `hiring ${genericTopic}`,
+          `cari ${genericTopic}`,
+          `mencari ${genericTopic}`,
+          `butuh tenaga ${genericTopic}`,
+          `lowongan staff ${genericTopic}`,
+          `lowongan freelance ${genericTopic}`,
+          `loker ${genericTopic} jakarta`,
+          `lowongan ${genericTopic} bandung`,
         ],
         en: [
           `hiring ${englishGenericTopic}`,
@@ -1127,6 +1156,19 @@ export function planSearchWithRules(input: {
           `looking for ${englishGenericTopic}`,
           `${englishGenericTopic} wanted`,
           `${englishGenericTopic} position`,
+          `${englishGenericTopic} vacancy`,
+          `${englishGenericTopic} opening`,
+          `remote ${englishGenericTopic} job`,
+          `${englishGenericTopic} recruitment`,
+          `need ${englishGenericTopic}`,
+          `seeking ${englishGenericTopic}`,
+          `${englishGenericTopic} role`,
+          `${englishGenericTopic} career`,
+          `${englishGenericTopic} freelance`,
+          `${englishGenericTopic} specialist wanted`,
+          `${englishGenericTopic} needed`,
+          `open ${englishGenericTopic} position`,
+          `join our team ${englishGenericTopic}`,
         ],
       };
     } else {
@@ -1151,6 +1193,14 @@ export function planSearchWithRules(input: {
           "jasa develop website",
           "website development services",
           "pembuatan website",
+          "jasa pembuatan web",
+          "jasa bikin landing page",
+          "jasa pembuatan toko online",
+          "jasa aplikasi web",
+          "jasa pembuatan aplikasi",
+          "jasa web developer",
+          "jasa redesign website",
+          "jasa pembuatan company profile",
         ],
         en: [
           "web design services",
@@ -1165,6 +1215,14 @@ export function planSearchWithRules(input: {
           "ecommerce store developer",
           "ecommerce website services",
           "website designer available",
+          "website redesign services",
+          "web app development services",
+          "custom web app development",
+          "ecommerce development services",
+          "landing page design services",
+          "website maintenance services",
+          "web developer for hire",
+          "freelance website developer",
         ],
       };
     } else if (genericTopic) {
@@ -1178,6 +1236,18 @@ export function planSearchWithRules(input: {
           `bikin ${genericTopic}`,
           `pembuatan ${genericTopic}`,
           `layanan ${genericTopic}`,
+          `jasa ${genericTopic} profesional`,
+          `jasa ${genericTopic} terpercaya`,
+          `jasa ${genericTopic} custom`,
+          `jasa ${genericTopic} online`,
+          `jasa ${genericTopic} untuk usaha`,
+          `jasa ${genericTopic} untuk toko`,
+          `jasa ${genericTopic} berkualitas`,
+          `jasa ${genericTopic} cepat`,
+          `jasa ${genericTopic} jakarta`,
+          `jasa ${genericTopic} bandung`,
+          `vendor ${genericTopic}`,
+          `penyedia jasa ${genericTopic}`,
         ],
         en: [
           `open for ${englishGenericTopic}`,
@@ -1188,6 +1258,18 @@ export function planSearchWithRules(input: {
           `${englishGenericTopic} services available`,
           `do you need ${englishGenericTopic}`,
           `${englishGenericTopic} commission open`,
+          `${englishGenericTopic} agency`,
+          `${englishGenericTopic} expert`,
+          `${englishGenericTopic} specialist`,
+          `${englishGenericTopic} consultant`,
+          `${englishGenericTopic} provider`,
+          `${englishGenericTopic} company`,
+          `${englishGenericTopic} studio`,
+          `${englishGenericTopic} for business`,
+          `${englishGenericTopic} for small business`,
+          `${englishGenericTopic} custom`,
+          `${englishGenericTopic} online`,
+          `${englishGenericTopic} professional`,
         ],
       };
     } else {
@@ -1212,6 +1294,19 @@ export function planSearchWithRules(input: {
           `tanya ${genericTopic}`,
           `pengalaman ${genericTopic}`,
           `tips ${genericTopic}`,
+          `opini ${genericTopic}`,
+          `menurut kalian ${genericTopic}`,
+          `pendapat ${genericTopic}`,
+          `review ${genericTopic}`,
+          `perbandingan ${genericTopic}`,
+          `cara ${genericTopic}`,
+          `belajar ${genericTopic}`,
+          `info ${genericTopic}`,
+          `sharing ${genericTopic}`,
+          `pengalaman pakai ${genericTopic}`,
+          `worth it ${genericTopic}`,
+          `rekomendasi ${genericTopic} terbaik`,
+          `diskusi soal ${genericTopic}`,
         ],
         en: [
           `${englishGenericTopic} discussion`,
@@ -1220,6 +1315,20 @@ export function planSearchWithRules(input: {
           `tips for ${englishGenericTopic}`,
           `${englishGenericTopic} experience`,
           `anyone recommend ${englishGenericTopic}`,
+          `${englishGenericTopic} review`,
+          `${englishGenericTopic} comparison`,
+          `${englishGenericTopic} advice`,
+          `thoughts on ${englishGenericTopic}`,
+          `how to ${englishGenericTopic}`,
+          `learn ${englishGenericTopic}`,
+          `${englishGenericTopic} guide`,
+          `${englishGenericTopic} best practices`,
+          `is ${englishGenericTopic} worth it`,
+          `${englishGenericTopic} pros and cons`,
+          `${englishGenericTopic} questions`,
+          `${englishGenericTopic} help`,
+          `discussion about ${englishGenericTopic}`,
+          `${englishGenericTopic} recommendations`,
         ],
       };
     } else {
@@ -1245,6 +1354,14 @@ export function planSearchWithRules(input: {
           "butuh aplikasi kasir dan stok",
           "butuh aplikasi custom",
           "butuh otomatisasi stok",
+          "butuh aplikasi inventory untuk toko",
+          "butuh sistem inventory barang",
+          "butuh aplikasi stok barang",
+          "butuh aplikasi inventory barcode",
+          "butuh aplikasi inventory multi cabang",
+          "butuh aplikasi inventory laporan",
+          "butuh aplikasi inventory real time",
+          "butuh aplikasi inventory sederhana",
         ],
         en: [
           "need an inventory app",
@@ -1259,6 +1376,14 @@ export function planSearchWithRules(input: {
           "need a custom business app",
           "need custom app developer",
           "need stock automation",
+          "need inventory app for small business",
+          "need inventory management software",
+          "need stock management app",
+          "need inventory tracking system",
+          "need inventory app with reports",
+          "need multi branch inventory system",
+          "need custom inventory app",
+          "need inventory system for warehouse",
         ],
       };
     } else if (hasWebsiteTopic) {
@@ -1281,6 +1406,9 @@ export function planSearchWithRules(input: {
           "cari jasa landing page",
           "butuh website untuk bisnis",
           "cari jasa pembuatan website",
+          "butuh jasa pembuatan website",
+          "mau dibuatkan website",
+          "butuh website custom",
         ],
         en: [
           "need a website",
@@ -1300,6 +1428,9 @@ export function planSearchWithRules(input: {
           "looking for web designer",
           "need a company profile",
           "need website for my business",
+          "need a custom website",
+          "need website developer",
+          "need a professional website",
         ],
       };
     } else if (hasDeveloperTopic) {
@@ -1315,6 +1446,16 @@ export function planSearchWithRules(input: {
           "butuh dibuatkan aplikasi",
           "butuh frontend developer",
           "cari fullstack developer",
+          "butuh jasa programmer",
+          "cari jasa pembuatan aplikasi",
+          "butuh developer web",
+          "butuh jasa web developer",
+          "cari web developer freelance",
+          "butuh programmer website",
+          "butuh jasa pembuatan web",
+          "cari developer aplikasi",
+          "butuh tim developer",
+          "butuh jasa pembuatan sistem",
         ],
         en: [
           "looking for web developer",
@@ -1327,6 +1468,16 @@ export function planSearchWithRules(input: {
           "need a programmer",
           "frontend developer needed",
           "fullstack developer needed",
+          "need a freelance web developer",
+          "need a website programmer",
+          "looking for a programmer",
+          "need a developer for my website",
+          "need a web developer for my project",
+          "looking for a software developer",
+          "need a full stack developer",
+          "need a frontend developer",
+          "need a backend developer",
+          "hire a web developer",
         ],
       };
     } else if (genericTopic) {
@@ -1340,6 +1491,18 @@ export function planSearchWithRules(input: {
           `butuh dibuatkan ${genericTopic}`,
           `butuh bantuan ${genericTopic}`,
           `mencari ${genericTopic}`,
+          `butuh ${genericTopic} custom`,
+          `cari pembuat ${genericTopic}`,
+          `butuh ${genericTopic} untuk bisnis`,
+          `butuh jasa pembuatan ${genericTopic}`,
+          `cari jasa pembuatan ${genericTopic}`,
+          `butuh ${genericTopic} profesional`,
+          `butuh vendor ${genericTopic}`,
+          `cari penyedia ${genericTopic}`,
+          `butuh ${genericTopic} untuk usaha`,
+          `butuh ${genericTopic} untuk toko`,
+          `ingin ${genericTopic}`,
+          `butuh konsultasi ${genericTopic}`,
         ],
         en: [
           `need ${englishGenericTopic}`,
@@ -1350,6 +1513,18 @@ export function planSearchWithRules(input: {
           `recommendation for ${englishGenericTopic}`,
           `anyone know ${englishGenericTopic}`,
           `who can help with ${englishGenericTopic}`,
+          `need ${englishGenericTopic} services`,
+          `need custom ${englishGenericTopic}`,
+          `looking for ${englishGenericTopic} services`,
+          `need help with ${englishGenericTopic}`,
+          `need ${englishGenericTopic} for business`,
+          `need ${englishGenericTopic} for my business`,
+          `looking for ${englishGenericTopic} provider`,
+          `need a professional ${englishGenericTopic}`,
+          `need ${englishGenericTopic} expert`,
+          `need ${englishGenericTopic} company`,
+          `need ${englishGenericTopic} for my shop`,
+          `want ${englishGenericTopic}`,
         ],
       };
     } else {
@@ -1487,7 +1662,7 @@ export function normalizeRawSearchPlan(
         criteriaRaw.include_keywords.filter(
           (item): item is string => typeof item === "string",
         ),
-        16,
+        24,
       )
     : [];
   const excludeKeywords = Array.isArray(criteriaRaw.exclude_keywords)
@@ -1495,7 +1670,7 @@ export function normalizeRawSearchPlan(
         criteriaRaw.exclude_keywords.filter(
           (item): item is string => typeof item === "string",
         ),
-        12,
+        16,
       )
     : [];
   const relevantOnly = criteriaRaw.relevant_only === true;
@@ -1714,7 +1889,7 @@ export function balancePlanCriteriaLanguages(
   plan: SearchPlan,
   rulesPlan: SearchPlan,
 ): SearchPlan {
-  const max = 16;
+  const max = 24;
   const current = plan.criteria.includeKeywords;
   if (current.length === 0) return plan;
   const hasIndonesian = current.some(hasIndonesianQuery);

@@ -44,7 +44,11 @@ export type ConnectorSearchInput = {
 };
 
 export type ConnectorDiagnostic = {
-  code: "malformed_record" | "duplicate_record" | "unsupported_filter";
+  code:
+    | "malformed_record"
+    | "duplicate_record"
+    | "unsupported_filter"
+    | "partial_result";
   /** Safe diagnostic message; never contains raw provider payloads or secrets. */
   message: string;
   index?: number;

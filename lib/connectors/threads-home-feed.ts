@@ -413,7 +413,9 @@ export class ThreadsHomeFeedConnector extends AuthorizedDataConnector {
   readonly capabilities: ConnectorCapabilities = {
     multiKeyword: true,
     dateFilters: true,
-    pagination: false,
+    // Snapshot offset pagination: each request refetches the current home
+    // snapshot and slices it locally. There is no server-side deep cursor.
+    pagination: true,
     requiresAccount: true,
     isLive: true,
     testData: false,
@@ -492,6 +494,26 @@ export class ThreadsHomeFeedConnector extends AuthorizedDataConnector {
     }
     if (input.language !== undefined && !isSearchPostLanguage(input.language)) {
       throw new ConnectorError("invalid_request", "Language filter is invalid.");
+    }
+    let cursorOffset = 0;
+    if (input.cursor !== undefined) {
+      if (
+        typeof input.cursor !== "string" ||
+        !/^\d+$/.test(input.cursor.trim()) ||
+        !Number.isSafeInteger(Number(input.cursor.trim()))
+      ) {
+        throw new ConnectorError(
+          "invalid_request",
+          "Search pagination is invalid.",
+        );
+      }
+      cursorOffset = Number(input.cursor.trim());
+      if (cursorOffset < 0 || cursorOffset >= MAX_SEARCH_CANDIDATE_LIMIT) {
+        throw new ConnectorError(
+          "invalid_request",
+          "Search pagination is out of range.",
+        );
+      }
     }
 
     const deadlineAt =
@@ -595,19 +617,31 @@ export class ThreadsHomeFeedConnector extends AuthorizedDataConnector {
         message: `Merged ${deduped.duplicates} duplicate record${deduped.duplicates === 1 ? "" : "s"}.`,
       });
     }
-    const posts = deduped.posts.slice(0, input.limit);
-    const hasMore = deduped.posts.length > posts.length;
+    // No true server-side deep pagination is available from the HTML snapshot,
+    // so each page is a bounded offset slice of the freshly loaded snapshot.
+    const posts = deduped.posts.slice(cursorOffset, cursorOffset + input.limit);
+    const hasMore = deduped.posts.length > cursorOffset + posts.length;
+    const nextCursor = hasMore
+      ? String(cursorOffset + posts.length)
+      : undefined;
+    const notes: string[] = [];
+    if (cursorOffset > 0) {
+      notes.push(
+        "Home-feed pagination uses the current home-feed snapshot; newer posts may shift page boundaries.",
+      );
+    }
+    if (posts.length === 0) {
+      notes.push("No fresh posts were found in the Threads home feed.");
+    }
     return {
       posts,
       hasMore,
+      ...(nextCursor !== undefined ? { nextCursor } : {}),
       diagnostics:
         normalized.diagnostics.length > 0
           ? normalized.diagnostics.slice(0, 20)
           : undefined,
-      note:
-        posts.length === 0
-          ? "No fresh posts were found in the Threads home feed."
-          : undefined,
+      note: notes.length > 0 ? notes.join(" ") : undefined,
     };
   }
 }

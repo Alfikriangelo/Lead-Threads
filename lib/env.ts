@@ -187,7 +187,7 @@ function readPositiveInt(name: string, fallback: number, min: number, max: numbe
   return Math.min(max, Math.max(min, parsed));
 }
 
-export const DEFAULT_SEARCH_MAX_KEYWORDS = 10;
+export const DEFAULT_SEARCH_MAX_KEYWORDS = 20;
 export const DEFAULT_SEARCH_MAX_RESULTS = 50;
 /** Hard upper bound for a single connector candidate pool fetch. */
 export const MAX_SEARCH_CANDIDATE_LIMIT = 300;

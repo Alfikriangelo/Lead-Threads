@@ -578,6 +578,8 @@ export type SearchResultItem = {
   analysisStatus?: AnalysisStatus;
   /** Number of worker attempts made to analyze this post for the search. */
   analysisAttempts?: number;
+  /** True when the post was queued past the initial AI priority cap. */
+  analysisDeferred?: boolean;
   /** Lease expiry for a running analysis; expired leases can be reclaimed. */
   analysisLeaseExpiresAt?: string | null;
   leadId: string | null;

@@ -254,6 +254,62 @@ describe("DemoStore ownership isolation", () => {
     assert.ok(await store.getAnalysis("res-a", analysisA.id));
   });
 
+  it("keeps deferred pending results unseen until analysis marks them seen", async () => {
+    const store = new DemoStore();
+    const prioritized = await store.upsertPost(
+      postInput("deferred-a", "deferred-1"),
+    );
+    const deferred = await store.upsertPost(
+      postInput("deferred-a", "deferred-2"),
+    );
+    const history = await store.createSearchHistory({
+      userId: "deferred-a",
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 20, analyze: true },
+      status: "queued",
+      resultCount: 2,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: null,
+    });
+    await store.setSearchHistoryResults("deferred-a", history.id, [
+      {
+        postId: prioritized.id,
+        analysisStatus: "pending",
+        analysisDeferred: false,
+        seen: true,
+      },
+      {
+        postId: deferred.id,
+        analysisStatus: "pending",
+        analysisDeferred: true,
+        seen: false,
+      },
+    ]);
+
+    const results = await store.getSearchHistoryResults(
+      "deferred-a",
+      history.id,
+    );
+    assert.equal(results[0].analysisDeferred, false);
+    assert.equal(results[1].analysisDeferred, true);
+    const seenBefore = await store.findSeenExternalPostIds(
+      "deferred-a",
+      "demo",
+      ["deferred-1", "deferred-2"],
+    );
+    assert.deepEqual([...seenBefore], ["deferred-1"]);
+
+    await store.markPostsSeen("deferred-a", [deferred.id]);
+    const seenAfter = await store.findSeenExternalPostIds(
+      "deferred-a",
+      "demo",
+      ["deferred-1", "deferred-2"],
+    );
+    assert.deepEqual([...seenAfter].sort(), ["deferred-1", "deferred-2"]);
+  });
+
   it("returns search results newest published first and undated last", async () => {
     const store = new DemoStore();
     const older = await store.upsertPost(

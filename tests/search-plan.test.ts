@@ -328,6 +328,66 @@ describe("goal search planner", () => {
     assert.ok(plan.queries.includes("bikinin website"));
   });
 
+  it("supports twenty rotated query variations for website and generic topics", () => {
+    const website = planSearchWithRules({
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 20,
+    });
+    assert.equal(website.queries.length, 20);
+    assert.equal(new Set(website.queries).size, 20);
+    assert.ok(website.queries.some(hasIndonesianQuery));
+    assert.ok(website.queries.some((query) => !hasIndonesianQuery(query)));
+    assert.ok(
+      website.queries.some((query) => /inventory|stok/i.test(query)),
+    );
+
+    const generic = planSearchWithRules({
+      goal: "cari pemilik yang butuh jasa desain",
+      keywords: ["toko kue"],
+      maxQueries: 20,
+    });
+    assert.equal(generic.queries.length, 20);
+    assert.equal(new Set(generic.queries).size, 20);
+    assert.ok(generic.queries.some(hasIndonesianQuery));
+    assert.ok(generic.queries.some((query) => !hasIndonesianQuery(query)));
+
+    const indonesian = planSearchWithRules({
+      goal: "cari pemilik yang butuh jasa desain",
+      keywords: ["toko kue"],
+      maxQueries: 20,
+      language: "id",
+    });
+    assert.equal(indonesian.queries.length, 20);
+    assert.ok(indonesian.queries.every(hasIndonesianQuery));
+
+    const english = planSearchWithRules({
+      goal: "cari pemilik yang butuh jasa desain",
+      keywords: ["toko kue"],
+      maxQueries: 20,
+      language: "en",
+    });
+    assert.equal(english.queries.length, 20);
+    assert.ok(
+      english.queries
+        .slice(1)
+        .every((query) => !hasIndonesianQuery(query)),
+    );
+
+    const rotatedA = planSearchWithRules({
+      goal: "cari pemilik yang butuh jasa desain",
+      keywords: ["toko kue"],
+      maxQueries: 20,
+      rotationSeed: 100,
+    });
+    const rotatedB = planSearchWithRules({
+      goal: "cari pemilik yang butuh jasa desain",
+      keywords: ["toko kue"],
+      maxQueries: 20,
+      rotationSeed: 101,
+    });
+    assert.notDeepEqual(rotatedA.queries, rotatedB.queries);
+  });
+
   it("rotates scheduled query choices deterministically by hour seed", () => {
     const base = {
       goal: "saya ingin mencari customer yang butuh website",
@@ -837,6 +897,66 @@ describe("AI planner with Groq fallback", () => {
     assert.ok(plan.queries.some((query) => !hasIndonesianQuery(query)));
   });
 
+  it("accepts up to twenty AI-planned query variations", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    const queries = [
+      "need a website",
+      "looking for web developer",
+      "need a web app",
+      "website developer needed",
+      "need website for business",
+      "need a landing page",
+      "need a company profile",
+      "need custom web app",
+      "need an inventory app",
+      "need custom inventory software",
+      "bikinin website",
+      "butuh website",
+      "butuh jasa website",
+      "cari jasa website",
+      "butuh dibuatkan website",
+      "butuh landing page",
+      "butuh company profile",
+      "butuh aplikasi inventory",
+      "butuh sistem stok",
+      "butuh aplikasi kasir",
+    ];
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Buyers who need a website.",
+                  queries,
+                  criteria: {
+                    intents: ["needs_service"],
+                    include_keywords: ["website"],
+                    exclude_keywords: [],
+                    relevant_only: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    const plan = await planSearch(
+      {
+        goal: "saya ingin mencari customer yang butuh website",
+        maxQueries: 20,
+      },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(plan.source, "ai");
+    assert.equal(plan.queries.length, 20);
+    assert.equal(new Set(plan.queries).size, 20);
+    assert.ok(plan.queries.some(hasIndonesianQuery));
+    assert.ok(plan.queries.some((query) => !hasIndonesianQuery(query)));
+  });
+
   it("keeps a generic buyer-intent query inside a full ten-query AI plan", async () => {
     process.env.GROQ_API_KEY = "test-key";
     const queries = [
@@ -1234,6 +1354,38 @@ describe("heuristic pre-filter", () => {
       }),
       null,
     );
+    for (const content of [
+      "Butuh aplikasi inventory custom: stok masuk/keluar, stok real-time, SKU, scan barcode, batch PO, multi-user, multi-harga.",
+      "Butuh sistem stok barang untuk toko saya, ada rekomendasi?",
+      "Mau bikin aplikasi kasir dan stok untuk warung, fitur laporan penjualan dan stok menipis.",
+      "Need a custom app for my shop to track stock and suppliers.",
+    ]) {
+      assert.equal(
+        prefilterNonRelevant({ content }),
+        null,
+        `inventory/custom-app buyer should reach AI analysis: ${content}`,
+      );
+    }
+  });
+
+  it("prefilters inventory how-to, provider, and hiring posts locally", () => {
+    const howto = prefilterNonRelevant({
+      content: "Cara bikin barcode di Excel untuk stok barang, gampang banget!",
+    });
+    assert.ok(howto);
+    assert.equal(howto.isRelevant, false);
+
+    const provider = prefilterNonRelevant({
+      content: "Saya jual jasa pembuatan aplikasi kasir custom, DM ya!",
+    });
+    assert.ok(provider);
+    assert.equal(provider.postIntent, "offering_service");
+
+    const hiring = prefilterNonRelevant({
+      content: "Lowongan programmer untuk aplikasi inventory, kirim CV.",
+    });
+    assert.ok(hiring);
+    assert.equal(hiring.postIntent, "hiring");
   });
 
   it("guards provider ads, advice, and discussion posts from buyer results", () => {

@@ -15,6 +15,7 @@ import {
   AuthorizedDataConnector,
   ConnectorError,
   emptyConnectorStatus,
+  type ConnectorCapabilities,
   type ConnectorPost,
   type ConnectorSearchInput,
   type ConnectorSearchResult,
@@ -145,14 +146,7 @@ function connectorPost(
 }
 
 class StubConnector extends AuthorizedDataConnector {
-  readonly capabilities = {
-    multiKeyword: true,
-    dateFilters: true,
-    pagination: false,
-    requiresAccount: true,
-    isLive: true,
-    testData: false,
-  };
+  readonly capabilities: ConnectorCapabilities;
   readonly calls: ConnectorSearchInput[] = [];
 
   constructor(
@@ -160,8 +154,17 @@ class StubConnector extends AuthorizedDataConnector {
     private readonly handler: (
       input: ConnectorSearchInput,
     ) => ConnectorSearchResult | Promise<ConnectorSearchResult>,
+    options: { pagination?: boolean } = {},
   ) {
     super();
+    this.capabilities = {
+      multiKeyword: true,
+      dateFilters: true,
+      pagination: options.pagination ?? false,
+      requiresAccount: true,
+      isLive: true,
+      testData: false,
+    };
   }
 
   isConfigured(): boolean {
@@ -516,6 +519,75 @@ describe("Threads home-feed connector", () => {
     assert.equal(result.hasMore, false);
   });
 
+  it("paginates the home-feed snapshot with bounded numeric offsets", async () => {
+    const connector = new ThreadsHomeFeedConnector({
+      fetchImpl: (async () =>
+        htmlResponse(
+          feedHtml([
+            feedPost(),
+            feedPost({
+              pk: "pk-home-2",
+              code: "HomeCode2",
+              caption: { text: "Need a website for my bakery." },
+              taken_at: Math.floor(
+                Date.parse("2026-12-24T08:00:00.000Z") / 1000,
+              ),
+            }),
+            feedPost({
+              pk: "pk-home-3",
+              code: "HomeCode3",
+              caption: { text: "Butuh sistem stok untuk toko." },
+              taken_at: Math.floor(
+                Date.parse("2026-12-23T08:00:00.000Z") / 1000,
+              ),
+            }),
+          ]),
+        )) as typeof fetch,
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+    });
+    const baseInput: ConnectorSearchInput = {
+      keywords: ["website"],
+      limit: 1,
+      ownerAuthorized: true,
+      cookie: RAW_COOKIE,
+    };
+
+    const first = await connector.search(baseInput);
+    assert.deepEqual(
+      first.posts.map((post) => post.externalPostId),
+      ["pk-home-1"],
+    );
+    assert.equal(first.hasMore, true);
+    assert.equal(first.nextCursor, "1");
+    assert.equal(first.note, undefined);
+
+    const second = await connector.search({ ...baseInput, cursor: "1" });
+    assert.deepEqual(
+      second.posts.map((post) => post.externalPostId),
+      ["pk-home-2"],
+    );
+    assert.equal(second.hasMore, true);
+    assert.equal(second.nextCursor, "2");
+    assert.match(second.note ?? "", /current home-feed snapshot/i);
+
+    const third = await connector.search({ ...baseInput, cursor: "2" });
+    assert.deepEqual(
+      third.posts.map((post) => post.externalPostId),
+      ["pk-home-3"],
+    );
+    assert.equal(third.hasMore, false);
+    assert.equal(third.nextCursor, undefined);
+    assert.match(third.note ?? "", /current home-feed snapshot/i);
+
+    for (const cursor of ["abc", "300"]) {
+      await assert.rejects(
+        connector.search({ ...baseInput, cursor }),
+        (error: unknown) =>
+          error instanceof ConnectorError && error.code === "invalid_request",
+      );
+    }
+  });
+
   it("maps authentication, rate-limit, timeout, and provider failures safely", async () => {
     const baseInput: ConnectorSearchInput = {
       keywords: ["website"],
@@ -642,6 +714,125 @@ describe("Threads home-feed supplemental search", () => {
       outcome.diagnostics.some((item) => item.code === "duplicate_record"),
     );
     assert.equal(outcome.items[2].post.source, "threads_home_feed");
+    await deleteThreadsHomeFeedCookieForUser({
+      userId: ownerUser.id,
+      store,
+    });
+  });
+
+  it("paginates combined public and home results with independent cursors", async () => {
+    await saveThreadsHomeFeedCookieForUser({
+      userId: ownerUser.id,
+      user: ownerUser,
+      cookie: RAW_COOKIE,
+      store,
+    });
+    const publicPosts = [
+      connectorPost("p1", "2026-12-25T10:00:00.000Z"),
+      connectorPost("p2", "2026-12-25T09:40:00.000Z"),
+      connectorPost("p3", "2026-12-25T09:20:00.000Z"),
+      connectorPost("p4", "2026-12-25T09:00:00.000Z"),
+      connectorPost("p5", "2026-12-25T08:50:00.000Z"),
+    ];
+    const homePosts = [
+      connectorPost("h1", "2026-12-25T09:50:00.000Z"),
+      connectorPost("h2", "2026-12-25T09:30:00.000Z"),
+      connectorPost("h3", "2026-12-25T09:10:00.000Z"),
+    ];
+    const paged = (source: SearchSource, posts: ConnectorPost[]) =>
+      new StubConnector(
+        source,
+        (input) => {
+          const offset = input.cursor ? Number(input.cursor) : 0;
+          const slice = posts.slice(offset, offset + input.limit);
+          const next = offset + slice.length;
+          const hasMore = next < posts.length;
+          return {
+            posts: slice,
+            hasMore,
+            ...(hasMore ? { nextCursor: String(next) } : {}),
+          };
+        },
+        { pagination: true },
+      );
+    const publicConnector = paged("ckelepel_threads", publicPosts);
+    const homeConnector = paged("threads_home_feed", homePosts);
+    const base = {
+      keywords: ["website"],
+      source: "ckelepel_threads" as const,
+      limit: 2,
+      analyze: false,
+      dateFrom: "2026-12-01",
+      dateTo: "2026-12-31",
+    };
+    const options = {
+      store,
+      connector: publicConnector,
+      homeFeedConnector: homeConnector,
+    };
+
+    const page1 = await runSearch(
+      ownerUser.id,
+      searchSchema.parse(base),
+      options,
+    );
+    assert.deepEqual(
+      page1.items.map((item) => item.post.externalPostId),
+      ["p1", "h1"],
+    );
+    assert.equal(page1.hasMore, true);
+    assert.ok(page1.nextCursor?.startsWith("ct1."));
+    assert.equal(publicConnector.calls[0].cursor, undefined);
+    assert.equal(homeConnector.calls[0].cursor, undefined);
+
+    const page2 = await runSearch(
+      ownerUser.id,
+      searchSchema.parse({ ...base, cursor: page1.nextCursor }),
+      options,
+    );
+    assert.deepEqual(
+      page2.items.map((item) => item.post.externalPostId),
+      ["p2", "h2"],
+    );
+    assert.equal(publicConnector.calls[1].cursor, "1");
+    assert.equal(homeConnector.calls[1].cursor, "1");
+
+    const page3 = await runSearch(
+      ownerUser.id,
+      searchSchema.parse({ ...base, cursor: page2.nextCursor }),
+      options,
+    );
+    assert.deepEqual(
+      page3.items.map((item) => item.post.externalPostId),
+      ["p3", "h3"],
+    );
+    assert.equal(publicConnector.calls[2].cursor, "2");
+    assert.equal(homeConnector.calls[2].cursor, "2");
+    assert.equal(page3.hasMore, true);
+
+    const page4 = await runSearch(
+      ownerUser.id,
+      searchSchema.parse({ ...base, cursor: page3.nextCursor }),
+      options,
+    );
+    assert.deepEqual(
+      page4.items.map((item) => item.post.externalPostId),
+      ["p4", "p5"],
+    );
+    assert.equal(publicConnector.calls[3].cursor, "3");
+    assert.equal(homeConnector.calls.length, 3);
+    assert.equal(page4.hasMore, false);
+    assert.equal(page4.nextCursor, null);
+
+    await assert.rejects(
+      runSearch(
+        ownerUser.id,
+        searchSchema.parse({ ...base, cursor: "ct1.not-valid!" }),
+        options,
+      ),
+      (error: unknown) =>
+        error instanceof ConnectorError && error.code === "invalid_request",
+    );
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
       store,

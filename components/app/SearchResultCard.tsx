@@ -88,7 +88,11 @@ export default function SearchResultCard({
         ) : analysisStatus === "pending" || analysisStatus === "running" ? (
           <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark">
             <IconRefresh className="h-3 w-3 animate-spin" />
-            {analysisStatus === "running" ? "Analyzing..." : "Queued for AI"}
+            {analysisStatus === "running"
+              ? "Analyzing..."
+              : item.analysisDeferred
+                ? "Queued in background"
+                : "Queued for AI"}
           </span>
         ) : analysisStatus === "failed" ? (
           <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-[#f2c6c1] bg-danger-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-danger">
@@ -161,10 +165,14 @@ export default function SearchResultCard({
               <IconRefresh className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-accent" />
               <span>
                 <span className="font-medium text-ink">
-                  Analyzing this post with AI...{" "}
+                  {item.analysisDeferred
+                    ? "Queued for background AI analysis... "
+                    : "Analyzing this post with AI... "}
                 </span>
-                The post is already saved. This card updates automatically when
-                its analysis completes.
+                The post is already saved.{" "}
+                {item.analysisDeferred
+                  ? "It is past the initial priority batch and will be analyzed automatically in background batches; this card updates when it completes."
+                  : "This card updates automatically when its analysis completes."}
               </span>
             </span>
           ) : analysisStatus === "failed" ? (
@@ -191,9 +199,9 @@ export default function SearchResultCard({
             </span>
           ) : analyze ? (
             <span>
-              This post was not analyzed. AI analysis covers up to{" "}
-              {aiAnalysisCap} posts per search, so posts beyond that limit are
-              shown without analysis.
+              This post is queued for AI analysis. The first {aiAnalysisCap}{" "}
+              prioritized results are processed first and this card updates when
+              its background batch completes.
             </span>
           ) : (
             <span>

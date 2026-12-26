@@ -36,7 +36,7 @@ const WEB_APP =
   /\b(web ?apps?|web application|aplikasi|aplikasi web|sistem|saas|dashboard|booking system|sistem booking|sistem reservasi|sistem pemesanan|sistem informasi|sistem internal|aplikasi internal|member portal|member area|members area|membership area|client portal|portal klien|internal (?:web )?app|inventory (?:system|app)|sistem inventaris|aplikasi inventaris|purchase orders|visit reports|point of sale|aplikasi kasir|sistem kasir|pos|kasir|erp|crm|aplikasi absensi|sistem absensi|booking online)\b/i;
 
 const INVENTORY_APP =
-  /\b(?:inventory(?:\s+(?:management|system|app|application|software))?|inventaris(?:asi)?|inventori|persediaan(?:\s+barang)?|manajemen\s+stok|sistem\s+stok|aplikasi\s+stok|aplikasi\s+inventory|sistem\s+inventory|aplikasi\s+inventaris|sistem\s+inventaris|aplikasi\s+gudang|sistem\s+gudang|stock\s+management|warehouse\s+management|stock\s+opname|stok\s+opname|stock\s+in\s*\/?\s*out|stok\s+masuk\s*\/?\s*keluar|aplikasi\s+kasir|sistem\s+kasir|point\s+of\s+sale|purchase\s+orders?|batch\s+po|sku|barcode|multi[-\s]?user|multi[-\s]?harga|multi[-\s]?price|erp|crm|software\s+custom|aplikasi\s+custom|sistem\s+custom|aplikasi\s+internal|sistem\s+internal|otomatisasi\s+(?:stok|inventory|bisnis|usaha))\b/i;
+  /\b(?:inventory(?:\s+(?:management|system|app|application|software))?|inventaris(?:asi)?|inventori|persediaan(?:\s+barang)?|manajemen\s+stok|sistem\s+stok|aplikasi\s+stok|aplikasi\s+inventory|sistem\s+inventory|aplikasi\s+inventaris|sistem\s+inventaris|aplikasi\s+gudang|sistem\s+gudang|stock\s+management|warehouse\s+management|stock\s+opname|stok\s+opname|stock\s+in\s*\/?\s*out|stok\s+masuk\s*\/?\s*keluar|aplikasi\s+kasir|sistem\s+kasir|point\s+of\s+sale|purchase\s+orders?|batch\s+po|sku|barcode|multi[-\s]?user|multi[-\s]?harga|multi[-\s]?price|erp|crm|software\s+custom|custom\s+(?:software|app|application|system)|aplikasi\s+custom|sistem\s+custom|aplikasi\s+internal|sistem\s+internal|otomatisasi\s+(?:stok|inventory|bisnis|usaha))\b/i;
 
 const INVENTORY_FEATURE_SIGNAL =
   /\b(?:inventory|inventaris|inventori|persediaan|stok|stock|sku|barcode|qr\s*code|purchase\s*order|batch\s*po|po|multi[-\s]?user|multi[-\s]?harga|multi[-\s]?price|multi[-\s]?cabang|multi[-\s]?gudang|gudang|warehouse|stock\s*opname|stok\s*opname|kadaluarsa|kedaluwarsa|expired|supplier|pemasok|laporan|report|kasir|point\s*of\s*sale|invoice|struk|faktur|notifikasi|alert|barang\s*(?:masuk|keluar)|harga\s*grosir|otomatisasi|automation)\b/gi;
@@ -894,8 +894,9 @@ export function prefilterNonRelevant(input: AnalyzeInput): AiAnalysis | null {
   const analysis = analyzeHeuristic(input);
   if (analysis.isRelevant) return null;
 
-  // Clear negative, job, self-promotion, and general-discussion posts are
-  // classified locally. Discussion posts are non-leads by the scoring policy.
+  // Clear negative, job, self-promotion, advice/how-to, and discussion posts
+  // are classified locally without spending provider quota.
+  if (detectNonBuyerGuard(text)) return analysis;
   if (NEGATIVE_NEED.test(text)) return analysis;
   if (JOB_POSTING_PATTERN.test(text)) return analysis;
   if (OFFERING_SERVICE_PATTERN.test(text)) return analysis;
@@ -913,7 +914,14 @@ export function prefilterNonRelevant(input: AnalyzeInput): AiAnalysis | null {
     ECOMMERCE.test(text) ||
     WEB_APP.test(text) ||
     DEVELOPER_TERM.test(text) ||
-    DEVELOPER_NEED.test(text);
+    DEVELOPER_NEED.test(text) ||
+    INVENTORY_APP.test(text) ||
+    inventorySignalCount(text) >= 2 ||
+    (/\b(?:software|app|platform|tools?)\b/i.test(text) &&
+      inventorySignalCount(text) >= 1) ||
+    /\b(?:otomatisasi|automation|custom\s+(?:software|app|application|system)|software\s+custom|aplikasi\s+custom|sistem\s+custom|aplikasi\s+internal|sistem\s+internal)\b/i.test(
+      text,
+    );
   if (!hasBusinessOrWebSignal) return analysis;
 
   // With a business/web signal but no clear request, keep the ambiguous post

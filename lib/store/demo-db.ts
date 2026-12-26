@@ -45,6 +45,7 @@ export type DemoSearchHistoryResultLink = {
   analysisErrorCode: string | null;
   analysisErrorMessage: string | null;
   analysisAttempts: number;
+  analysisDeferred: boolean;
   leaseExpiresAt: string | null;
 };
 
@@ -178,6 +179,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
           Number.isFinite(record.analysisAttempts)
             ? record.analysisAttempts
             : 0,
+        analysisDeferred: record.analysisDeferred === true,
         leaseExpiresAt:
           typeof record.leaseExpiresAt === "string" &&
           record.leaseExpiresAt.length > 0

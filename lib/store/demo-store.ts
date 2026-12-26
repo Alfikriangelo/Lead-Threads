@@ -321,9 +321,12 @@ export class DemoStore implements DataStore {
           analysisErrorCode: normalized.analysisErrorCode ?? null,
           analysisErrorMessage: normalized.analysisErrorMessage ?? null,
           analysisAttempts: normalized.analysisAttempts ?? 0,
+          analysisDeferred: normalized.analysisDeferred === true,
           leaseExpiresAt: null,
         });
-        post.seenInSearchAt = post.seenInSearchAt ?? now();
+        if (normalized.seen !== false) {
+          post.seenInSearchAt = post.seenInSearchAt ?? now();
+        }
         position += 1;
       }
     });
@@ -364,6 +367,7 @@ export class DemoStore implements DataStore {
           analysisErrorCode: link.analysisErrorCode ?? null,
           analysisStatus: status,
           analysisAttempts: link.analysisAttempts ?? 0,
+          analysisDeferred: link.analysisDeferred === true,
           analysisLeaseExpiresAt: link.leaseExpiresAt ?? null,
           leadId: lead?.id ?? null,
         });
@@ -446,6 +450,7 @@ export class DemoStore implements DataStore {
             analysisErrorCode: null,
             analysisStatus: "running",
             analysisAttempts: attempts,
+            analysisDeferred: link.analysisDeferred === true,
             analysisLeaseExpiresAt: leaseExpiresAt,
             leadId: lead?.id ?? null,
           },
@@ -470,6 +475,18 @@ export class DemoStore implements DataStore {
         if (wanted.has(post.externalPostId)) seen.add(post.externalPostId);
       }
       return seen;
+    });
+  }
+
+  async markPostsSeen(userId: string, postIds: string[]): Promise<void> {
+    if (postIds.length === 0) return;
+    await withDemoDb((db) => {
+      const wanted = new Set(postIds);
+      const seenAt = now();
+      for (const post of db.posts) {
+        if (post.userId !== userId || !wanted.has(post.id)) continue;
+        post.seenInSearchAt = post.seenInSearchAt ?? seenAt;
+      }
     });
   }
 

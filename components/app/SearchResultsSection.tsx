@@ -124,6 +124,13 @@ function isRetryableHistory(status: SearchStatus): boolean {
   );
 }
 
+function isLegacyCapSkipped(item: SearchResultItem): boolean {
+  return (
+    itemAnalysisStatus(item) === "skipped" &&
+    item.analysisErrorCode === "ANALYSIS_LIMIT"
+  );
+}
+
 export default function SearchResultsSection({
   initialHistory,
   initialItems,
@@ -192,12 +199,20 @@ export default function SearchResultsSection({
     items.some((item) => {
       const status = itemAnalysisStatus(item);
       return (
-        status === "failed" || status === "pending" || status === "running"
+        status === "failed" ||
+        status === "pending" ||
+        status === "running" ||
+        isLegacyCapSkipped(item)
       );
     });
   const unfinishedCount = items.filter((item) => {
     const status = itemAnalysisStatus(item);
-    return status === "failed" || status === "pending" || status === "running";
+    return (
+      status === "failed" ||
+      status === "pending" ||
+      status === "running" ||
+      isLegacyCapSkipped(item)
+    );
   }).length;
 
   useEffect(() => {

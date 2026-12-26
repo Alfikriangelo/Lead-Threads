@@ -31,7 +31,7 @@ const ANALYSIS_MAX_COMPLETION_TOKENS = 500;
 // tokens before writing the JSON answer. Leave enough headroom so the reply
 // container is not truncated and rejected by Groq's JSON validation.
 const REPLY_MAX_COMPLETION_TOKENS = 800;
-const PLANNER_MAX_COMPLETION_TOKENS = 900;
+const PLANNER_MAX_COMPLETION_TOKENS = 1600;
 
 type ChatMessage = { role: "system" | "user"; content: string };
 
@@ -78,7 +78,7 @@ const replySchema = z.object({ reply: z.string().trim().min(1).max(1200) }).stri
 export const rawSearchPlanSchema = z
   .object({
     summary: z.string().trim().min(3).max(300),
-    queries: z.array(z.string().trim().min(2).max(100)).min(1).max(10),
+    queries: z.array(z.string().trim().min(2).max(100)).min(1).max(20),
     criteria: z
       .object({
         intents: z
@@ -88,12 +88,12 @@ export const rawSearchPlanSchema = z
           .default([]),
         include_keywords: z
           .array(z.string().trim().min(2).max(80))
-          .max(16)
+          .max(24)
           .optional()
           .default([]),
         exclude_keywords: z
           .array(z.string().trim().min(2).max(80))
-          .max(12)
+          .max(16)
           .optional()
           .default([]),
         relevant_only: z.boolean().optional().default(false),
@@ -719,12 +719,12 @@ export async function planSearchWithGroq(
   model: string,
   deps: GroqDeps = {},
 ): Promise<RawSearchPlanOutput> {
-  const maxQueries = Math.max(1, Math.min(10, Math.floor(input.maxQueries)));
+  const maxQueries = Math.max(1, Math.min(20, Math.floor(input.maxQueries)));
   const language = input.language ?? "all";
   const keywords = (input.keywords ?? [])
     .map((keyword) => keyword.trim())
     .filter(Boolean)
-    .slice(0, 10);
+    .slice(0, 20);
   const userPrompt = [
     `Maximum queries: ${maxQueries}`,
     `Target post language: ${

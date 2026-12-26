@@ -416,11 +416,35 @@ describe("search orchestration", () => {
         outcome.items.map((item) => [item.post.externalPostId, item]),
       );
       assert.equal(byId.get("fixed-buyer")?.analysisStatus, "pending");
-      assert.equal(byId.get("fixed-job")?.analysisStatus, "skipped");
-      assert.equal(
-        byId.get("fixed-job")?.analysisErrorCode,
-        "ANALYSIS_LIMIT",
+      assert.equal(byId.get("fixed-buyer")?.analysisDeferred, false);
+      assert.equal(byId.get("fixed-job")?.analysisStatus, "pending");
+      assert.equal(byId.get("fixed-job")?.analysisDeferred, true);
+      assert.equal(byId.get("fixed-job")?.analysisErrorCode, null);
+      assert.match(outcome.note ?? "", /queued for background analysis/);
+
+      const seenBefore = await store.findSeenExternalPostIds(
+        "goal-priority-user",
+        "demo",
+        ["fixed-buyer", "fixed-job"],
       );
+      assert.deepEqual([...seenBefore], ["fixed-buyer"]);
+
+      const summary = await runSearchAnalysis(
+        "goal-priority-user",
+        outcome.history.id,
+        { store },
+      );
+      assert.ok(summary);
+      assert.equal(summary.history.status, "completed");
+      assert.equal(summary.metrics.completed, 2);
+      assert.equal(summary.metrics.skipped, 0);
+      assert.equal(summary.metrics.attempts, 2);
+      const seenAfter = await store.findSeenExternalPostIds(
+        "goal-priority-user",
+        "demo",
+        ["fixed-buyer", "fixed-job"],
+      );
+      assert.deepEqual([...seenAfter].sort(), ["fixed-buyer", "fixed-job"]);
     });
   });
 
@@ -1190,7 +1214,7 @@ describe("search orchestration", () => {
     assert.equal(result.history.completedAt !== null, true);
   });
 
-  it("caps AI analysis per search and marks extra posts as skipped", async () => {
+  it("defers extra posts beyond the analysis cap and drains them in background batches", async () => {
     await withAiEnv({ cap: "1" }, async () => {
       const input = searchSchema.parse({
         keywords: ["web app"],
@@ -1200,9 +1224,11 @@ describe("search orchestration", () => {
       const outcome = await runSearch("search-user-cap", input);
       assert.equal(outcome.items.length, 2);
       assert.equal(outcome.items[0].analysisStatus, "pending");
-      assert.equal(outcome.items[1].analysisStatus, "skipped");
-      assert.equal(outcome.items[1].analysisErrorCode, "ANALYSIS_LIMIT");
-      assert.match(outcome.items[1].analysisError ?? "", /covers up to 1 posts/);
+      assert.equal(outcome.items[0].analysisDeferred, false);
+      assert.equal(outcome.items[1].analysisStatus, "pending");
+      assert.equal(outcome.items[1].analysisDeferred, true);
+      assert.equal(outcome.items[1].analysisErrorCode, null);
+      assert.match(outcome.note ?? "", /queued for background analysis/);
 
       const summary = await runSearchAnalysis(
         "search-user-cap",
@@ -1211,10 +1237,57 @@ describe("search orchestration", () => {
       assert.ok(summary);
       assert.equal(summary.history.status, "completed");
       assert.equal(summary.items[0].analysisStatus, "completed");
-      assert.equal(summary.items[1].analysisStatus, "skipped");
-      assert.equal(summary.metrics.completed, 1);
-      assert.equal(summary.metrics.skipped, 1);
-      assert.equal(summary.metrics.attempts, 1);
+      assert.equal(summary.items[1].analysisStatus, "completed");
+      assert.equal(summary.metrics.completed, 2);
+      assert.equal(summary.metrics.skipped, 0);
+      assert.equal(summary.metrics.attempts, 2);
     });
+  });
+
+  it("retries legacy ANALYSIS_LIMIT skipped rows as pending", async () => {
+    const store = new DemoStore();
+    const post = await store.upsertPost({
+      userId: "legacy-cap-user",
+      source: "demo",
+      externalPostId: "legacy-cap-post",
+      authorIdentifier: "buyer",
+      content: "Need a website for my bakery",
+      permalink: null,
+      publishedAt: "2026-12-25T09:00:00.000Z",
+      retrievedAt: "2026-12-25T09:00:00.000Z",
+    });
+    const history = await store.createSearchHistory({
+      userId: "legacy-cap-user",
+      dataSource: "demo",
+      keyword: "website",
+      parameters: { keywords: ["website"], limit: 10, analyze: true },
+      status: "completed",
+      resultCount: 1,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: "2026-12-25T09:00:00.000Z",
+    });
+    await store.setSearchHistoryResults("legacy-cap-user", history.id, [
+      {
+        postId: post.id,
+        analysisStatus: "skipped",
+        analysisErrorCode: "ANALYSIS_LIMIT",
+        analysisErrorMessage: "AI analysis covers up to 1 posts.",
+        analysisAttempts: 0,
+      },
+    ]);
+
+    const retry = await requestSearchAnalysisRetry(
+      "legacy-cap-user",
+      history.id,
+    );
+    assert.equal(retry.eligible, 1);
+    assert.equal(retry.queued, true);
+    const reset = await store.getSearchHistoryResults(
+      "legacy-cap-user",
+      history.id,
+    );
+    assert.equal(reset[0].analysisStatus, "pending");
+    assert.equal(reset[0].analysisErrorCode, null);
   });
 });

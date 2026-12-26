@@ -681,17 +681,76 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     // Strict matching protects precision, but when strict results are too few
     // to fill the requested page, fall back to the package's looser matcher
     // and merge both batches before dedupe/filtering. AI relevance filtering
-    // still runs afterwards in the search service.
-    const strictRaw = await invokeSearch(true);
-    const strictNormalized = normalizeCkelepelResults(strictRaw, retrievedAt);
-    const diagnostics = [...strictNormalized.diagnostics];
-    const strictFilteredCount = filterPosts(strictNormalized.posts).length;
-    const combinedPosts = [...strictNormalized.posts];
-    if (strictFilteredCount < cursorOffset + input.limit) {
-      const looseRaw = await invokeSearch(false);
-      const looseNormalized = normalizeCkelepelResults(looseRaw, retrievedAt);
-      diagnostics.push(...looseNormalized.diagnostics);
-      combinedPosts.push(...looseNormalized.posts);
+    // still runs afterwards in the search service. Both stages share the same
+    // deadline, and a loose-stage failure never discards strict results.
+    const diagnostics: ConnectorDiagnostic[] = [];
+    const notes: string[] = [];
+    let combinedPosts: ConnectorPost[] = [];
+    let strictNormalized: NormalizeResult | null = null;
+    try {
+      const strictRaw = await invokeSearch(true);
+      strictNormalized = normalizeCkelepelResults(strictRaw, retrievedAt);
+      diagnostics.push(...strictNormalized.diagnostics);
+      combinedPosts = [...strictNormalized.posts];
+    } catch (strictError) {
+      // If strict matching fails before the shared deadline, try the looser
+      // matcher once so a transient strict failure can still return results.
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) throw strictError;
+      try {
+        const looseRaw = await invokeSearch(false);
+        const looseNormalized = normalizeCkelepelResults(
+          looseRaw,
+          retrievedAt,
+        );
+        diagnostics.push(...looseNormalized.diagnostics);
+        diagnostics.push({
+          code: "partial_result",
+          message:
+            "Strict matching was unavailable; showing broader matches instead.",
+        });
+        notes.push(
+          "Strict matching was unavailable; showing broader matches instead.",
+        );
+        combinedPosts = [...looseNormalized.posts];
+      } catch {
+        throw strictError;
+      }
+    }
+    if (strictNormalized) {
+      const strictFilteredCount = filterPosts(strictNormalized.posts).length;
+      if (strictFilteredCount < cursorOffset + input.limit) {
+        const remainingMs = deadlineAt - Date.now();
+        if (remainingMs <= 0) {
+          diagnostics.push({
+            code: "partial_result",
+            message:
+              "Broader matching ran out of time; showing strict matches only.",
+          });
+          notes.push(
+            "Broader matching ran out of time; showing strict matches only.",
+          );
+        } else {
+          try {
+            const looseRaw = await invokeSearch(false);
+            const looseNormalized = normalizeCkelepelResults(
+              looseRaw,
+              retrievedAt,
+            );
+            diagnostics.push(...looseNormalized.diagnostics);
+            combinedPosts.push(...looseNormalized.posts);
+          } catch (looseError) {
+            const timedOut =
+              looseError instanceof ConnectorError &&
+              looseError.code === "timeout";
+            const message = timedOut
+              ? "Broader matching ran out of time; showing strict matches only."
+              : "Broader matching was unavailable; showing strict matches only.";
+            diagnostics.push({ code: "partial_result", message });
+            notes.push(message);
+          }
+        }
+      }
     }
 
     const deduped = dedupeConnectorPosts(combinedPosts);
@@ -712,6 +771,15 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
       cursorOffset + input.limit,
     );
     const hasMore = languageFiltered.length > cursorOffset + posts.length;
+    if (posts.length === 0) {
+      notes.push(
+        hasLanguageFilter
+          ? "No matching posts were found in the selected language. Try another language or broader keywords."
+          : hasDateFilter
+            ? "No matching posts were found in the selected date range. Try a wider range or broader keywords."
+            : "No matching posts were found. Try broader keywords.",
+      );
+    }
     return {
       posts,
       hasMore,
@@ -719,14 +787,7 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
         ? { nextCursor: String(cursorOffset + posts.length) }
         : {}),
       diagnostics: diagnostics.length > 0 ? diagnostics.slice(0, 20) : undefined,
-      note:
-        posts.length === 0
-          ? hasLanguageFilter
-            ? "No matching posts were found in the selected language. Try another language or broader keywords."
-            : hasDateFilter
-              ? "No matching posts were found in the selected date range. Try a wider range or broader keywords."
-              : "No matching posts were found. Try broader keywords."
-          : undefined,
+      note: notes.length > 0 ? notes.join(" ") : undefined,
     };
   }
 }

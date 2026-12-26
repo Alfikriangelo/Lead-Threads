@@ -32,6 +32,7 @@ import {
   type SearchStatus,
 } from "@/lib/domain";
 import {
+  MAX_SEARCH_CANDIDATE_LIMIT,
   getAiAnalysisCapPerSearch,
   getAiRequestTimeoutMs,
   getSearchCandidateLimit,
@@ -180,13 +181,14 @@ function applyAnalysisFilters(
 }
 
 /**
- * Ranks fresh candidate posts so the limited AI analysis budget is spent on
- * the most promising posts first instead of merely the first N returned.
+ * Ranks fresh candidate posts so the limited AI priority window is spent on
+ * the most promising posts first while the rest stay queued for background
+ * batches instead of being permanently skipped.
  */
-function prioritizePostsForAnalysis(
+function rankPostsForAnalysis(
   posts: ConnectorPost[],
   parameters: SearchParameters,
-): Set<number> {
+): number[] {
   const include = (parameters.plan?.criteria.includeKeywords ?? []).map(
     (keyword) => keyword.toLowerCase(),
   );
@@ -236,8 +238,7 @@ function prioritizePostsForAnalysis(
     return { index, score };
   });
   scored.sort((a, b) => b.score - a.score || a.index - b.index);
-  const cap = getAiAnalysisCapPerSearch();
-  return new Set(scored.slice(0, cap).map((entry) => entry.index));
+  return scored.map((entry) => entry.index);
 }
 
 function parseNumericCursor(cursor: string | undefined): number | null {
@@ -246,6 +247,164 @@ function parseNumericCursor(cursor: string | undefined): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const parsed = Number(trimmed);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+const COMBINED_CURSOR_PREFIX = "ct1.";
+
+type SplitCursors = {
+  publicCursor: string | null | undefined;
+  homeCursor: string | null | undefined;
+};
+
+type CombinedCursorContext = {
+  publicResult: ConnectorSearchResult | null;
+  homeResult: ConnectorSearchResult | null;
+  publicCursor: string | null | undefined;
+  homeCursor: string | null | undefined;
+  publicExhausted: boolean;
+  homeExhausted: boolean;
+  publicFailed: boolean;
+  homeFailed: boolean;
+};
+
+function invalidPaginationError(message = "Search pagination is invalid."): never {
+  throw new ConnectorError("invalid_request", message);
+}
+
+function validateCursorValue(
+  value: unknown,
+  fieldName: "p" | "h",
+): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") {
+    invalidPaginationError();
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(Number(trimmed))) {
+    void fieldName;
+    invalidPaginationError();
+  }
+  const parsed = Number(trimmed);
+  if (parsed < 0 || parsed >= MAX_SEARCH_CANDIDATE_LIMIT) {
+    invalidPaginationError("Search pagination is out of range.");
+  }
+  return trimmed;
+}
+
+/**
+ * Combined live search carries independent public and home-feed offsets in a
+ * single opaque cursor. A missing field starts that source from offset 0, and
+ * null means that source is exhausted for this paging session.
+ */
+function parseCombinedCursor(cursor: string | undefined): SplitCursors {
+  if (cursor === undefined) {
+    return { publicCursor: undefined, homeCursor: undefined };
+  }
+  const trimmed = cursor.trim();
+  if (!trimmed) invalidPaginationError();
+  if (!trimmed.startsWith(COMBINED_CURSOR_PREFIX)) {
+    if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(Number(trimmed))) {
+      invalidPaginationError();
+    }
+    const parsed = Number(trimmed);
+    if (parsed < 0 || parsed >= MAX_SEARCH_CANDIDATE_LIMIT) {
+      invalidPaginationError("Search pagination is out of range.");
+    }
+    // Legacy numeric cursors advanced both sources by the same offset.
+    return { publicCursor: String(parsed), homeCursor: String(parsed) };
+  }
+  const encoded = trimmed.slice(COMBINED_CURSOR_PREFIX.length);
+  if (!encoded || !/^[A-Za-z0-9_-]+$/.test(encoded)) {
+    invalidPaginationError();
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  } catch {
+    invalidPaginationError();
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    invalidPaginationError();
+  }
+  const record = payload as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (
+    keys.length === 0 ||
+    keys.some((key) => key !== "p" && key !== "h") ||
+    ("p" in record && "h" in record && record.p === null && record.h === null)
+  ) {
+    invalidPaginationError();
+  }
+  const publicCursor =
+    "p" in record ? validateCursorValue(record.p, "p") : undefined;
+  const homeCursor =
+    "h" in record ? validateCursorValue(record.h, "h") : undefined;
+  return { publicCursor, homeCursor };
+}
+
+function encodeCombinedCursor(
+  publicCursor: string | null | undefined,
+  homeCursor: string | null | undefined,
+): string | null {
+  const payload: { p?: string | null; h?: string | null } = {};
+  if (publicCursor !== undefined) payload.p = publicCursor;
+  if (homeCursor !== undefined) payload.h = homeCursor;
+  if (Object.keys(payload).length === 0) return null;
+  if (payload.p === null && payload.h === null) return null;
+  return `${COMBINED_CURSOR_PREFIX}${Buffer.from(
+    JSON.stringify(payload),
+    "utf8",
+  ).toString("base64url")}`;
+}
+
+function resolveCombinedSidePagination(options: {
+  result: ConnectorSearchResult | null;
+  supportsPagination: boolean;
+  priorCursor: string | null | undefined;
+  exhausted: boolean;
+  failed: boolean;
+  consumedPosts: ConnectorPost[];
+  candidateLimit: number;
+}): { nextCursor: string | null | undefined; hasMore: boolean } {
+  const {
+    result,
+    supportsPagination,
+    priorCursor,
+    exhausted,
+    failed,
+    consumedPosts,
+    candidateLimit,
+  } = options;
+  if (exhausted) return { nextCursor: null, hasMore: false };
+  if (failed || !result) {
+    // Preserve the prior offset when this side failed so a later page can
+    // retry it without disturbing the other source's progress.
+    return {
+      nextCursor: priorCursor === null ? null : priorCursor,
+      hasMore: priorCursor !== null,
+    };
+  }
+  if (!supportsPagination) {
+    return { nextCursor: null, hasMore: result.hasMore };
+  }
+  if (consumedPosts.length === 0) {
+    if (result.posts.length === 0) {
+      const next = result.hasMore ? (result.nextCursor ?? null) : null;
+      return { nextCursor: next, hasMore: next !== null };
+    }
+    // Nothing from this side was consumed on this page (for example the
+    // requested limit was filled by the other source). Keep the same offset
+    // so these posts are not skipped on the next page.
+    return { nextCursor: priorCursor, hasMore: true };
+  }
+  const next = resolveNextCursor({
+    connectorResult: result,
+    supportsPagination: true,
+    inputCursor: priorCursor ?? undefined,
+    sourcePosts: consumedPosts,
+    candidateLimit,
+  });
+  return { nextCursor: next, hasMore: next !== null };
 }
 
 function resolveNextCursor(options: {
@@ -309,12 +468,17 @@ function resolveNextCursor(options: {
 }
 
 function toResultInput(item: SearchResultItem): SearchHistoryResultInput {
+  const analysisStatus = effectiveAnalysisStatus(item);
+  const deferredPending =
+    item.analysisDeferred === true && analysisStatus === "pending";
   return {
     postId: item.post.id,
-    analysisStatus: effectiveAnalysisStatus(item),
+    analysisStatus,
     analysisErrorCode: item.analysisErrorCode ?? null,
     analysisErrorMessage: item.analysisError ?? null,
     analysisAttempts: item.analysisAttempts ?? 0,
+    analysisDeferred: item.analysisDeferred === true,
+    seen: !deferredPending,
   };
 }
 
@@ -342,7 +506,9 @@ async function resetRetryableResults(
     const status = effectiveAnalysisStatus(item);
     const lease = item.analysisLeaseExpiresAt;
     const staleRunning = status === "running" && (!lease || lease <= nowIso);
-    if (status === "failed" || staleRunning) {
+    const legacyCapSkip =
+      status === "skipped" && item.analysisErrorCode === "ANALYSIS_LIMIT";
+    if (status === "failed" || staleRunning || legacyCapSkip) {
       await store.updateSearchResultStatus(userId, historyId, item.post.id, {
         analysisStatus: "pending",
         analysisErrorCode: null,
@@ -388,6 +554,7 @@ async function processClaimedItem(
         analysisAttempts: attempts,
         leaseExpiresAt: null,
       });
+      await store.markPostsSeen(userId, [post.id]);
       return false;
     }
 
@@ -422,6 +589,7 @@ async function processClaimedItem(
           analysisAttempts: attempts,
           leaseExpiresAt: null,
         });
+        await store.markPostsSeen(userId, [post.id]);
         recordMetric("analysis_prefilter_local_total");
         recordMetric("analysis_completed_total");
         return false;
@@ -457,6 +625,7 @@ async function processClaimedItem(
       analysisAttempts: attempts,
       leaseExpiresAt: null,
     });
+    await store.markPostsSeen(userId, [post.id]);
     recordMetric("analysis_completed_total");
     return false;
   } catch (error) {
@@ -625,6 +794,7 @@ export async function processSearchAnalysisBatch(
 
   const current = await store.getSearchHistoryResults(userId, historyId);
   let reconciled = false;
+  const reconciledPostIds: string[] = [];
   for (const item of current) {
     if (item.analysis && effectiveAnalysisStatus(item) !== "completed") {
       await store.updateSearchResultStatus(userId, historyId, item.post.id, {
@@ -634,8 +804,12 @@ export async function processSearchAnalysisBatch(
         analysisAttempts: item.analysisAttempts ?? 0,
         leaseExpiresAt: null,
       });
+      reconciledPostIds.push(item.post.id);
       reconciled = true;
     }
+  }
+  if (reconciledPostIds.length > 0) {
+    await store.markPostsSeen(userId, reconciledPostIds);
   }
   const initial = reconciled
     ? await store.getSearchHistoryResults(userId, historyId)
@@ -925,6 +1099,12 @@ export async function requestSearchAnalysisRetry(
     if (item.analysis) return false;
     const status = effectiveAnalysisStatus(item);
     if (status === "pending" || status === "failed") return true;
+    if (
+      status === "skipped" &&
+      item.analysisErrorCode === "ANALYSIS_LIMIT"
+    ) {
+      return true;
+    }
     if (status === "running") {
       return (
         !item.analysisLeaseExpiresAt || item.analysisLeaseExpiresAt <= nowIso
@@ -1173,6 +1353,7 @@ export async function runSearch(
     posts: SourceTaggedPost[];
   };
   let connectorResult: SourceTaggedResult;
+  let combinedCursorContext: CombinedCursorContext | null = null;
   try {
     if (
       options.deadlineAt !== undefined &&
@@ -1194,23 +1375,35 @@ export async function runSearch(
     };
     if (isLiveThreadsSource && homeFeedConnector && homeFeedCookie) {
       // Combined live Threads search: public Threads search and the owner's
-      // home feed run together and merge per-post origin sources.
+      // home feed run together and merge per-post origin sources. Each source
+      // keeps its own pagination cursor inside one opaque combined cursor.
+      const splitCursors = parseCombinedCursor(input.cursor);
+      const publicExhausted = splitCursors.publicCursor === null;
+      const homeExhausted = splitCursors.homeCursor === null;
       const [publicSettled, homeSettled] = await Promise.allSettled([
-        connector.search({
-          ...baseInput,
-          cookie: homeFeedCookie,
-        }),
-        homeFeedConnector.search({
-          ...baseInput,
-          cookie: homeFeedCookie,
-          ownerAuthorized: true,
-        }),
+        publicExhausted
+          ? Promise.resolve<ConnectorSearchResult | null>(null)
+          : connector.search({
+              ...baseInput,
+              cursor: splitCursors.publicCursor ?? undefined,
+              cookie: homeFeedCookie,
+            }),
+        homeExhausted
+          ? Promise.resolve<ConnectorSearchResult | null>(null)
+          : homeFeedConnector.search({
+              ...baseInput,
+              cursor: splitCursors.homeCursor ?? undefined,
+              cookie: homeFeedCookie,
+              ownerAuthorized: true,
+            }),
       ]);
       const publicResult =
         publicSettled.status === "fulfilled" ? publicSettled.value : null;
       const homeResult =
         homeSettled.status === "fulfilled" ? homeSettled.value : null;
-      if (!publicResult && !homeResult) {
+      const publicFailed = !publicExhausted && !publicResult;
+      const homeFailed = !homeExhausted && !homeResult;
+      if (publicFailed && homeFailed) {
         throw homeSettled.status === "rejected"
           ? homeSettled.reason
           : publicSettled.status === "rejected"
@@ -1220,10 +1413,20 @@ export async function runSearch(
                 "The search could not be completed.",
               );
       }
+      combinedCursorContext = {
+        publicResult,
+        homeResult,
+        publicCursor: splitCursors.publicCursor,
+        homeCursor: splitCursors.homeCursor,
+        publicExhausted,
+        homeExhausted,
+        publicFailed,
+        homeFailed,
+      };
 
       const notes: string[] = [];
       const diagnostics: ConnectorDiagnostic[] = [];
-      if (!publicResult) {
+      if (publicFailed) {
         notes.push(
           `Public Threads search was unavailable: ${errorMessage(
             publicSettled.status === "rejected"
@@ -1232,18 +1435,18 @@ export async function runSearch(
             "The public search could not be completed.",
           )}`,
         );
-      } else {
+      } else if (publicResult) {
         if (publicResult.note) notes.push(publicResult.note);
         diagnostics.push(...(publicResult.diagnostics ?? []));
       }
-      if (!homeResult) {
+      if (homeFailed) {
         notes.push(
           `Home-feed posts were skipped: ${errorMessage(
             homeSettled.status === "rejected" ? homeSettled.reason : null,
             "The home feed could not be loaded.",
           )}`,
         );
-      } else {
+      } else if (homeResult) {
         if (homeResult.note) notes.push(homeResult.note);
         diagnostics.push(...(homeResult.diagnostics ?? []));
       }
@@ -1374,26 +1577,73 @@ export async function runSearch(
       partitionSuppressedPosts(freshSourcePosts, learningProfile?.preferences);
     const skippedSuppressedCount = suppressedSourcePosts.length;
     const sourcePosts = allowedSourcePosts.slice(0, input.limit);
-    const nextCursor = resolveNextCursor({
-      connectorResult,
-      supportsPagination: connector.capabilities.pagination,
-      inputCursor: input.cursor,
-      sourcePosts,
-      candidateLimit,
-    });
-    // Fresh allowed candidates beyond the requested limit, unconsumed
-    // candidates in the fetched pool, or more raw candidates from the
-    // connector mean the user can load another page.
-    const hasMore =
-      allowedSourcePosts.length > input.limit ||
-      connectorResult.hasMore ||
-      nextCursor !== null;
+    let nextCursor: string | null;
+    let hasMore: boolean;
+    if (combinedCursorContext) {
+      const ctx = combinedCursorContext;
+      // A post is consumed for its source when it was displayed or filtered
+      // out as already seen/suppressed. Fresh candidates beyond the requested
+      // limit stay unconsumed so the next page does not skip them.
+      const consumedIds = new Set<string>([
+        ...sourcePosts.map((post) => post.externalPostId),
+        ...previouslySeen,
+        ...suppressedSourcePosts.map((post) => post.externalPostId),
+      ]);
+      const publicConsumed = (ctx.publicResult?.posts ?? []).filter((post) =>
+        consumedIds.has(post.externalPostId),
+      );
+      const homeConsumed = (ctx.homeResult?.posts ?? []).filter((post) =>
+        consumedIds.has(post.externalPostId),
+      );
+      const publicSide = resolveCombinedSidePagination({
+        result: ctx.publicResult,
+        supportsPagination: connector.capabilities.pagination,
+        priorCursor: ctx.publicCursor,
+        exhausted: ctx.publicExhausted,
+        failed: ctx.publicFailed,
+        consumedPosts: publicConsumed,
+        candidateLimit,
+      });
+      const homeSide = resolveCombinedSidePagination({
+        result: ctx.homeResult,
+        supportsPagination: homeFeedConnector?.capabilities.pagination ?? false,
+        priorCursor: ctx.homeCursor,
+        exhausted: ctx.homeExhausted,
+        failed: ctx.homeFailed,
+        consumedPosts: homeConsumed,
+        candidateLimit,
+      });
+      nextCursor = encodeCombinedCursor(
+        publicSide.nextCursor,
+        homeSide.nextCursor,
+      );
+      hasMore =
+        allowedSourcePosts.length > input.limit ||
+        publicSide.hasMore ||
+        homeSide.hasMore;
+    } else {
+      nextCursor = resolveNextCursor({
+        connectorResult,
+        supportsPagination: connector.capabilities.pagination,
+        inputCursor: input.cursor,
+        sourcePosts,
+        candidateLimit,
+      });
+      // Fresh allowed candidates beyond the requested limit, unconsumed
+      // candidates in the fetched pool, or more raw candidates from the
+      // connector mean the user can load another page.
+      hasMore =
+        allowedSourcePosts.length > input.limit ||
+        connectorResult.hasMore ||
+        nextCursor !== null;
+    }
     parameters.nextCursor = nextCursor;
     const retrievedFallback = new Date().toISOString();
     const analysisCap = getAiAnalysisCapPerSearch();
-    const prioritizedForAnalysis: Set<number> = input.analyze
-      ? prioritizePostsForAnalysis(sourcePosts, parameters)
-      : new Set<number>();
+    const rankedForAnalysis = input.analyze
+      ? rankPostsForAnalysis(sourcePosts, parameters)
+      : [];
+    const prioritizedForAnalysis = new Set(rankedForAnalysis.slice(0, analysisCap));
     const entries: SearchResultItem[] = [];
     let queuedCount = 0;
 
@@ -1434,16 +1684,6 @@ export async function runSearch(
           analysisAttempts: 0,
           leadId: null,
         });
-      } else if (!prioritizedForAnalysis.has(index)) {
-        entries.push({
-          post: savedPost,
-          analysis: null,
-          analysisError: `AI analysis covers up to ${analysisCap} posts per search.`,
-          analysisErrorCode: "ANALYSIS_LIMIT",
-          analysisStatus: "skipped",
-          analysisAttempts: 0,
-          leadId: null,
-        });
       } else {
         queuedCount += 1;
         entries.push({
@@ -1453,6 +1693,7 @@ export async function runSearch(
           analysisErrorCode: null,
           analysisStatus: "pending",
           analysisAttempts: 0,
+          analysisDeferred: !prioritizedForAnalysis.has(index),
           leadId: null,
         });
       }
@@ -1495,8 +1736,11 @@ export async function runSearch(
       }
     }
     if (input.analyze && sourcePosts.length > analysisCap) {
+      const remaining = sourcePosts.length - analysisCap;
       appendNote(
-        `AI analysis was limited to the top ${analysisCap} prioritized results.`,
+        `AI analysis prioritizes the top ${analysisCap} results first; ${remaining} more ${
+          remaining === 1 ? "post stays" : "posts stay"
+        } queued for background analysis.`,
       );
     }
 
@@ -1533,6 +1777,29 @@ export async function runSearch(
         ? filterSearchResultsByCriteria(entries, parameters.plan.criteria)
         : entries;
     const items = withLeads(visibleEntries);
+    const rankByExternalId = new Map<string, number>();
+    rankedForAnalysis.forEach((sourceIndex, rank) => {
+      const sourcePost = sourcePosts[sourceIndex];
+      if (sourcePost) {
+        rankByExternalId.set(sourcePost.externalPostId, rank);
+      }
+    });
+    const prioritizedItems: SearchResultItem[] = [];
+    const otherItems: SearchResultItem[] = [];
+    for (const item of items) {
+      const rank = rankByExternalId.get(item.post.externalPostId);
+      if (rank !== undefined && rank < analysisCap) {
+        prioritizedItems.push(item);
+      } else {
+        otherItems.push(item);
+      }
+    }
+    prioritizedItems.sort(
+      (a, b) =>
+        (rankByExternalId.get(a.post.externalPostId) ?? Number.MAX_SAFE_INTEGER) -
+        (rankByExternalId.get(b.post.externalPostId) ?? Number.MAX_SAFE_INTEGER),
+    );
+    const queueOrderedItems = [...prioritizedItems, ...otherItems];
     const history = await recordHistory(
       "queued",
       items.length,
@@ -1543,7 +1810,7 @@ export async function runSearch(
     await store.setSearchHistoryResults(
       userId,
       history.id,
-      items.map(toResultInput),
+      queueOrderedItems.map(toResultInput),
     );
     recordMetric("search_status_queued_total");
 

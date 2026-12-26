@@ -503,6 +503,92 @@ describe("Ckelepel connector gating", () => {
       result.diagnostics?.some((item) => item.code === "duplicate_record"),
     );
   });
+
+  it("preserves strict results when the loose stage fails", async () => {
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      loader: async () => ({
+        searchThreads: async (_query, options) => {
+          if (options?.strict !== false) {
+            return {
+              status: "ok",
+              results: [{ id: "strict-1", caption: "Need a website" }],
+            };
+          }
+          throw new Error("provider exploded with secret details");
+        },
+      }),
+    });
+
+    const result = await connector.search({ keywords: ["website"], limit: 5 });
+    assert.deepEqual(
+      result.posts.map((post) => post.externalPostId),
+      ["strict-1"],
+    );
+    assert.ok(
+      result.diagnostics?.some((item) => item.code === "partial_result"),
+    );
+    assert.match(result.note ?? "", /strict matches only/i);
+    assert.equal(JSON.stringify(result).includes("secret details"), false);
+  });
+
+  it("preserves strict results when the loose stage times out", async () => {
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      timeoutMs: 60,
+      loader: async () => ({
+        searchThreads: async (_query, options) => {
+          if (options?.strict !== false) {
+            return {
+              status: "ok",
+              results: [{ id: "strict-1", caption: "Need a website" }],
+            };
+          }
+          return new Promise(() => {});
+        },
+      }),
+    });
+
+    const result = await connector.search({ keywords: ["website"], limit: 5 });
+    assert.deepEqual(
+      result.posts.map((post) => post.externalPostId),
+      ["strict-1"],
+    );
+    assert.ok(
+      result.diagnostics?.some(
+        (item) =>
+          item.code === "partial_result" && /ran out of time/i.test(item.message),
+      ),
+    );
+    assert.match(result.note ?? "", /ran out of time/i);
+  });
+
+  it("falls back to loose results when the strict stage fails", async () => {
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      loader: async () => ({
+        searchThreads: async (_query, options) => {
+          if (options?.strict !== false) {
+            throw new Error("strict unavailable");
+          }
+          return {
+            status: "ok",
+            results: [{ id: "loose-1", caption: "Need a website" }],
+          };
+        },
+      }),
+    });
+
+    const result = await connector.search({ keywords: ["website"], limit: 5 });
+    assert.deepEqual(
+      result.posts.map((post) => post.externalPostId),
+      ["loose-1"],
+    );
+    assert.ok(
+      result.diagnostics?.some((item) => item.code === "partial_result"),
+    );
+    assert.match(result.note ?? "", /broader matches/i);
+  });
 });
 
 describe("Ckelepel normalization and safety", () => {

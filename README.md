@@ -47,8 +47,8 @@ hardening, and the fail-closed third-party connector adapter).
   and topic signals. Generated queries and include/exclude criteria mix
   Indonesian and English phrasings even when the goal is written in one
   language, so Indonesian posts are not drowned out by English-only queries.
-  Plans now produce up to 10 query variations (default `SEARCH_MAX_KEYWORDS`
-  is 10), with a larger query pool in the rules planner so hourly runs can
+  Plans now produce up to 20 query variations (default `SEARCH_MAX_KEYWORDS`
+  is 20), with a larger query pool in the rules planner so hourly runs can
   rotate through fresh phrasings. An optional post language filter limits
   results to Indonesian, English, or all languages; when Indonesian or English
   is selected, the planner returns queries in that language. Natural buyer and
@@ -251,7 +251,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `AI_MIN_REQUEST_INTERVAL_MS` | `6000` | Minimum delay between AI requests in milliseconds, clamped from 0 to 60000 |
 | `AI_RETRY_BASE_DELAY_MS` | `500` | Base delay for 429 exponential backoff in milliseconds, clamped from 0 to 10000 |
 | `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When AI inference fails (rate limit, provider error, timeout, or invalid response), fall back to the labeled local heuristic so every post keeps a relevant/not-relevant classification. Set `false` to return errors so failed analyses stay retryable |
-| `SEARCH_MAX_KEYWORDS` | `10` | Maximum keywords and generated goal queries per search, clamped from 1 to 20 |
+| `SEARCH_MAX_KEYWORDS` | `20` | Maximum keywords and generated goal queries per search, clamped from 1 to 20 |
 | `SEARCH_MAX_RESULTS` | `50` | Maximum result limit per search, clamped from 1 to 100 |
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
 | `THREADS_APP_ID`, `THREADS_APP_SECRET` | empty | Optional Meta Threads API OAuth app credentials; used only when `THREADS_META_API_ENABLED=true` and all credentials are present |
@@ -446,10 +446,13 @@ set.
   fill the requested page; both batches are merged before dedupe and slicing,
   and AI relevance filtering still runs afterward.
 - Goal searches always run AI analysis. The planner receives the goal and any
-  topic keywords and returns up to `SEARCH_MAX_KEYWORDS` (default 10) connector
+  topic keywords and returns up to `SEARCH_MAX_KEYWORDS` (default 20) connector
   queries and match criteria (author intents, include/exclude keywords,
   relevance), including bilingual Indonesian and English synonyms for services,
-  apps, commerce, design, and hiring. Scheduled runs pass a deterministic hourly
+  apps, commerce, design, and hiring. The AI planner schema accepts up to 20
+  queries and 24 include keywords, and the rules planner keeps 20-entry
+  Indonesian and English candidate pools for common buyer, hiring, offering,
+  and discussion goals so hourly rotation has fresh phrasings. Scheduled runs pass a deterministic hourly
   rotation seed so the planner varies its query choices; manual searches stay
   deterministic.
   Groq is used when configured; invalid output, provider errors, or a missing
