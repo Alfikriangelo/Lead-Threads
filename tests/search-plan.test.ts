@@ -14,6 +14,8 @@ import type {
 import {
   DEFAULT_GENERIC_BUYER_QUERIES,
   ensureGenericBuyerQueries,
+  ensureInventoryBuyerQueries,
+  ensureInventoryCriteria,
   filterSearchResultsByCriteria,
   hasIndonesianQuery,
   inferPostIntent,
@@ -21,6 +23,7 @@ import {
   normalizeRawSearchPlan,
   planSearchWithRules,
 } from "@/lib/search-plan";
+import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 
 function makeAnalysis(
   overrides: Partial<LeadAnalysisRecord> = {},
@@ -122,6 +125,102 @@ describe("goal search planner", () => {
     assert.ok(plan.criteria.includeKeywords.includes("website"));
     assert.ok(plan.criteria.includeKeywords.includes("situs"));
     assert.ok(plan.criteria.includeKeywords.includes("toko online"));
+  });
+
+  it("includes inventory and custom-app buyer queries and criteria for website goals", () => {
+    const generic = planSearchWithRules({
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 10,
+    });
+    assert.ok(generic.queries.includes("butuh aplikasi inventory"));
+    assert.ok(generic.queries.includes("need an inventory app"));
+    for (const keyword of [
+      "inventory",
+      "inventaris",
+      "stok",
+      "stock",
+      "sku",
+      "barcode",
+      "purchase order",
+      "stock opname",
+      "multi-user",
+      "multi-harga",
+      "aplikasi kasir",
+      "point of sale",
+      "otomatisasi",
+      "aplikasi custom",
+    ]) {
+      assert.ok(
+        generic.criteria.includeKeywords.includes(keyword),
+        `expected website criteria to include ${keyword}`,
+      );
+    }
+
+    const inventory = planSearchWithRules({
+      goal: "cari pemilik toko yang butuh aplikasi inventory custom",
+      maxQueries: 10,
+    });
+    assert.deepEqual(inventory.criteria.intents, ["needs_service"]);
+    assert.ok(inventory.queries.includes("butuh aplikasi inventory"));
+    assert.ok(inventory.queries.includes("need custom inventory software"));
+    assert.ok(inventory.criteria.includeKeywords.includes("multi-harga"));
+    assert.ok(inventory.criteria.includeKeywords.includes("barcode"));
+
+    const unrelated = planSearchWithRules({
+      goal: "cari orang yang butuh jasa desain logo",
+      maxQueries: 10,
+    });
+    assert.ok(
+      unrelated.queries.every(
+        (query) => !/inventory|stok|kasir/i.test(query),
+      ),
+    );
+    assert.ok(!unrelated.criteria.includeKeywords.includes("inventory"));
+  });
+
+  it("keeps inventory coverage when repairing an AI buyer plan", () => {
+    const rules = planSearchWithRules({
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 10,
+    });
+    const aiPlan = {
+      summary: "Website buyers.",
+      queries: [
+        "need website redesign",
+        "looking for ecommerce developer",
+        "need online store builder",
+        "want landing page help",
+        "need web app developer",
+        "butuh jasa toko online",
+        "cari pembuat aplikasi web",
+        "ingin website company profile",
+        "mau bikin landing page",
+        "butuh bantuan payment gateway",
+      ],
+      criteria: {
+        intents: ["needs_service" as const],
+        includeKeywords: ["website", "web developer"],
+        excludeKeywords: [],
+        relevantOnly: false,
+      },
+      source: "ai" as const,
+    };
+    const withQueries = ensureInventoryBuyerQueries(
+      aiPlan,
+      rules,
+      10,
+      "all",
+      [],
+    );
+    assert.ok(withQueries.queries.includes("need an inventory app"));
+    assert.ok(withQueries.queries.includes("butuh aplikasi inventory"));
+    assert.equal(withQueries.queries[0], "need website redesign");
+    const withCriteria = ensureInventoryCriteria(withQueries, rules);
+    assert.ok(withCriteria.criteria.includeKeywords.includes("website"));
+    assert.ok(withCriteria.criteria.includeKeywords.includes("web developer"));
+    assert.ok(withCriteria.criteria.includeKeywords.includes("inventory"));
+    assert.ok(withCriteria.criteria.includeKeywords.includes("stok"));
+    assert.ok(withCriteria.criteria.includeKeywords.includes("barcode"));
   });
 
   it("plans effective buyer queries for a systems-or-website goal", () => {
@@ -533,6 +632,91 @@ describe("heuristic universal intent signals", () => {
     assert.equal(store.isRelevant, true);
   });
 
+  it("detects custom inventory app buyers and tailors the reply to their features", () => {
+    const analysis = analyzeHeuristic({
+      content:
+        "Butuh aplikasi inventory custom: stok masuk/keluar, stok real-time, SKU, scan barcode, batch PO, multi-user, multi-harga.",
+      authorIdentifier: "toko.abc",
+    });
+    assert.equal(analysis.classification, "Web Application Needed");
+    assert.equal(analysis.postIntent, "needs_service");
+    assert.equal(analysis.isRelevant, true);
+    assert.ok(analysis.score >= 75);
+    assert.equal(
+      analysis.intent,
+      "Needs a custom inventory or business app built",
+    );
+    assert.ok(analysis.topics.includes("inventory management"));
+    assert.ok(analysis.topics.includes("web app"));
+    for (const feature of [
+      "stok masuk/keluar",
+      "stok real-time",
+      "SKU",
+      "scan barcode",
+      "batch PO",
+      "multi-user",
+      "multi-harga",
+    ]) {
+      assert.ok(
+        analysis.requirements.some((item) =>
+          item.toLowerCase().includes(feature.toLowerCase()),
+        ),
+        `expected requirements to include ${feature}`,
+      );
+    }
+    const reply = analysis.suggestedReply ?? "";
+    assert.match(reply, /^Halo kak @toko\.abc!/);
+    assert.ok(reply.includes("aplikasi inventory custom"));
+    for (const phrase of [
+      "stok masuk/keluar",
+      "stok real-time",
+      "SKU",
+      "scan barcode",
+      "batch PO",
+      "multi-user",
+      "multi-harga",
+      "HP & laptop",
+      "Budget fleksibel",
+      "konsultasi & demo gratis",
+    ]) {
+      assert.ok(reply.includes(phrase), `expected reply to include ${phrase}`);
+    }
+    assert.equal(reply.split(PORTFOLIO_URL).length - 1, 1);
+    assert.ok(reply.length <= THREADS_REPLY_MAX_CHARS);
+
+    const short = analyzeHeuristic({
+      content: "Butuh aplikasi inventory custom untuk toko saya.",
+      authorIdentifier: "warung.abc",
+    });
+    assert.equal(short.classification, "Web Application Needed");
+    assert.match(
+      short.suggestedReply ?? "",
+      /^Halo kak @warung\.abc! Saya bisa bantu buat aplikasi inventory custom/,
+    );
+    assert.ok((short.suggestedReply ?? "").length <= THREADS_REPLY_MAX_CHARS);
+  });
+
+  it("keeps inventory how-to and provider posts out of buyer leads", () => {
+    const howto =
+      "Cara bikin barcode di Excel untuk stok barang, gampang banget!";
+    assert.ok(detectNonBuyerGuard(howto));
+    const howtoAnalysis = analyzeHeuristic({ content: howto });
+    assert.equal(howtoAnalysis.isRelevant, false);
+
+    const provider =
+      "Saya jual jasa pembuatan aplikasi kasir custom, DM ya!";
+    assert.ok(detectNonBuyerGuard(provider));
+    const providerAnalysis = analyzeHeuristic({ content: provider });
+    assert.equal(providerAnalysis.isRelevant, false);
+    assert.equal(providerAnalysis.postIntent, "offering_service");
+
+    const hiring = analyzeHeuristic({
+      content: "Lowongan programmer untuk aplikasi inventory, kirim CV.",
+    });
+    assert.equal(hiring.isRelevant, false);
+    assert.equal(hiring.postIntent, "hiring");
+  });
+
   it("detects a systems-or-website request as a web app buyer lead", () => {
     const analysis = analyzeHeuristic({
       content:
@@ -703,6 +887,56 @@ describe("AI planner with Groq fallback", () => {
       ),
       `expected a generic buyer query in ${JSON.stringify(plan.queries)}`,
     );
+  });
+
+  it("keeps inventory buyer coverage in a full AI website plan", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Buyers who need a website.",
+                  queries: [
+                    "need website redesign",
+                    "looking for ecommerce developer",
+                    "need online store builder",
+                    "want landing page help",
+                    "need web app developer",
+                    "need custom website",
+                    "looking for web developer",
+                    "need landing page",
+                    "need company profile",
+                    "need website for business",
+                  ],
+                  criteria: {
+                    intents: ["needs_service"],
+                    include_keywords: ["website"],
+                    exclude_keywords: [],
+                    relevant_only: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    const plan = await planSearch(
+      { goal: "saya ingin mencari customer yang butuh website", maxQueries: 10 },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(plan.source, "ai");
+    assert.equal(plan.queries.length, 10);
+    assert.ok(plan.queries.includes("need an inventory app"));
+    assert.ok(plan.queries.includes("butuh aplikasi inventory"));
+    assert.equal(plan.queries[0], "need website redesign");
+    assert.ok(plan.criteria.includeKeywords.includes("website"));
+    assert.ok(plan.criteria.includeKeywords.includes("inventory"));
+    assert.ok(plan.criteria.includeKeywords.includes("stok"));
+    assert.ok(plan.criteria.includeKeywords.includes("barcode"));
   });
 
   it("reserves generic buyer slots by replacing only the tail of a full plan", () => {

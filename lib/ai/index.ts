@@ -163,7 +163,10 @@ export async function analyzePost(
 export async function generateReply(input: {
   content: string;
   authorIdentifier?: string | null;
-  analysis: Pick<AiAnalysis, "classification" | "intent" | "suggestedReply">;
+  analysis: Pick<AiAnalysis, "classification" | "intent" | "suggestedReply"> & {
+    requirements?: readonly string[];
+    topics?: readonly string[];
+  };
 }, options: {
   forceHeuristic?: boolean;
   fallbackHeuristicOnRateLimit?: boolean;
@@ -201,6 +204,8 @@ export async function generateReply(input: {
         authorIdentifier: input.authorIdentifier,
         category: input.analysis.classification,
         intent: input.analysis.intent,
+        requirements: input.analysis.requirements,
+        topics: input.analysis.topics,
       },
       config.apiKey!,
       config.model,

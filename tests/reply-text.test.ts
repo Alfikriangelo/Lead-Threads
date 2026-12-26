@@ -104,6 +104,57 @@ describe("natural heuristic reply drafts", () => {
     assert.ok(english.endsWith(PORTFOLIO_URL));
     assert.ok(english.length <= THREADS_REPLY_MAX_CHARS);
   });
+
+  it("tailors business-app replies to stated features without stock labels for POS or booking", () => {
+    const inventory = generateHeuristicReply({
+      category: "Web Application Needed",
+      input: {
+        content:
+          "Butuh aplikasi inventory custom: stok masuk keluar, stok real-time, SKU, scan barcode, batch PO, multi-user, multi-harga.",
+        authorIdentifier: "toko.abc",
+      },
+    });
+    assert.match(
+      inventory,
+      /^Halo kak @toko\.abc! Saya bisa bantu buat aplikasi inventory custom sesuai kebutuhan: /,
+    );
+    for (const feature of [
+      "stok masuk/keluar",
+      "stok real-time",
+      "SKU",
+      "scan barcode",
+      "batch PO",
+      "multi-user",
+      "multi-harga",
+    ]) {
+      assert.ok(inventory.includes(feature), `expected ${feature}`);
+    }
+    assert.equal(inventory.split(PORTFOLIO_URL).length - 1, 1);
+    assert.ok(inventory.length <= THREADS_REPLY_MAX_CHARS);
+
+    const pos = generateHeuristicReply({
+      category: "Web Application Needed",
+      input: {
+        content: "Butuh aplikasi kasir dengan laporan dan multi-user.",
+        authorIdentifier: "warung.abc",
+      },
+    });
+    assert.ok(pos.includes("aplikasi kasir/POS custom"));
+    assert.ok(pos.includes("laporan & rekap"));
+    assert.ok(pos.includes("kasir/POS"));
+    assert.ok(!/inventory/i.test(pos));
+
+    const booking = generateHeuristicReply({
+      category: "Web Application Needed",
+      input: {
+        content: "Butuh aplikasi booking dengan jadwal dan pembayaran QRIS.",
+        authorIdentifier: "klinik.abc",
+      },
+    });
+    assert.ok(booking.includes("sistem booking custom"));
+    assert.ok(booking.includes("pembayaran/QRIS"));
+    assert.ok(!/inventory|stok/i.test(booking));
+  });
 });
 
 describe("reply validation limits", () => {

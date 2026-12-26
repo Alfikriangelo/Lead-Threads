@@ -35,6 +35,18 @@ const ECOMMERCE =
 const WEB_APP =
   /\b(web ?apps?|web application|aplikasi|aplikasi web|sistem|saas|dashboard|booking system|sistem booking|sistem reservasi|sistem pemesanan|sistem informasi|sistem internal|aplikasi internal|member portal|member area|members area|membership area|client portal|portal klien|internal (?:web )?app|inventory (?:system|app)|sistem inventaris|aplikasi inventaris|purchase orders|visit reports|point of sale|aplikasi kasir|sistem kasir|pos|kasir|erp|crm|aplikasi absensi|sistem absensi|booking online)\b/i;
 
+const INVENTORY_APP =
+  /\b(?:inventory(?:\s+(?:management|system|app|application|software))?|inventaris(?:asi)?|inventori|persediaan(?:\s+barang)?|manajemen\s+stok|sistem\s+stok|aplikasi\s+stok|aplikasi\s+inventory|sistem\s+inventory|aplikasi\s+inventaris|sistem\s+inventaris|aplikasi\s+gudang|sistem\s+gudang|stock\s+management|warehouse\s+management|stock\s+opname|stok\s+opname|stock\s+in\s*\/?\s*out|stok\s+masuk\s*\/?\s*keluar|aplikasi\s+kasir|sistem\s+kasir|point\s+of\s+sale|purchase\s+orders?|batch\s+po|sku|barcode|multi[-\s]?user|multi[-\s]?harga|multi[-\s]?price|erp|crm|software\s+custom|aplikasi\s+custom|sistem\s+custom|aplikasi\s+internal|sistem\s+internal|otomatisasi\s+(?:stok|inventory|bisnis|usaha))\b/i;
+
+const INVENTORY_FEATURE_SIGNAL =
+  /\b(?:inventory|inventaris|inventori|persediaan|stok|stock|sku|barcode|qr\s*code|purchase\s*order|batch\s*po|po|multi[-\s]?user|multi[-\s]?harga|multi[-\s]?price|multi[-\s]?cabang|multi[-\s]?gudang|gudang|warehouse|stock\s*opname|stok\s*opname|kadaluarsa|kedaluwarsa|expired|supplier|pemasok|laporan|report|kasir|point\s*of\s*sale|invoice|struk|faktur|notifikasi|alert|barang\s*(?:masuk|keluar)|harga\s*grosir|otomatisasi|automation)\b/gi;
+
+const CUSTOM_BUILD_REQUEST =
+  /\b(?:bikinin|bikinkan|buatin|buatkan|dibuatkan|dibikinin|mau\s+bikin|ingin\s+bikin|pengen\s+bikin|mau\s+buat|ingin\s+buat|pengen\s+buat|minta\s+dibuatkan|jasa\s+pembuatan|custom|build|create|develop|developing|make|otomatisasi|automation)\b/i;
+
+const HOW_TO_CUE =
+  /^(?:cara|tips|tutorial|panduan|belajar|how to|gimana cara)\b|\b(?:cara|tutorial|tips|panduan|belajar)\s+(?:bikin|buat|membuat|membangun|memakai|pakai|menggunakan|setting|memilih|install)\b/i;
+
 const DEVELOPER_NEED =
   /\b(?:looking for|looking to hire|hiring|need|need to hire|searching for|recommend(?:ations?)? for|can anyone recommend|does anyone know|anyone know|know a|butuh|membutuhkan|perlu|cari|mencari|sedang cari|lagi cari|rekomendasi|minta rekomendasi)\b[^.!?]{0,60}\b(?:web developer|developer|pengembang web|pengembang aplikasi|programmer|pemrogram|freelancer|dev team|tim developer|dev shop|software developer|software engineer|web programmer|programmer web)\b/i;
 
@@ -54,7 +66,7 @@ const NEGATIVE_DEV_ACTIVITY =
   /\b(finally shipped|we shipped|just shipped|i built|we built|my side project|learned a lot|baru saja rilis|sudah rilis|baru rilis|baru saja launch|baru launch|proyek sampingan|side project|akhirnya rilis|akhirnya jadi juga)\b/i;
 
 const STRONG_NEED =
-  /\b(need|needs|looking for|looking to|hiring|want|wants|searching for|recommend(?:ations?)? for|who can help|who should we talk to|please dm|dm me|drop your portfolio|is there anyone|butuh|membutuhkan|perlu|mencari|cari|ingin|mau|pengen|pingin|rekomendasi|minta rekomendasi|bisa bantu|ada yang bisa|lowongan|loker|dibutuhkan|dicari|kirim cv)\b/i;
+  /\b(need|needs|looking for|looking to|hiring|want|wants|searching for|recommend(?:ations?)? for|who can help|who should we talk to|please dm|dm me|drop your portfolio|is there anyone|butuh|membutuhkan|perlu|mencari|cari|ingin|mau|pengen|pingin|rekomendasi|minta rekomendasi|bisa bantu|ada yang bisa|lowongan|loker|dibutuhkan|dicari|kirim cv|bikinin|bikinkan|buatin|buatkan|dibuatkan|dibikinin)\b/i;
 
 const URGENCY =
   /\b(?:asap|secepatnya|segera|urgent|this month|next month|this week|next week|start early|start asap|end of january|deadline|timeline|launch(?:ing)?|rilis|bulan ini|bulan depan|minggu ini|minggu depan|akhir bulan|awal bulan|akhir tahun|target|sebelum (?:lebaran|hari raya|natal|tahun baru|bulan|akhir)|dibutuhkan segera|butuh cepat|by (?:january|february|march|april|may|june|july|august|september|october|november|december)|before (?:our|the|next))\b|\b\d+\s*(?:-|to|sampai|hingga)?\s*\d*\s*(?:weeks?|months?|days?|minggu|bulan|hari)\b/gi;
@@ -63,7 +75,7 @@ const BUDGET =
   /\b(?:budget|anggaran|price|pricing|harga|tarif|biaya|idr|rp|juta|ribuan?|jt|rb|million|usd|pay|bayar|quote|penawaran|cost|approved|disetujui|cash|transfer|dp)\b|\$/gi;
 
 const CONCRETE_DETAIL =
-  /\b(?:\d+\s*(?:-|to|sampai|hingga)?\s*\d*\s*(?:pages?|halaman|weeks?|minggu|months?|bulan|days?|hari|branches|cabang|users|pengguna|beta users|million|juta|idr)|payment gateway|midtrans|xendit|qris|booking form|form booking|reservation form|form reservasi|form pemesanan|appointment reminders?|pengingat (?:janji|booking|reservasi)|offline mode|mode offline|figma|dashboard|billing|login|checkout|keranjang|variants|varian|vouchers|voucher|tracking page|halaman tracking|multilingual|multi bahasa|multibahasa|portfolio|portofolio|cms|migration|migrasi|reminders?|pengingat|inventory|inventaris|purchase orders|whatsapp|product catalog|katalog produk|company profile|profil perusahaan|project gallery|galeri proyek|menu|location map|peta lokasi|ongkir|pengiriman|pembayaran|payment|notifikasi|notification|laporan|report|integrasi|integration|otentikasi|barcode|struk|receipt|langganan|subscription)\b/gi;
+  /\b(?:\d+\s*(?:-|to|sampai|hingga)?\s*\d*\s*(?:pages?|halaman|weeks?|minggu|months?|bulan|days?|hari|branches|cabang|users|pengguna|beta users|million|juta|idr)|payment gateway|midtrans|xendit|qris|booking form|form booking|reservation form|form reservasi|form pemesanan|appointment reminders?|pengingat (?:janji|booking|reservasi)|offline mode|mode offline|figma|dashboard|billing|login|checkout|keranjang|variants|varian|vouchers|voucher|tracking page|halaman tracking|multilingual|multi bahasa|multibahasa|portfolio|portofolio|cms|migration|migrasi|reminders?|pengingat|inventory(?:\s+(?:management|system|app|application|software))?|inventaris(?:asi)?|inventori|persediaan(?:\s+barang)?|purchase\s+orders?|batch\s*po|whatsapp|product catalog|katalog produk|company profile|profil perusahaan|project gallery|galeri proyek|menu|location map|peta lokasi|ongkir|pengiriman|pembayaran|payment|notifikasi|notification|laporan|report|integrasi|integration|otentikasi|barcode|struk|receipt|langganan|subscription|stok\s*(?:masuk|keluar|in|out)(?:\s*(?:\/|dan|and|-|sampai|hingga)\s*(?:keluar|masuk|out|in))?|stok(?:\s*(?:barang|real[-\s]?time|minimum|menipis|opname))?|stock(?:\s*(?:in|out|opname|real[-\s]?time|level))?|real[-\s]?time\s*(?:stok|stock)|sku|stock\s*opname|stok\s*opname|scan\s*(?:barcode|qr)|batch\s*po|multi[-\s]?user|multi[-\s]?harga|multi[-\s]?price|multi[-\s]?cabang|multi[-\s]?gudang|gudang|warehouse|supplier|pemasok|kadaluarsa|kedaluwarsa|expired|alert|hak\s*akses|user\s*role|qris|midtrans|xendit|kasir|point\s*of\s*sale|erp|crm|aplikasi\s*custom|sistem\s*custom|otomatisasi|automation|harga\s*grosir)\b/gi;
 
 function extractRequirements(text: string): string[] {
   const seen = new Set<string>();
@@ -79,6 +91,203 @@ function extractRequirements(text: string): string[] {
     if (result.length >= 8) break;
   }
   return result;
+}
+
+type BusinessAppFeature = {
+  key: string;
+  idLabel: string;
+  enLabel: string;
+  pattern: RegExp;
+};
+
+/**
+ * Buyer-stated features for custom business apps. Only features actually
+ * present in the post are repeated back in a reply draft; nothing is invented.
+ */
+const BUSINESS_APP_FEATURES: readonly BusinessAppFeature[] = [
+  {
+    key: "stock-io",
+    idLabel: "stok masuk/keluar",
+    enLabel: "stock in/out",
+    pattern:
+      /\b(?:stok|stock|barang)\s*(?:masuk|keluar|in|out)(?:\s*(?:dan|and|sampai|-|\/)\s*(?:keluar|masuk|out|in))?\b|\b(?:stock\s*in\s*\/?\s*out|stok\s*in\s*out|stok\s*masuk\s*keluar|barang\s*masuk\s*keluar|mutasi\s*stok|stock\s*movements?)\b/i,
+  },
+  {
+    key: "realtime-stock",
+    idLabel: "stok real-time",
+    enLabel: "real-time stock",
+    pattern:
+      /\b(?:(?:stok|stock|inventory|inventaris|persediaan)\s*(?:real[-\s]?time|realtime|langsung|live|terkini)|real[-\s]?time\s*(?:stok|stock|inventory|inventaris|persediaan))\b/i,
+  },
+  {
+    key: "sku",
+    idLabel: "SKU",
+    enLabel: "SKU",
+    pattern:
+      /\b(?:sku|kode\s*(?:barang|produk|item|stok)|item\s*code|product\s*code)\b/i,
+  },
+  {
+    key: "barcode",
+    idLabel: "scan barcode",
+    enLabel: "barcode scan",
+    pattern:
+      /\b(?:scan(?:ning)?\s*(?:barcode|qr(?:\s*code)?|kode)|barcode(?:\s*scan(?:ner)?)?|pemindai\s*barcode|qr\s*code|scanner\s*barcode|scan\s*qr)\b/i,
+  },
+  {
+    key: "batch-po",
+    idLabel: "batch PO",
+    enLabel: "batch PO",
+    pattern:
+      /\b(?:batch\s*po|purchase\s*orders?|po\s*(?:batch|massal|sekaligus|otomatis|rutin)|pesanan\s*pembelian|order\s*pembelian|surat\s*pesanan|restock\s*(?:otomatis|batch)?|re-?order|auto\s*po)\b/i,
+  },
+  {
+    key: "multi-user",
+    idLabel: "multi-user",
+    enLabel: "multi-user",
+    pattern:
+      /\b(?:multi[-\s]?users?|multi\s*pengguna|banyak\s*(?:user|pengguna|akun)|beberapa\s*(?:user|pengguna|akun)|hak\s*akses|user\s*roles?|multi\s*akun|akun\s*(?:staff|karyawan|admin|kasir)|admin\s*(?:&|dan|and)\s*kasir)\b/i,
+  },
+  {
+    key: "multi-price",
+    idLabel: "multi-harga",
+    enLabel: "multi-price",
+    pattern:
+      /\b(?:multi[-\s]?prices?|multi[-\s]?harga|banyak\s*harga|harga\s*(?:grosir|bertingkat|reseller|member|khusus|cabang)|tier(?:ed)?\s*pric(?:e|es|ing)|price\s*lists?|daftar\s*harga)\b/i,
+  },
+  {
+    key: "multi-branch",
+    idLabel: "multi-cabang/gudang",
+    enLabel: "multi-branch/warehouse",
+    pattern:
+      /\b(?:multi[-\s]?(?:cabang|outlet|toko|store|gudang|warehouse)|banyak\s*(?:cabang|gudang|outlet|toko)|beberapa\s*(?:cabang|gudang)|multi\s*lokasi|cabang|gudang|warehouse|lokasi\s*usaha)\b/i,
+  },
+  {
+    key: "stock-opname",
+    idLabel: "stock opname",
+    enLabel: "stock opname",
+    pattern:
+      /\b(?:stock\s*opname|stok\s*opname|opname\s*(?:stok|stock|barang)|audit\s*(?:stok|stock|inventaris)|stock\s*take|penyesuaian\s*stok)\b/i,
+  },
+  {
+    key: "reports",
+    idLabel: "laporan & rekap",
+    enLabel: "reports & recap",
+    pattern:
+      /\b(?:laporan(?:\s*(?:stok|stock|penjualan|keuangan|inventory))?|reports?|rekap(?:an)?|export\s*(?:ke\s*)?excel|ekspor\s*data)\b/i,
+  },
+  {
+    key: "pos",
+    idLabel: "kasir/POS",
+    enLabel: "POS/cashier",
+    pattern:
+      /\b(?:kasir|point\s*of\s*sale|pos|mesin\s*kasir|aplikasi\s*kasir)\b/i,
+  },
+  {
+    key: "supplier",
+    idLabel: "data supplier",
+    enLabel: "supplier data",
+    pattern: /\b(?:suppliers?|pemasok|vendor|distributor)\b/i,
+  },
+  {
+    key: "expiry",
+    idLabel: "batch & tanggal kadaluarsa",
+    enLabel: "batch & expiry dates",
+    pattern:
+      /\b(?:expir(?:ed|y|ation)|kadaluarsa|kedaluwarsa|tanggal\s*(?:produksi|expired|kadaluarsa)|nomor\s*(?:batch|lot)|lot\s*barang)\b/i,
+  },
+  {
+    key: "notifications",
+    idLabel: "notifikasi otomatis",
+    enLabel: "automated notifications",
+    pattern:
+      /\b(?:notifikasi|notifications?|alert|peringatan|stok\s*menipis|low[-\s]?stock|stok\s*minimum|minimum\s*stok|reorder\s*point)\b/i,
+  },
+  {
+    key: "invoicing",
+    idLabel: "cetak invoice/struk",
+    enLabel: "invoice/receipt printing",
+    pattern:
+      /\b(?:invoice|faktur|struk|receipts?|nota|surat\s*jalan|delivery\s*orders?|cetak\s*(?:invoice|struk|faktur|nota))\b/i,
+  },
+  {
+    key: "customer",
+    idLabel: "data pelanggan/member",
+    enLabel: "customer/member data",
+    pattern:
+      /\b(?:pelanggan|customers?|member|membership|loyalty|poin\s*(?:member|pelanggan)?)\b/i,
+  },
+  {
+    key: "catalog",
+    idLabel: "katalog produk",
+    enLabel: "product catalog",
+    pattern:
+      /\b(?:katalog(?:nya)?(?:\s*produk)?|product\s*catalog|kategori\s*produk|varian\s*produk|catalog)\b/i,
+  },
+  {
+    key: "payment",
+    idLabel: "pembayaran/QRIS",
+    enLabel: "payment/QRIS",
+    pattern:
+      /\b(?:pembayaran|payments?|qris|transfer|cod|e-?wallet|midtrans|xendit|cicilan)\b/i,
+  },
+  {
+    key: "accounting",
+    idLabel: "pembukuan/laba-rugi",
+    enLabel: "bookkeeping/profit-loss",
+    pattern:
+      /\b(?:akuntansi|accounting|pembukuan|laba[-\s]?rugi|profit\s*&?\s*loss|cash\s*flow|arus\s*kas|buku\s*kas|jurnal)\b/i,
+  },
+  {
+    key: "automation",
+    idLabel: "otomatisasi alur kerja",
+    enLabel: "workflow automation",
+    pattern: /\b(?:otomatisasi|automation)\b/i,
+  },
+];
+
+function inventorySignalCount(text: string): number {
+  const matches = text.match(INVENTORY_FEATURE_SIGNAL);
+  if (!matches) return 0;
+  return new Set(matches.map((match) => match.toLowerCase())).size;
+}
+
+function detectBusinessAppFeatures(text: string): BusinessAppFeature[] {
+  const matched = BUSINESS_APP_FEATURES.filter((feature) =>
+    feature.pattern.test(text),
+  );
+  // For inventory/POS replies, surface the concrete stock features first so
+  // the reply mirrors the buyer's list even when the post mentions many extras.
+  if (
+    INVENTORY_APP.test(text) ||
+    inventorySignalCount(text) >= 2
+  ) {
+    const priorityOrder = [
+      "stock-io",
+      "realtime-stock",
+      "sku",
+      "barcode",
+      "batch-po",
+      "multi-user",
+      "multi-price",
+      "multi-branch",
+      "stock-opname",
+      "notifications",
+      "reports",
+      "catalog",
+      "pos",
+      "supplier",
+      "expiry",
+      "invoicing",
+      "customer",
+      "payment",
+      "accounting",
+      "automation",
+    ];
+    return [...matched].sort(
+      (a, b) => priorityOrder.indexOf(a.key) - priorityOrder.indexOf(b.key),
+    );
+  }
+  return matched;
 }
 
 const OPPORTUNITY_CUE =
@@ -125,12 +334,31 @@ function detectCategory(text: string): CategoryMatch {
     };
   }
 
+  const buildRequest =
+    STRONG_NEED.test(text) ||
+    (!HOW_TO_CUE.test(text) &&
+      (CUSTOM_BUILD_REQUEST.test(text) ||
+        /\b(build|building|launching|custom|our booking system|falling apart|on excel|spreadsheets|want)\b/i.test(
+          text,
+        )));
+  const inventoryApp =
+    !discourse &&
+    !NEGATIVE_DEV_ACTIVITY.test(text) &&
+    (INVENTORY_APP.test(text) || inventorySignalCount(text) >= 3) &&
+    buildRequest;
+  if (inventoryApp) {
+    return {
+      category: "Web Application Needed",
+      matched: ["describes a custom inventory or business app need"],
+      hesitant,
+    };
+  }
+
   const webApp = !discourse ? WEB_APP.exec(text) : null;
   if (
     webApp &&
     !NEGATIVE_DEV_ACTIVITY.test(text) &&
-    (STRONG_NEED.test(text) ||
-      /\b(build|building|launching|custom|our booking system|falling apart|on excel|spreadsheets|want)\b/i.test(text))
+    buildRequest
   ) {
     return {
       category: "Web Application Needed",
@@ -190,7 +418,7 @@ const DISCOURSE_PATTERN =
  * Content-aware guards must never downgrade a post with this direct request.
  */
 const FIRST_PERSON_BUYER_NEED =
-  /(?<!["'])\b(?:i|we|saya|aku|kami|kita)(?:'m|'re|\s+(?:am|are))?\b(?:\s+(?:really|badly|urgently|also|just|only|cuma|lagi|sedang)){0,2}\s+(?:need|needs|want|wants|butuh|membutuhkan|perlu|ingin|mau|pengen|pingin|looking for|searching for|cari|mencari|bikinin|bikinkan|buatkan|buatin)\b(?!\s+(?:\d+\s+)?(?:clients?|customers?|work|projects?|orders?|leads?|klien|pelanggan|proyek|order|pesanan|freelancers?|partners?))[^.!?]{0,100}\b(?:website|web ?site|web ?apps?|aplikasi|landing page|online store|toko online|e-?commerce|situs|web|developer|designer|desainer|programmer|jasa)\b/i;
+  /(?<!["'])\b(?:i|we|saya|aku|kami|kita)(?:'m|'re|\s+(?:am|are))?\b(?:\s+(?:really|badly|urgently|also|just|only|cuma|lagi|sedang)){0,2}\s+(?:need|needs|want|wants|butuh|membutuhkan|perlu|ingin|mau|pengen|pingin|looking for|searching for|cari|mencari|bikinin|bikinkan|buatkan|buatin)\b(?!\s+(?:\d+\s+)?(?:clients?|customers?|work|projects?|orders?|leads?|klien|pelanggan|proyek|order|pesanan|freelancers?|partners?))[^.!?]{0,100}\b(?:website|web ?site|web ?apps?|aplikasi|sistem|software|inventory|inventaris|inventori|stok|stock|gudang|warehouse|sku|barcode|kasir|pos|erp|crm|otomatisasi|automation|landing page|online store|toko online|e-?commerce|situs|web|developer|designer|desainer|programmer|jasa)\b/i;
 
 /**
  * Clear provider giveaways/offers that can still contain a first-person
@@ -251,7 +479,9 @@ const SELLER_OFFERING_GUARD_PATTERNS: readonly RegExp[] = [
   // "I got a website developer who creates websites at $50 ..."
   /\b(?:i|we)\s+(?:got|have|found)\b[^.!?\n]{0,50}\b(?:developer|designer|programmer|dev team|team)\b/i,
   // "Aku bisa bantu hubungkan dengan tim pengembang" / "saya siap kerjakan"
-  /\b(?:aku|saya|kami|kita)\s+(?:bisa|siap)\s+(?:bantu|membantu|hubungkan|kerjakan|buatkan|bikinkan|bangunkan)\b/i,
+  /\b(?:aku|saya|kami|kita)\s+(?:bisa|siap)\s+(?:bantu|membantu|hubungkan|kerjakan|buatkan|bikinkan|bangunkan|bantu\s+buat|bantu\s+bikin)\b/i,
+  // "Saya bisa bikinin aplikasi inventory custom ..."
+  /\b(?:aku|saya|kami|kita)\s+(?:bisa|siap)\s+(?:bikinin|buatin|bikin|buat)\b[^.!?\n]{0,50}\b(?:aplikasi|sistem|website|web|landing page|toko online|software)\b/i,
   // "Kami membuka jasa ..." / "menerima order ..."
   /\b(?:aku|saya|kami|kita)\s+(?:buka|membuka|menerima|menyediakan|menawarkan)\s+(?:jasa|order|pesanan|proyek|project|commission)\b/i,
   /\b(?:open|buka|terima|menerima)\s+(?:jasa|order|pesanan|commission|proyek|project)\b/i,
@@ -295,7 +525,7 @@ const NON_BUYER_DISCUSSION_GUARD_PATTERNS: readonly RegExp[] = [
   /\bminta ai kalian\b/i,
   /\b(?:gue|aku|saya)\s+modif\b/i,
   /\b(?:biasanya|normalnya|dulu)\b[^.!?]{0,60}\b(?:butuh|perlu)\b[^.!?]{0,40}\b(?:sekarang|kini)\b[^.!?]{0,30}\b(?:cuman|hanya|cuma|menit)\b/i,
-  /\b(?:tips|cara|panduan)\s+(?:bikin|buat|membuat|membangun|memilih)\s+(?:website|web|landing page|aplikasi)\b/i,
+  /\b(?:tips|cara|panduan|tutorial|belajar)\s+(?:bikin|buat|membuat|membangun|memilih|pakai|menggunakan|setting)\b[^.!?\n]{0,50}\b(?:website|web|landing page|aplikasi|sistem|inventory|inventaris|stok|stock|kasir|pos|erp|crm|barcode|excel|google sheets?|shopify|wordpress)\b/i,
   // Asking whether an existing product exists, not hiring someone to build one:
   // "Is there a website or app where old people need friends?"
   /^\s*is there (?:a|an) (?:website|web ?app|app|platform|tool|service)\b[^?]{0,100}\b(?:where|that|which)\b/i,
@@ -463,6 +693,12 @@ function intentLabelFor(
   if (category === "Website Development Needed" && /\blanding page\b/i.test(text)) {
     return "Needs a new landing page built";
   }
+  if (
+    category === "Web Application Needed" &&
+    (INVENTORY_APP.test(text) || inventorySignalCount(text) >= 3)
+  ) {
+    return "Needs a custom inventory or business app built";
+  }
   return INTENT_BY_CATEGORY[category];
 }
 
@@ -494,6 +730,10 @@ function detectTopics(text: string): string[] {
   }
   if (ECOMMERCE.test(text)) topics.push("ecommerce");
   if (WEB_APP.test(text)) topics.push("web app");
+  if (INVENTORY_APP.test(text) || inventorySignalCount(text) >= 3) {
+    topics.push("inventory management");
+    topics.push("web app");
+  }
   if (DEVELOPER_TERM.test(text) || DEVELOPER_NEED.test(text)) {
     topics.push("web developer");
   }
@@ -606,7 +846,10 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
   const businessContext = isRelevant
     ? category === "Looking for Web Developer"
       ? "The author is looking for help with a web project."
-      : `The author describes a need related to ${category.toLowerCase()}.`
+      : category === "Web Application Needed" &&
+          (INVENTORY_APP.test(text) || inventorySignalCount(text) >= 2)
+        ? "The author needs a custom inventory or business app built."
+        : `The author describes a need related to ${category.toLowerCase()}.`
     : null;
 
   if (detection.hesitant) matched.push("shows hesitation or early-stage interest");
@@ -719,6 +962,83 @@ function looksIndonesian(text: string): boolean {
   return INDONESIAN_TEXT_MARKER.test(text);
 }
 
+function appProductLabel(
+  text: string,
+  indonesian: boolean,
+  category: LeadCategory,
+): string {
+  const explicitInventoryApp =
+    /\b(?:aplikasi|sistem|software|app)\s+(?:inventory|inventaris(?:asi)?|inventori|stok|stock|gudang|warehouse)\b|\b(?:manajemen|management)\s+(?:stok|stock|inventory|inventaris)\b/i.test(
+      text,
+    );
+  const hasStockWords =
+    /\b(?:inventory|inventaris|inventori|persediaan|stok|stock|gudang|warehouse|sku|barcode)\b/i.test(
+      text,
+    );
+  const hasEcommerce =
+    category === "E-commerce Website Needed" || ECOMMERCE.test(text);
+  if (hasEcommerce && !explicitInventoryApp) {
+    return indonesian ? "website toko online custom" : "custom online store";
+  }
+  if (explicitInventoryApp || (INVENTORY_APP.test(text) && hasStockWords)) {
+    return indonesian ? "aplikasi inventory custom" : "custom inventory app";
+  }
+  if (/\b(?:kasir|point\s*of\s*sale|pos)\b/i.test(text)) {
+    return indonesian ? "aplikasi kasir/POS custom" : "custom POS app";
+  }
+  if (/\b(?:booking|reservasi|reservation|appointment|jadwal)\b/i.test(text)) {
+    return indonesian ? "sistem booking custom" : "custom booking system";
+  }
+  if (hasEcommerce) {
+    return indonesian ? "website toko online custom" : "custom online store";
+  }
+  if (/\b(?:crm|pelanggan|customer|member)\b/i.test(text)) {
+    return indonesian ? "aplikasi CRM/member custom" : "custom CRM app";
+  }
+  return indonesian ? "aplikasi web custom" : "custom web app";
+}
+
+/**
+ * Builds a reply that mirrors the buyer's exact feature list for custom
+ * business apps (inventory, POS, booking, etc.), matching the natural
+ * "Halo kak!" consultation style instead of a generic website pitch.
+ */
+function buildCustomBusinessAppReply(input: {
+  content: string;
+  category: LeadCategory;
+  handle: string;
+}): string | null {
+  const isAppCategory =
+    input.category === "Web Application Needed" ||
+    input.category === "E-commerce Website Needed";
+  const isInventoryPost =
+    INVENTORY_APP.test(input.content) ||
+    inventorySignalCount(input.content) >= 3;
+  if (!isAppCategory && !isInventoryPost) return null;
+  const features = detectBusinessAppFeatures(input.content);
+  const indonesian = looksIndonesian(input.content);
+  const product = appProductLabel(input.content, indonesian, input.category);
+  const featureList = features
+    .slice(0, 9)
+    .map((feature) => (indonesian ? feature.idLabel : feature.enLabel))
+    .join(", ");
+  const greeting = indonesian
+    ? input.handle
+      ? `Halo kak @${input.handle}!`
+      : "Halo kak!"
+    : input.handle
+      ? `Hi @${input.handle}!`
+      : "Hi there!";
+  const body = indonesian
+    ? featureList
+      ? `${greeting} Saya bisa bantu buat ${product} sesuai kebutuhan: ${featureList}. Bisa diakses dari HP & laptop via browser. Budget fleksibel, yuk konsultasi & demo gratis dulu! Portofolio saya: ${PORTFOLIO_URL}`
+      : `${greeting} Saya bisa bantu buat ${product} sesuai kebutuhan bisnis Anda, fiturnya bisa kita sesuaikan bareng. Bisa diakses dari HP & laptop via browser. Budget fleksibel, yuk konsultasi & demo gratis dulu! Portofolio saya: ${PORTFOLIO_URL}`
+    : featureList
+      ? `${greeting} I can build a ${product} with the features you need: ${featureList}. It works on phone & laptop via browser. Flexible budget, happy to start with a free consultation and demo first! My work: ${PORTFOLIO_URL}`
+      : `${greeting} I can build a ${product} tailored to your business, and we can shape the features together. It works on phone & laptop via browser. Flexible budget, happy to start with a free consultation and demo first! My work: ${PORTFOLIO_URL}`;
+  return ensurePortfolioLink(body, THREADS_REPLY_MAX_CHARS);
+}
+
 export function generateHeuristicReply(input: {
   category: LeadCategory;
   input: AnalyzeInput;
@@ -727,6 +1047,12 @@ export function generateHeuristicReply(input: {
     .replace(/^@/, "")
     .replace(/[^a-zA-Z0-9._]/g, "")
     .slice(0, 30);
+  const customAppReply = buildCustomBusinessAppReply({
+    content: input.input.content,
+    category: input.category,
+    handle,
+  });
+  if (customAppReply) return customAppReply;
   const useIndonesian = looksIndonesian(input.input.content);
   const greeting = handle
     ? `${useIndonesian ? "Halo" : "Hi"} @${handle},`

@@ -5,6 +5,8 @@ import { recordMetric } from "@/lib/observability";
 import {
   balancePlanCriteriaLanguages,
   balancePlanLanguages,
+  ensureInventoryBuyerQueries,
+  ensureInventoryCriteria,
   isBuyerIntentQuery,
   normalizeRawSearchPlan,
   planSearchWithRules,
@@ -72,19 +74,28 @@ export async function planSearch(
         "The AI returned a search plan in an unexpected format. Please try again.",
       );
     }
-    const balancedPlan = balancePlanCriteriaLanguages(
-      topUpBuyerPlanQueries(
-        balancePlanLanguages(
-          plan,
+    const balancedPlan = ensureInventoryCriteria(
+      ensureInventoryBuyerQueries(
+        balancePlanCriteriaLanguages(
+          topUpBuyerPlanQueries(
+            balancePlanLanguages(
+              plan,
+              rulesPlan,
+              input.goal,
+              input.maxQueries,
+              language,
+              input.keywords,
+            ),
+            rulesPlan,
+            input.maxQueries,
+            language,
+          ),
           rulesPlan,
-          input.goal,
-          input.maxQueries,
-          language,
-          input.keywords,
         ),
         rulesPlan,
         input.maxQueries,
         language,
+        input.keywords ?? [],
       ),
       rulesPlan,
     );

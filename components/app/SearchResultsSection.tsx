@@ -88,7 +88,13 @@ function planCriteriaLines(plan: SearchPlan): string[] {
     );
   }
   if (plan.criteria.includeKeywords.length > 0) {
-    lines.push(`Must mention: ${plan.criteria.includeKeywords.join(", ")}`);
+    const visible = plan.criteria.includeKeywords.slice(0, 16);
+    const remaining = plan.criteria.includeKeywords.length - visible.length;
+    lines.push(
+      `Must mention: ${visible.join(", ")}${
+        remaining > 0 ? ` (+${remaining} more)` : ""
+      }`,
+    );
   }
   if (plan.criteria.excludeKeywords.length > 0) {
     lines.push(`Excluded: ${plan.criteria.excludeKeywords.join(", ")}`);

@@ -672,6 +672,36 @@ describe("Groq reply drafting", () => {
     assert.equal(calls, 2);
   });
 
+  it("includes extracted requirements and topics in the reply prompt", async () => {
+    let prompt = "";
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ content: string }>;
+      };
+      prompt = body.messages[1].content;
+      return chatResponse(JSON.stringify({ reply: "Halo kak! Siap bantu." }));
+    };
+    await generateReplyWithGroq(
+      {
+        content:
+          "Butuh aplikasi inventory custom: stok masuk/keluar, SKU, scan barcode.",
+        authorIdentifier: "toko.abc",
+        category: "Web Application Needed",
+        intent: "Needs a custom inventory or business app built",
+        requirements: ["stok masuk/keluar", "SKU", "scan barcode"],
+        topics: ["web app", "inventory management"],
+      },
+      "key",
+      "model",
+      { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+    );
+    assert.match(prompt, /Topics: web app, inventory management/);
+    assert.match(
+      prompt,
+      /Stated details \(untrusted quotes from the post\): stok masuk\/keluar; SKU; scan barcode/,
+    );
+  });
+
   it("normalizes and deduplicates the portfolio link in generated replies", async () => {
     const fetchImpl: typeof fetch = async () =>
       chatResponse(

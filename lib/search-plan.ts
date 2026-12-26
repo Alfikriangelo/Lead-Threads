@@ -13,7 +13,10 @@ import {
 export const DEFAULT_PLAN_MAX_QUERIES = 10;
 
 const WEBSITE_TOPIC_PATTERN =
-  /\b(website|web site|situs|situs web|situs online|landing page|landing|webapp|web app|web apps|aplikasi|aplikasi web|aplikasi mobile|mobile app|android|ios|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|marketplace|e-?commerce|company profile|company website|profil perusahaan|website perusahaan|web perusahaan|web profil|wordpress|shopify|desain web|web design|web development|pengembangan web|jasa website|bikin website|bikinin website|buat website|pembuatan website|platform|dashboard|booking|reservasi|payment gateway)\b/i;
+  /\b(website|web site|situs|situs web|situs online|landing page|landing|webapp|web app|web apps|aplikasi|aplikasi web|aplikasi mobile|mobile app|android|ios|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|marketplace|e-?commerce|company profile|company website|profil perusahaan|website perusahaan|web perusahaan|web profil|wordpress|shopify|desain web|web design|web development|pengembangan web|jasa website|bikin website|bikinin website|buat website|pembuatan website|platform|dashboard|booking|reservasi|payment gateway|inventory|inventaris|inventori|stok|stock|gudang|warehouse|sku|barcode|purchase order|stock opname|multi[-\s]?(?:harga|price|user|cabang|gudang)|kasir|point of sale|software|erp|crm|otomatisasi|automation|aplikasi custom|sistem custom|aplikasi internal|sistem internal)\b/i;
+
+const INVENTORY_TOPIC_PATTERN =
+  /\b(?:inventory|inventaris(?:asi)?|inventori|persediaan(?:\s+barang)?|stok|stock|gudang|warehouse|sku|barcode|qr\s*code|stock\s*opname|stok\s*opname|purchase\s*orders?|batch\s*po|multi[-\s]?(?:harga|price|user|cabang|gudang)|kasir|point\s*of\s*sale|erp|crm|otomatisasi|automation|software\s*custom|aplikasi\s*custom|sistem\s*custom|aplikasi\s*internal|sistem\s*internal|aplikasi\s*kasir|sistem\s*kasir)\b/i;
 
 const DEVELOPER_TOPIC_PATTERN =
   /\b(web developer|developer web|pengembang web|pengembang aplikasi|programmer web|web programmer|dev web|developer|programmer|pemrogram|frontend|front-end|backend|back-end|fullstack|full stack|full-stack|software engineer|software developer|software house|mobile developer|app developer|react developer|nextjs developer|laravel developer|agensi web|web agency|digital agency|freelancer web|web freelancer)\b/i;
@@ -71,6 +74,134 @@ export function isBuyerIntentQuery(query: string): boolean {
   return BUYER_QUERY_INTENT_PATTERN.test(cleaned);
 }
 
+/**
+ * Inventory/stock/POS and custom business-app requests are buyer-intent
+ * website leads even when the author never writes "website".
+ */
+const INVENTORY_TOPIC_QUERY_PATTERN =
+  /\b(?:inventory|inventaris(?:asi)?|inventori|persediaan|stok|stock|gudang|warehouse|sku|barcode|purchase\s+orders?|stock\s+opname|stok\s+opname|kasir|point\s+of\s+sale|erp|crm|aplikasi\s+custom|sistem\s+custom|custom\s+(?:app|software|system))\b/i;
+
+/** Bilingual inventory terms added to AI plan criteria when they are missing. */
+const INVENTORY_CRITERIA_TERMS = [
+  "inventory",
+  "inventaris",
+  "stok",
+  "stock",
+  "sku",
+  "barcode",
+  "aplikasi inventory",
+  "sistem stok",
+  "stock management",
+  "purchase order",
+  "stock opname",
+  "multi-user",
+  "multi-harga",
+  "aplikasi kasir",
+  "point of sale",
+  "erp",
+  "crm",
+  "otomatisasi",
+  "aplikasi custom",
+  "sistem custom",
+] as const;
+
+/**
+ * Ensures a full AI-planned buyer query set still searches for inventory /
+ * stock / custom business-app buyers, replacing only tail slots while keeping
+ * user keywords and the AI's leading wording intact.
+ */
+export function ensureInventoryBuyerQueries(
+  plan: SearchPlan,
+  rulesPlan: SearchPlan,
+  maxQueries: number,
+  language: SearchPostLanguage = "all",
+  keywords: readonly string[] = [],
+): SearchPlan {
+  if (!isBuyerIntentPlan(plan)) return plan;
+  const limit = Math.max(1, Math.floor(maxQueries));
+  if (limit < 2) return plan;
+  const queries = plan.queries.slice(0, limit);
+  if (queries.some((query) => INVENTORY_TOPIC_QUERY_PATTERN.test(query))) {
+    return plan;
+  }
+  const rulesInventory = rulesPlan.queries.filter(
+    (query) =>
+      isBuyerIntentQuery(query) && INVENTORY_TOPIC_QUERY_PATTERN.test(query),
+  );
+  if (rulesInventory.length === 0) return plan;
+  const matchesLanguage = (query: string) =>
+    language === "id"
+      ? hasIndonesianQuery(query)
+      : language === "en"
+        ? !hasIndonesianQuery(query)
+        : true;
+  const candidates = rulesInventory.filter(matchesLanguage);
+  if (candidates.length === 0) return plan;
+  const maxAdd = language === "all" && limit >= 8 ? 2 : 1;
+  const leadingCount = Math.min(cleanKeywords(keywords, limit).length, queries.length);
+  const next = [...queries];
+  const seen = new Set(next.map((query) => query.trim().toLowerCase()));
+  const injected = new Set<string>();
+  let replaceIndex = next.length - 1;
+  let added = 0;
+  for (const candidate of candidates) {
+    if (added >= maxAdd) break;
+    const key = candidate.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    if (next.length < limit) {
+      next.push(candidate);
+    } else {
+      while (
+        replaceIndex >= leadingCount &&
+        injected.has(next[replaceIndex].trim().toLowerCase())
+      ) {
+        replaceIndex -= 1;
+      }
+      if (replaceIndex < leadingCount) break;
+      const removedKey = next[replaceIndex].trim().toLowerCase();
+      seen.delete(removedKey);
+      next[replaceIndex] = candidate;
+      replaceIndex -= 1;
+    }
+    seen.add(key);
+    injected.add(key);
+    added += 1;
+  }
+  return added > 0 ? { ...plan, queries: next.slice(0, limit) } : plan;
+}
+
+/**
+ * Keeps an active AI include-keyword filter from dropping inventory/custom-app
+ * buyers that use stock/POS wording instead of the word "website".
+ */
+export function ensureInventoryCriteria(
+  plan: SearchPlan,
+  rulesPlan: SearchPlan,
+): SearchPlan {
+  if (!isBuyerIntentPlan(plan)) return plan;
+  const current = plan.criteria.includeKeywords;
+  if (current.length === 0) return plan;
+  const currentSet = new Set(
+    current.map((keyword) => keyword.trim().toLowerCase()),
+  );
+  const ruleKeywords = new Set(
+    rulesPlan.criteria.includeKeywords.map((keyword) => keyword.toLowerCase()),
+  );
+  const additions = INVENTORY_CRITERIA_TERMS.filter(
+    (term) => ruleKeywords.has(term) && !currentSet.has(term),
+  ).slice(0, 14);
+  if (additions.length === 0) return plan;
+  const merged = cleanKeywords(
+    [...current, ...additions],
+    Math.min(30, Math.max(20, current.length + additions.length)),
+  );
+  if (merged.length === current.length) return plan;
+  return {
+    ...plan,
+    criteria: { ...plan.criteria, includeKeywords: merged },
+  };
+}
+
 /** Deterministic generic buyer phrasings used when AI plans omit them. */
 export const DEFAULT_GENERIC_BUYER_QUERIES = [
   "butuh website",
@@ -81,6 +212,10 @@ export const DEFAULT_GENERIC_BUYER_QUERIES = [
   "need a web app",
   "cari jasa website",
   "website developer needed",
+  "butuh aplikasi inventory",
+  "need an inventory app",
+  "butuh sistem stok",
+  "need custom inventory software",
 ] as const;
 
 function sameQuery(a: string, b: string): boolean {
@@ -349,6 +484,45 @@ const WEBSITE_TERMS = [
   "sistem",
   "aplikasi web",
   "web application",
+  "inventory",
+  "inventaris",
+  "inventori",
+  "inventory management",
+  "aplikasi inventory",
+  "sistem inventory",
+  "aplikasi inventaris",
+  "sistem inventaris",
+  "aplikasi stok",
+  "sistem stok",
+  "manajemen stok",
+  "stok",
+  "stock",
+  "stock management",
+  "gudang",
+  "warehouse",
+  "sku",
+  "barcode",
+  "scan barcode",
+  "purchase order",
+  "batch po",
+  "stock opname",
+  "stok opname",
+  "multi-user",
+  "multi-harga",
+  "multi-price",
+  "multi-cabang",
+  "notifikasi stok",
+  "laporan stok",
+  "aplikasi kasir",
+  "sistem kasir",
+  "point of sale",
+  "erp",
+  "crm",
+  "otomatisasi",
+  "automation",
+  "software custom",
+  "aplikasi custom",
+  "sistem custom",
   "landing page",
   "webpage",
   "web page",
@@ -507,6 +681,20 @@ const TOPIC_SYNONYMS: Record<string, string[]> = {
   logo: ["logo", "branding"],
   video: ["video"],
   musik: ["music"],
+  inventory: ["stok", "inventaris", "inventori", "stock", "gudang"],
+  inventaris: ["inventory", "stok", "stock"],
+  inventori: ["inventory", "stok", "stock"],
+  stok: ["stock", "inventory"],
+  stock: ["stok", "inventory"],
+  gudang: ["warehouse", "stok"],
+  warehouse: ["gudang", "stok"],
+  sku: ["sku", "kode barang"],
+  barcode: ["barcode", "scan barcode"],
+  kasir: ["cashier", "pos", "point of sale"],
+  pos: ["kasir", "point of sale"],
+  otomatisasi: ["automation"],
+  automation: ["otomatisasi"],
+  persediaan: ["inventory", "stok"],
 };
 
 /** Directional Indonesian-to-English topic words for natural English queries. */
@@ -577,6 +765,17 @@ const INDONESIAN_TOPIC_TO_ENGLISH: Record<string, string> = {
   laporan: "report",
   analitik: "analytics",
   otomatisasi: "automation",
+  inventory: "inventory",
+  inventaris: "inventory",
+  inventori: "inventory",
+  stok: "stock",
+  stock: "stock",
+  gudang: "warehouse",
+  sku: "sku",
+  barcode: "barcode",
+  kasir: "POS",
+  persediaan: "inventory",
+  barang: "item",
 };
 
 const TOPIC_ENGLISH_PHRASES: Record<string, string> = {
@@ -598,6 +797,19 @@ const TOPIC_ENGLISH_PHRASES: Record<string, string> = {
   "toko kue": "bakery",
   "rumah makan": "restaurant",
   "social media": "social media",
+  "aplikasi inventory": "inventory app",
+  "aplikasi inventaris": "inventory app",
+  "sistem inventory": "inventory system",
+  "aplikasi stok": "stock management app",
+  "sistem stok": "stock management system",
+  "manajemen stok": "stock management",
+  "aplikasi gudang": "warehouse management app",
+  "aplikasi kasir": "POS app",
+  "sistem kasir": "POS system",
+  "stock opname": "stock opname",
+  "aplikasi custom": "custom app",
+  "sistem custom": "custom system",
+  "software custom": "custom software",
 };
 
 function englishTopicVariant(topic: string): string {
@@ -619,10 +831,10 @@ function englishTopicVariant(topic: string): string {
 }
 
 const INDONESIAN_QUERY_MARKER =
-  /\b(butuh|membutuhkan|perlu|jasa|bikin|bikinin|buat|buatin|pembuatan|cari|mencari|carikan|lowongan|loker|dibutuhkan|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|rekomendasiin|karyawan|kandidat|proyek|pekerjaan|kue|warung|umkm|ukm|usaha|bisnis|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring|e-commerce|online|murah|cepat|profesional|terpercaya|berkualitas|siap|bantu|tolong|minta|ingin|mau|pengen|pingin|sedang|lagi|orang|para|bisa|tidak|belum|sudah|dari|dan|atau|di|ke|saya|aku|kami|kita|adalah|untuk|dengan|kalau|jika|biar|supaya)\b/i;
+  /\b(butuh|membutuhkan|perlu|jasa|bikin|bikinin|buat|buatin|pembuatan|cari|mencari|carikan|lowongan|loker|dibutuhkan|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|rekomendasiin|karyawan|kandidat|proyek|pekerjaan|kue|warung|umkm|ukm|usaha|bisnis|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring|e-commerce|online|murah|cepat|profesional|terpercaya|berkualitas|siap|bantu|tolong|minta|ingin|mau|pengen|pingin|sedang|lagi|orang|para|bisa|tidak|belum|sudah|dari|dan|atau|di|ke|saya|aku|kami|kita|adalah|untuk|dengan|kalau|jika|biar|supaya|inventaris|inventori|stok|gudang|kasir|persediaan|otomatisasi|multi-harga|multi-cabang)\b/i;
 
 const INDONESIAN_GOAL_MARKER =
-  /\b(saya|aku|kami|kita|ingin|mau|pengen|pingin|cari|mencari|butuh|membutuhkan|perlu|yang|untuk|dengan|aplikasi|desain|pembuatan|jasa|bisnis|usaha|pelanggan|klien|lowongan|loker|dibutuhkan|toko|situs|buat|bikin|dan|atau|dari|ke|di|para|orang|sedang|lagi|kue|warung|umkm|ukm|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|masakan|laman|olshop|online|murah|cepat|profesional|terpercaya|berkualitas|rekomendasi|sarankan|saran|minta|tolong|bantu|bisa|tidak|belum|sudah|kalau|jika|biar|supaya|karyawan|kandidat|proyek|pekerjaan|perusahaan|layanan|produk|usaha|bisnis)\b/i;
+  /\b(saya|aku|kami|kita|ingin|mau|pengen|pingin|cari|mencari|butuh|membutuhkan|perlu|yang|untuk|dengan|aplikasi|desain|pembuatan|jasa|bisnis|usaha|pelanggan|klien|lowongan|loker|dibutuhkan|toko|situs|buat|bikin|dan|atau|dari|ke|di|para|orang|sedang|lagi|kue|warung|umkm|ukm|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|masakan|laman|olshop|online|murah|cepat|profesional|terpercaya|berkualitas|rekomendasi|sarankan|saran|minta|tolong|bantu|bisa|tidak|belum|sudah|kalau|jika|biar|supaya|karyawan|kandidat|proyek|pekerjaan|perusahaan|layanan|produk|usaha|bisnis|inventaris|inventori|stok|gudang|kasir|persediaan|otomatisasi)\b/i;
 
 export function hasIndonesianQuery(query: string): boolean {
   return INDONESIAN_QUERY_MARKER.test(query);
@@ -738,17 +950,36 @@ function selectCandidateQueries(
     maxQueries: number;
     preferIndonesian: boolean;
     rotationSeed?: number;
+    /** Surfaces one inventory/custom-app query when budget allows. */
+    promoteInventory?: boolean;
   },
 ): string[] {
-  const { language, maxQueries, preferIndonesian, rotationSeed } = options;
+  const {
+    language,
+    maxQueries,
+    preferIndonesian,
+    rotationSeed,
+    promoteInventory,
+  } = options;
   const id = rotateListDeterministically(pair.id, rotationSeed, 0);
   const en = rotateListDeterministically(pair.en, rotationSeed, 1);
   if (language === "id") return id.slice(0, maxQueries);
   if (language === "en") return en.slice(0, maxQueries);
   if (maxQueries <= 1) return preferIndonesian ? id.slice(0, 1) : en.slice(0, 1);
+  const order = Array.from(
+    { length: Math.max(id.length, en.length) },
+    (_, index) => index,
+  );
+  const inventoryIndex = promoteInventory
+    ? id.findIndex((query) => INVENTORY_TOPIC_QUERY_PATTERN.test(query))
+    : -1;
+  if (maxQueries >= 8 && inventoryIndex >= 3 && inventoryIndex < order.length) {
+    const [promoted] = order.splice(inventoryIndex, 1);
+    order.splice(3, 0, promoted);
+  }
   const result: string[] = [];
-  const max = Math.max(id.length, en.length);
-  for (let index = 0; index < max && result.length < maxQueries; index += 1) {
+  for (const index of order) {
+    if (result.length >= maxQueries) break;
     const first = preferIndonesian ? id[index] : en[index];
     const second = preferIndonesian ? en[index] : id[index];
     if (first) result.push(first);
@@ -781,16 +1012,34 @@ export function planSearchWithRules(input: {
         ? "discussion"
         : "needs_service";
 
-  const hasWebsiteTopic = WEBSITE_TOPIC_PATTERN.test(goal);
+  const hasInventoryTopic = INVENTORY_TOPIC_PATTERN.test(goal);
+  const hasWebsiteTopic =
+    WEBSITE_TOPIC_PATTERN.test(goal) || hasInventoryTopic;
   const hasDeveloperTopic = DEVELOPER_TOPIC_PATTERN.test(goal);
   const genericTopic = extractGenericTopic(goal, keywords);
   const englishGenericTopic = genericTopic
     ? englishTopicVariant(genericTopic)
     : "";
+  const inventoryTerms = hasInventoryTopic
+    ? Array.from(
+        new Set([
+          genericTopic && genericTopic.length <= 40 ? genericTopic : "",
+          ...(englishGenericTopic && englishGenericTopic.length <= 40
+            ? [englishGenericTopic]
+            : []),
+          ...WEBSITE_TERMS.filter((term) =>
+            /inventaris|inventori|inventory|stok|stock|gudang|warehouse|sku|barcode|purchase order|stock opname|multi-|kasir|point of sale|erp|crm|otomatisasi|automation|persediaan|aplikasi custom|sistem custom|software custom/.test(
+              term,
+            ),
+          ),
+        ]),
+      ).filter(Boolean)
+    : [];
   const topicTerms: string[] =
     hasWebsiteTopic || hasDeveloperTopic
       ? Array.from(
           new Set([
+            ...inventoryTerms,
             ...(hasWebsiteTopic ? WEBSITE_TERMS : []),
             ...(hasDeveloperTopic ? DEVELOPER_TERMS : []),
           ]),
@@ -816,13 +1065,15 @@ export function planSearchWithRules(input: {
           )
         : [];
   const topicLabel =
-    hasWebsiteTopic && hasDeveloperTopic
-      ? "website / web developer"
-      : hasWebsiteTopic
-        ? "website"
-        : hasDeveloperTopic
-          ? "web developer"
-          : genericTopic || "the topic";
+    hasInventoryTopic
+      ? "inventory / custom business app"
+      : hasWebsiteTopic && hasDeveloperTopic
+        ? "website / web developer"
+        : hasWebsiteTopic
+          ? "website"
+          : hasDeveloperTopic
+            ? "web developer"
+            : genericTopic || "the topic";
 
   let candidatePair: CandidatePair;
   if (intent === "hiring") {
@@ -979,7 +1230,38 @@ export function planSearchWithRules(input: {
     }
   } else {
     // needs_service
-    if (hasWebsiteTopic) {
+    if (hasInventoryTopic) {
+      candidatePair = {
+        id: [
+          "butuh aplikasi inventory",
+          "butuh aplikasi inventory custom",
+          "cari jasa pembuatan aplikasi inventory",
+          "butuh sistem inventory",
+          "butuh aplikasi stok",
+          "butuh sistem stok barang",
+          "butuh aplikasi gudang",
+          "butuh software inventory",
+          "bikinin aplikasi inventory",
+          "butuh aplikasi kasir dan stok",
+          "butuh aplikasi custom",
+          "butuh otomatisasi stok",
+        ],
+        en: [
+          "need an inventory app",
+          "need custom inventory software",
+          "need inventory management system",
+          "looking for inventory app developer",
+          "need a stock management system",
+          "need warehouse management system",
+          "need inventory app with barcode",
+          "inventory app developer needed",
+          "looking for custom software developer",
+          "need a custom business app",
+          "need custom app developer",
+          "need stock automation",
+        ],
+      };
+    } else if (hasWebsiteTopic) {
       candidatePair = {
         id: [
           "bikinin website",
@@ -987,6 +1269,11 @@ export function planSearchWithRules(input: {
           "cari jasa website",
           "butuh jasa website",
           "butuh dibuatkan website",
+          "butuh aplikasi inventory",
+          "butuh sistem stok",
+          "butuh aplikasi custom",
+          "butuh laporan stok",
+          "butuh aplikasi kasir",
           "butuh landing page",
           "butuh company profile",
           "cari web developer",
@@ -1001,6 +1288,11 @@ export function planSearchWithRules(input: {
           "looking for web developer",
           "need a web developer",
           "website developer needed",
+          "need an inventory app",
+          "need custom inventory software",
+          "need a stock management system",
+          "need a custom web app",
+          "need custom app developer",
           "need website for business",
           "looking for website developer",
           "custom website needed",
@@ -1085,6 +1377,8 @@ export function planSearchWithRules(input: {
     maxQueries,
     preferIndonesian: isLikelyIndonesianGoal(goal),
     rotationSeed: input.rotationSeed,
+    promoteInventory:
+      intent === "needs_service" && hasWebsiteTopic && !hasInventoryTopic,
   });
   const queries = cleanQueries(candidates, maxQueries, keywords);
   if (queries.length === 0) {
@@ -1093,7 +1387,7 @@ export function planSearchWithRules(input: {
 
   const criteria: SearchPlanCriteria = {
     intents: [intent],
-    includeKeywords: cleanKeywords(topicTerms, 30),
+    includeKeywords: cleanKeywords(topicTerms, 90),
     excludeKeywords:
       intent === "needs_service"
         ? [
