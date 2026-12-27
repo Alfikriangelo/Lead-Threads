@@ -157,7 +157,7 @@ Product pages (all require a signed-in session except auth pages):
 
 | Route | Description |
 | --- | --- |
-| `/login`, `/register` | Sign in, create an account, or enter the demo workspace |
+| `/login`, `/request-demo` | Sign in, send a demo request to the owner, or enter the demo workspace when enabled. `/register` redirects to `/request-demo` |
 | `/dashboard` | Overview, stats, distributions, recent activity, source statuses, quick search |
 | `/search` | Goal search, optional topic keywords, source queries, filters, results, recent search history, manual import |
 | `/history` | Full search history with pagination and per-entry delete |
@@ -243,9 +243,10 @@ The mode is detected automatically:
 - Set `APP_MODE=demo` to force demo mode even when Supabase is configured.
 
 In demo mode, `/login` offers a one-click "Open demo workspace" button that
-signs into the shared local workspace. Both that workspace and accounts
-registered through `/register` start empty, and keep whatever you add in
-`.data/demo-db.json`. As in Supabase mode, new analysis uses Groq when
+signs into the shared local workspace, which starts empty and keeps whatever
+you add in `.data/demo-db.json`. Public account creation is replaced by the
+Request demo form at `/request-demo`, which emails the owner so they can follow
+up with each requester. As in Supabase mode, new analysis uses Groq when
 `GROQ_API_KEY` is set and the local analyzer when it is empty.
 
 ### Environment variables
@@ -282,6 +283,9 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `THREADS_CKELEPEL_AUTHORIZATION_STATUS` | `pending` | Must be `approved` for the ckelepel-threads gate to open |
 | `THREADS_CKELEPEL_REVIEW_REFERENCE` | empty | Non-empty internal review reference required by the ckelepel gate; never returned in API responses |
 | `GOOGLE_MAPS_API` | empty | Server-only key for Google Places API (New) Text Search used by Local Leads; enable billing and Places API (New) in Google Cloud; never exposed to the browser |
+| `RESEND_API_KEY` | empty | Optional server-only Resend API key for demo request emails; when set, demo requests send through Resend |
+| `DEMO_REQUEST_FROM_EMAIL` | `Threads Lead Finder <onboarding@resend.dev>` | Sender used for Resend demo request emails; use a verified domain address in production |
+| `DEMO_REQUEST_TO_EMAIL` | `alfikriwork@gmail.com` | Recipient of public demo request emails; when Resend is not configured, FormSubmit.co delivers to this address after its first-time activation email |
 | `COOKIE_SECURE` | Vercel: `true`, else `false` | `Secure` flag for the demo session cookie. Leave `false` for local `http://localhost` |
 | `DEMO_DATA_FILE` | `.data/demo-db.json` | Optional path override for the demo JSON database |
 
@@ -830,11 +834,12 @@ app/
   robots.ts, sitemap.ts       Metadata routes
   globals.css                 Landing/policy tokens, resets, 404 styles
   icon.svg                    Favicon
-  actions/auth.ts             Server actions: sign in, register, demo, sign out
+  actions/auth.ts             Server actions: sign in, demo workspace, sign out
+  actions/demo-request.ts     Server action: send demo request email to owner
   (product)/                  Product route group (noindex)
     layout.tsx                Product metadata/viewport, loads product.css
     product.css               Scoped Tailwind v4 theme, utilities, base reset
-    (auth)/login, register    Auth pages
+    (auth)/login, request-demo Auth pages (`/register` redirects to request-demo)
     (workspace)/              Dashboard, search, history, automation, leads, local leads, settings
   api/                        Route handlers with the JSON response envelope
 components/

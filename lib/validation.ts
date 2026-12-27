@@ -106,6 +106,37 @@ export const registerSchema = z
     path: ["confirmPassword"],
   });
 
+export const demoRequestSchema = z
+  .object({
+    fullName: z
+      .string()
+      .trim()
+      .min(2, "Enter your full name.")
+      .max(80, "Keep your name under 80 characters.")
+      .refine((value) => !/[\r\n\t]/.test(value), {
+        message: "Enter your name on a single line.",
+      }),
+    email: emailSchema,
+    company: z
+      .string()
+      .trim()
+      .max(120, "Keep your company or workspace name under 120 characters.")
+      .refine((value) => !/[\r\n\t]/.test(value), {
+        message: "Enter your company or workspace name on a single line.",
+      })
+      .optional()
+      .transform((value) => (value ? value : undefined)),
+    message: z
+      .string()
+      .trim()
+      .max(1000, "Keep your message under 1000 characters.")
+      .optional()
+      .transform((value) => (value ? value : undefined)),
+  })
+  .strict();
+
+export type DemoRequestInput = z.infer<typeof demoRequestSchema>;
+
 const keywordSchema = z
   .string()
   .trim()
@@ -665,6 +696,6 @@ export function safeNextPath(
   if (next.startsWith("//") || next.startsWith("/\\")) return fallback;
   if (next.includes("\\") || /[\r\n\t]/.test(next)) return fallback;
   if (next.startsWith("/api/")) return fallback;
-  if (/^\/(login|register)(?:[/?#]|$)/.test(next)) return fallback;
+  if (/^\/(login|register|request-demo)(?:[/?#]|$)/.test(next)) return fallback;
   return next;
 }

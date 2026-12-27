@@ -10,6 +10,7 @@ import {
   rawAiAnalysisSchema,
 } from "@/lib/ai/schema";
 import {
+  demoRequestSchema,
   hasUnsupportedKeys,
   leadListQuerySchema,
   normalizeKeywords,
@@ -302,6 +303,65 @@ describe("search validation", () => {
     assert.equal(safeNextPath("//evil.example"), "/dashboard");
     assert.equal(safeNextPath("/api/search"), "/dashboard");
     assert.equal(safeNextPath("/login"), "/dashboard");
+    assert.equal(safeNextPath("/register"), "/dashboard");
+    assert.equal(safeNextPath("/request-demo"), "/dashboard");
+  });
+
+  it("validates and normalizes public demo requests", () => {
+    const parsed = demoRequestSchema.parse({
+      fullName: "  Siti Rahma  ",
+      email: "  SITI@Example.com ",
+      company: "  Kopi Kita  ",
+      message: "  Ingin mencoba lead lokal.  ",
+    });
+    assert.deepEqual(parsed, {
+      fullName: "Siti Rahma",
+      email: "siti@example.com",
+      company: "Kopi Kita",
+      message: "Ingin mencoba lead lokal.",
+    });
+    assert.deepEqual(
+      demoRequestSchema.parse({
+        fullName: "Budi",
+        email: "budi@example.com",
+        company: "   ",
+        message: "",
+      }),
+      {
+        fullName: "Budi",
+        email: "budi@example.com",
+        company: undefined,
+        message: undefined,
+      },
+    );
+    assert.equal(
+      demoRequestSchema.safeParse({ fullName: "B", email: "bad@example" })
+        .success,
+      false,
+    );
+    assert.equal(
+      demoRequestSchema.safeParse({
+        fullName: "Valid Name",
+        email: "valid@example.com",
+        role: "admin",
+      }).success,
+      false,
+    );
+    assert.equal(
+      demoRequestSchema.safeParse({
+        fullName: "Valid\r\nBcc: victim@example.com",
+        email: "valid@example.com",
+      }).success,
+      false,
+    );
+    assert.equal(
+      demoRequestSchema.safeParse({
+        fullName: "Valid Name",
+        email: "valid@example.com",
+        company: "Line one\nLine two",
+      }).success,
+      false,
+    );
   });
 });
 

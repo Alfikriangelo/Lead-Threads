@@ -29,6 +29,8 @@ const nextConfig: NextConfig = {
       // /policy stays reachable for older links, and /privacy redirects to the
       // canonical path for Meta App Review forms.
       { source: "/privacy", destination: "/privacy-policy", permanent: true },
+      // Public account creation is replaced by demo requests.
+      { source: "/register", destination: "/request-demo", permanent: false },
     ];
   },
   async headers() {

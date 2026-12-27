@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
   DEFAULT_THREADS_SCOPES,
+  getDemoRequestEmailConfig,
   getGoogleMapsApiKey,
   isGoogleMapsConfigured,
   isMetaThreadsApiEnabled,
@@ -14,6 +15,9 @@ const ENV_KEYS = [
   "THREADS_APP_SECRET",
   "TOKEN_ENCRYPTION_KEY",
   "GOOGLE_MAPS_API",
+  "RESEND_API_KEY",
+  "DEMO_REQUEST_FROM_EMAIL",
+  "DEMO_REQUEST_TO_EMAIL",
 ] as const;
 
 function setEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>) {
@@ -74,5 +78,26 @@ describe("Google Maps configuration", () => {
     setEnv({ GOOGLE_MAPS_API: " test-maps-key " });
     assert.equal(getGoogleMapsApiKey(), "test-maps-key");
     assert.equal(isGoogleMapsConfigured(), true);
+  });
+});
+
+describe("Demo request email configuration", () => {
+  it("defaults to the owner mailbox and supports overrides", () => {
+    setEnv({});
+    assert.deepEqual(getDemoRequestEmailConfig(), {
+      toEmail: "alfikriwork@gmail.com",
+      fromEmail: "Threads Lead Finder <onboarding@resend.dev>",
+      resendApiKey: undefined,
+    });
+    setEnv({
+      RESEND_API_KEY: " re_123 ",
+      DEMO_REQUEST_FROM_EMAIL: " hello@example.com ",
+      DEMO_REQUEST_TO_EMAIL: " owner@example.com ",
+    });
+    assert.deepEqual(getDemoRequestEmailConfig(), {
+      toEmail: "owner@example.com",
+      fromEmail: "hello@example.com",
+      resendApiKey: "re_123",
+    });
   });
 });

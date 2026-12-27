@@ -33,11 +33,6 @@ export default function LoginForm({
     initialState,
   );
 
-  const registerHref =
-    next !== "/dashboard"
-      ? `/register?next=${encodeURIComponent(next)}`
-      : "/register";
-
   return (
     <div>
       <form action={formAction} className="mt-6 space-y-4" noValidate>
@@ -104,10 +99,10 @@ export default function LoginForm({
       <p className="mt-5 text-center text-sm text-muted">
         New to Threads Lead Finder?{" "}
         <Link
-          href={registerHref}
+          href="/request-demo"
           className="font-medium text-accent underline-offset-4 hover:underline"
         >
-          Create an account
+          Request demo
         </Link>
       </p>
 

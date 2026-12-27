@@ -3,6 +3,8 @@
  * Intentionally free of "server-only" so `proxy.ts` can read the same config.
  */
 
+import { CONTACT_EMAIL, SITE_NAME } from "./site";
+
 export type AppMode = "demo" | "supabase";
 
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
@@ -325,6 +327,21 @@ export function getGoogleMapsApiKey(): string | undefined {
 
 export function isGoogleMapsConfigured(): boolean {
   return Boolean(getGoogleMapsApiKey());
+}
+
+/** Destination and provider settings for public demo request emails. */
+export function getDemoRequestEmailConfig(): {
+  toEmail: string;
+  fromEmail: string;
+  resendApiKey?: string;
+} {
+  return {
+    toEmail: read("DEMO_REQUEST_TO_EMAIL") ?? CONTACT_EMAIL,
+    fromEmail:
+      read("DEMO_REQUEST_FROM_EMAIL") ??
+      `${SITE_NAME} <onboarding@resend.dev>`,
+    resendApiKey: read("RESEND_API_KEY"),
+  };
 }
 
 export function isCookieSecure(): boolean {

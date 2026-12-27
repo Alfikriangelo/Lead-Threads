@@ -53,6 +53,7 @@ export const config = {
     "/settings/:path*",
     "/login",
     "/register",
+    "/request-demo",
     "/api/:path*",
   ],
 };
