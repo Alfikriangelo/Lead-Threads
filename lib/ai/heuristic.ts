@@ -446,6 +446,11 @@ const SELLER_OFFERING_GUARD_PATTERNS: readonly RegExp[] = [
   /\b(?:i|we)\s+(?:build|create|design|develop|make)\b[^.!?\n]{0,60}\b(?:websites?|web ?apps?|landing pages?|online stores?|e-?commerce (?:sites?|websites?|stores?|shops?)|web applications?)\b/i,
   // "Do you need a website for your business? Start with a link."
   /\bdo you need (?:a |an )?(?:new )?(?:website|web ?site|web ?app|landing page|online store|e-?commerce(?: website)?)\b/i,
+  // "Need a website for your clinic or healthcare business? Get it live..."
+  // "Need a Website or App for your business? ... ₹29,999"
+  /\b(?:need|want)\s+(?:a|an)?\s*(?:new\s+|professional\s+|modern\s+|custom\s+)?(?:website|web ?site|web ?app|landing page|online store|e-?commerce(?: website)?|app|application)\b[^.!?\n]{0,60}\bfor your\b/i,
+  // "GET IT LIVE WITHIN JUST 7 DAYS!"
+  /\bget it live within\b/i,
   // "You need a new website for your business. We've got you covered."
   /\bwe(?:'ve| have)?\s+got\s+(?:you|u)\s+covered\b/i,
   // "Start your online store today. Let's build your online store."
@@ -529,6 +534,17 @@ const NON_BUYER_DISCUSSION_GUARD_PATTERNS: readonly RegExp[] = [
   // Asking whether an existing product exists, not hiring someone to build one:
   // "Is there a website or app where old people need friends?"
   /^\s*is there (?:a|an) (?:website|web ?app|app|platform|tool|service)\b[^?]{0,100}\b(?:where|that|which)\b/i,
+  // Marketing/discussion hooks aimed at business owners:
+  // "Why do you not have a website for your business?"
+  /\bwhy (?:do|don'?t) you (?:not )?(?:have|need)\b[^?]{0,100}\b(?:website|web ?site|web ?app|landing page|online store|e-?commerce)\b/i,
+  // Engagement bait / game-like prompts that mention website options:
+  /\bwhich one (?:will|would|do|did) you (?:pick|choose|prefer)\b/i,
+  /\btipi\s+tipi\s+tap\b/i,
+  // Self-serve or freebie hunting, not a paid buying request.
+  /\bgratis(?:an)?\b/i,
+  /\b(?:cari|nyari|minta)\b[^.!?\n]{0,30}\b(?:gratis|gratisan)\b/i,
+  // Non-website design requests: "LOOKING FOR A LOGO DESIGNER"
+  /\blooking for\s+(?:a\s+|an\s+)?(?:logo|graphic|brand|ui\/ux|thumbnail)\s+designers?\b/i,
   // Career/education posts that happen to mention e-commerce tools.
   /^\s*mau jadi\b/i,
   // Tool/agency promo about testing or replacing a site.
@@ -585,7 +601,8 @@ export function detectNonBuyerGuard(content: string): NonBuyerGuard | null {
   const text = normalizeText(content);
   if (!text) return null;
   const strongOffering = STRONG_OFFERING_OVERRIDE_PATTERN.test(text);
-  if (FIRST_PERSON_BUYER_NEED.test(text) && !strongOffering) return null;
+  const firstPersonBuyerNeed =
+    FIRST_PERSON_BUYER_NEED.test(text) && !strongOffering;
   const askingForProvider = ASKING_FOR_PROVIDER_PATTERN.test(text);
 
   if (JOB_POSTING_PATTERN.test(text)) {
@@ -619,7 +636,10 @@ export function detectNonBuyerGuard(content: string): NonBuyerGuard | null {
   const matchesDiscussion = NON_BUYER_DISCUSSION_GUARD_PATTERNS.some(
     (pattern) => pattern.test(text),
   );
-  if (matchesDiscussion) {
+  // A direct first-person buying request protects against weaker discussion
+  // patterns, but not against explicit non-buyer signals like freebie hunting.
+  const explicitNonBuyerSignal = /\bgratis(?:an)?\b/i.test(text);
+  if (matchesDiscussion && (!firstPersonBuyerNeed || explicitNonBuyerSignal)) {
     return {
       kind: "discussion",
       classification: "General Business Discussion",

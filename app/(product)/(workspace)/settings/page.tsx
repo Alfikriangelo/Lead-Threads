@@ -36,9 +36,11 @@ import { getAiProviderInfo } from "@/lib/ai";
 import { requireUser } from "@/lib/auth";
 import {
   THREADS_COMMUNITIES,
+  defaultThreadsCommunityIds,
   normalizeSearchSource,
   normalizeThreadsCommunityIds,
   type SearchSource,
+  type ThreadsCommunityId,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
@@ -145,6 +147,15 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
     normalizedScheduleSource && normalizedScheduleSource !== "demo"
       ? normalizedScheduleSource
       : defaultScheduleSource;
+  const savedCommunityIds = normalizeThreadsCommunityIds(
+    schedule?.communityIds ?? [],
+  );
+  const initialCommunityIds: ThreadsCommunityId[] =
+    isOwner && savedScheduleSource === "ckelepel_threads"
+      ? savedCommunityIds.length > 0
+        ? savedCommunityIds
+        : defaultThreadsCommunityIds()
+      : [];
   const initialSchedule: ScheduleFormValues = {
     enabled: schedule?.enabled ?? false,
     goal: schedule?.goal ?? "",
@@ -157,10 +168,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
     ),
     autoReply: schedule?.autoReply ?? false,
     maxRepliesPerRun: schedule?.maxRepliesPerRun ?? 3,
-    communityIds:
-      isOwner && savedScheduleSource === "ckelepel_threads"
-        ? normalizeThreadsCommunityIds(schedule?.communityIds ?? [])
-        : [],
+    communityIds: initialCommunityIds,
   };
   const threadsConnected = connection?.connectionStatus === "connected";
   const threadsExpired = connection?.connectionStatus === "expired";

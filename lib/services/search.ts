@@ -1567,15 +1567,22 @@ export async function runSearch(
       const publicPosts = tagPosts(publicResult, publicOriginSource);
       const homePosts = tagPosts(homeResult, "threads_home_feed");
       const communityPosts = tagPosts(communityResult, "ckelepel_threads");
-      const mergedSeen = new Set<string>();
+      const mergedById = new Map<string, SourceTaggedPost>();
       const merged: SourceTaggedPost[] = [];
       let duplicates = 0;
       for (const post of [...publicPosts, ...homePosts, ...communityPosts]) {
-        if (mergedSeen.has(post.externalPostId)) {
+        const existing = mergedById.get(post.externalPostId);
+        if (existing) {
           duplicates += 1;
+          // A post returned by both a public/home source and a Threads
+          // Community keeps its original identity/source but still carries the
+          // community badge and community_id.
+          if (!existing.communityId && post.communityId) {
+            existing.communityId = post.communityId;
+          }
           continue;
         }
-        mergedSeen.add(post.externalPostId);
+        mergedById.set(post.externalPostId, post);
         merged.push(post);
       }
       if (duplicates > 0) {

@@ -6,6 +6,7 @@ import {
   unauthorizedResponse,
 } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
+import { defaultThreadsCommunityIds } from "@/lib/domain";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { getStore } from "@/lib/store";
@@ -47,9 +48,16 @@ export async function PUT(request: Request) {
     const store = await getStore();
     const existing = await store.getSearchSchedule(user.id);
     const timestamp = new Date().toISOString();
+    const communityIds =
+      parsed.data.source === "ckelepel_threads" &&
+      isThreadsHomeFeedOwner(user) &&
+      parsed.data.communityIds.length === 0
+        ? defaultThreadsCommunityIds()
+        : parsed.data.communityIds;
     const saved = await store.saveSearchSchedule({
       userId: user.id,
       ...parsed.data,
+      communityIds,
       lastRunAt: existing?.lastRunAt ?? null,
       lastRunStatus: existing?.lastRunStatus ?? null,
       lastRunError: existing?.lastRunError ?? null,

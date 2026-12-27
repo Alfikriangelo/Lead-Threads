@@ -163,6 +163,25 @@ describe("compareLearningTexts", () => {
     assert.equal(sim.score, 0);
     assert.equal(sim.similar, false);
   });
+
+  it("does not treat long unrelated ad posts as similar via a single shared bigram", () => {
+    const sim = compareLearningTexts(
+      "My clinic website delivers modern healthcare portals and booking systems quickly across Jakarta hospitals today, while our business team supports every practice",
+      "Butuh website business team untuk bakery saya yang baru buka minggu ini",
+    );
+    assert.ok(sim.sharedTokens >= 3);
+    assert.equal(sim.sharedBigrams, 1);
+    assert.equal(sim.similar, false);
+  });
+
+  it("does not mark engagement bait or clinic ads as similar to buyer examples", () => {
+    const buyer = "Saya butuh website untuk usaha toko kue, ada rekomendasi?";
+    const clinicAd =
+      "🏥 NEED A WEBSITE FOR YOUR CLINIC OR HEALTHCARE BUSINESS? GET IT LIVE WITHIN JUST 7 DAYS!";
+    const tipi = "Tipi tipi tap… which one will you pick? Website atau aplikasi?";
+    assert.equal(compareLearningTexts(clinicAd, buyer).similar, false);
+    assert.equal(compareLearningTexts(tipi, buyer).similar, false);
+  });
 });
 
 describe("findSimilarExample / isSuppressedByLearning", () => {
@@ -476,6 +495,38 @@ describe("calibrateAnalysisWithLearning", () => {
     assert.equal(out.isRelevant, true);
     assert.equal(out.classification, "Website Development Needed");
     assert.ok(out.score >= 52);
+  });
+
+  it("does not positively calibrate posts caught by non-buyer guards", () => {
+    const preferences: LearnedPreferences = emptyLearnedPreferences();
+    preferences.relevantExamples.push({
+      analysisId: "a1",
+      postId: "p1",
+      content:
+        "NEED A WEBSITE FOR YOUR CLINIC OR HEALTHCARE BUSINESS? GET IT LIVE WITHIN JUST 7 DAYS!",
+      classification: "Website Development Needed",
+      postIntent: "needs_service",
+      topics: ["website"],
+      requirements: ["Home page"],
+      score: 90,
+      feedbackAt: NOW,
+    });
+    const nearMiss = {
+      ...baseAnalysis,
+      isRelevant: false,
+      classification: "General Business Discussion" as LeadCategory,
+      relevanceScore: 40,
+      opportunityScore: 30,
+      score: 40,
+      priority: "Low" as Priority,
+    };
+    const out = calibrateAnalysisWithLearning(
+      nearMiss,
+      "NEED A WEBSITE FOR YOUR CLINIC OR HEALTHCARE BUSINESS? GET IT LIVE WITHIN JUST 7 DAYS!",
+      preferences,
+    );
+    assert.equal(out, nearMiss);
+    assert.equal(out.isRelevant, false);
   });
 
   it("does not recover from a Not Relevant relevant example", () => {

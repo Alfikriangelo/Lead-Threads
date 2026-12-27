@@ -15,6 +15,7 @@ import {
   type PostRecord,
   type Priority,
 } from "@/lib/domain";
+import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
 
 export const MAX_LEARNED_EXAMPLES_PER_CLASS = 25;
 const MAX_EXAMPLE_CONTENT_CHARS = 1_000;
@@ -293,13 +294,14 @@ export function compareLearningTexts(
     if (rightBigrams.has(bigram)) sharedBigrams += 1;
   }
 
+  // Require dense overlap. Weak shared tokens/bigrams (for example a single
+  // shared bigram in long posts) must never make unrelated posts look similar
+  // enough to inherit positive or negative feedback.
   const similar =
     sharedTokens >= MIN_SHARED_TOKENS &&
     (cosine >= SIMILARITY_COSINE_THRESHOLD ||
       jaccard >= SIMILARITY_JACCARD_THRESHOLD ||
-      (sharedTokens >= 3 && overlap >= SIMILARITY_OVERLAP_THRESHOLD) ||
-      (sharedTokens >= 3 && sharedBigrams >= 1) ||
-      (sharedTokens >= 2 && sharedBigrams >= 2));
+      (sharedTokens >= 3 && overlap >= SIMILARITY_OVERLAP_THRESHOLD));
   const score = Math.max(cosine, jaccard, overlap * 0.85);
 
   return {
@@ -774,6 +776,10 @@ export function calibrateAnalysisWithLearning<T extends CalibratableAnalysis>(
       suggestedReply: null,
     } as T;
   }
+
+  // Providers, ads, and discussion posts detected by deterministic guards must
+  // never be promoted to relevant by learned positive examples.
+  if (detectNonBuyerGuard(content)) return analysis;
 
   const positive = findSimilarExample(content, preferences.relevantExamples);
   if (!positive) return analysis;

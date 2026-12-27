@@ -702,9 +702,9 @@ describe("Ckelepel normalization and safety", () => {
         searchThreads: async () => ({
           status: "ok",
           results: [
-            { id: "dup", text: "First version" },
-            { id: "dup", text: "Second version" },
-            { id: "other", text: "Another post" },
+            { id: "dup", text: "First website version" },
+            { id: "dup", text: "Second website version" },
+            { id: "other", text: "Another website post" },
           ],
         }),
       }),
@@ -712,10 +712,55 @@ describe("Ckelepel normalization and safety", () => {
     const result = await connector.search({ keywords: ["website"], limit: 1 });
     assert.equal(result.posts.length, 1);
     assert.equal(result.posts[0].externalPostId, "dup");
-    assert.equal(result.posts[0].content, "First version");
+    assert.equal(result.posts[0].content, "First website version");
     assert.equal(result.hasMore, true);
     assert.ok(
       result.diagnostics?.some((item) => item.code === "duplicate_record"),
+    );
+  });
+
+  it("drops strict and loose provider posts that mention none of the query terms", async () => {
+    const calls: Array<{ strict?: boolean }> = [];
+    const connector = new CkelepelThreadsConnector({
+      gate: () => gateState(true, true, "REV-1"),
+      loader: async () => ({
+        searchThreads: async (_query, options) => {
+          calls.push(options as { strict?: boolean });
+          if (options?.strict !== false) {
+            return {
+              status: "ok",
+              results: [
+                {
+                  id: "unrelated-strict",
+                  caption: "Mardi Gras season is basically here already",
+                },
+              ],
+            };
+          }
+          return {
+            status: "ok",
+            results: [
+              {
+                id: "unrelated-strict",
+                caption: "Mardi Gras season is basically here already",
+              },
+              {
+                id: "related-loose",
+                caption: "Need a website for my bakery",
+              },
+            ],
+          };
+        },
+      }),
+    });
+    const result = await connector.search({ keywords: ["website"], limit: 5 });
+    assert.deepEqual(calls, [
+      { limit: 5, expand: true, strict: true },
+      { limit: 5, expand: true, strict: false },
+    ]);
+    assert.deepEqual(
+      result.posts.map((post) => post.externalPostId),
+      ["related-loose"],
     );
   });
 

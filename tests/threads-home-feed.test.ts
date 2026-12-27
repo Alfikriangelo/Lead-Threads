@@ -519,6 +519,41 @@ describe("Threads home-feed connector", () => {
     assert.equal(result.hasMore, false);
   });
 
+  it("filters unrelated home-feed posts by query terms while keeping goal-only searches", async () => {
+    const connector = new ThreadsHomeFeedConnector({
+      fetchImpl: (async () =>
+        htmlResponse(
+          feedHtml([
+            feedPost(),
+            feedPost({
+              pk: "pk-home-unrelated",
+              code: "HomeCode2",
+              caption: { text: "Mardi Gras season is basically here already." },
+            }),
+          ]),
+        )) as typeof fetch,
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+    });
+    const filtered = await connector.search({
+      keywords: ["website"],
+      limit: 5,
+      ownerAuthorized: true,
+      cookie: RAW_COOKIE,
+    });
+    assert.deepEqual(
+      filtered.posts.map((post) => post.externalPostId),
+      ["pk-home-1"],
+    );
+
+    const goalOnly = await connector.search({
+      keywords: [],
+      limit: 5,
+      ownerAuthorized: true,
+      cookie: RAW_COOKIE,
+    });
+    assert.equal(goalOnly.posts.length, 2);
+  });
+
   it("paginates the home-feed snapshot with bounded numeric offsets", async () => {
     const connector = new ThreadsHomeFeedConnector({
       fetchImpl: (async () =>
@@ -546,7 +581,7 @@ describe("Threads home-feed connector", () => {
       now: () => new Date("2026-12-25T10:00:00.000Z"),
     });
     const baseInput: ConnectorSearchInput = {
-      keywords: ["website"],
+      keywords: ["website", "sistem stok"],
       limit: 1,
       ownerAuthorized: true,
       cookie: RAW_COOKIE,
@@ -1145,12 +1180,17 @@ describe("Threads home-feed supplemental search", () => {
       posts: [connectorPost("public-scheduled", "2026-12-25T09:00:00.000Z")],
       hasMore: false,
     }));
+    const communityConnector = new StubConnector("ckelepel_threads", () => ({
+      posts: [],
+      hasMore: false,
+    }));
     const schedule = await store.getSearchSchedule(ownerUser.id);
     assert.ok(schedule);
     const result = await runSearchSchedule(schedule, {
       store,
       connector: publicConnector,
       homeFeedConnector: homeConnector,
+      communityConnector,
       now: () => new Date("2026-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });
@@ -1307,12 +1347,17 @@ describe("Threads home-feed supplemental search", () => {
         });
       }) as typeof fetch;
 
+      const communityConnector = new StubConnector("ckelepel_threads", () => ({
+        posts: [],
+        hasMore: false,
+      }));
       const schedule = await store.getSearchSchedule(ownerUser.id);
       assert.ok(schedule);
       const result = await runSearchSchedule(schedule, {
         store,
         connector: publicConnector,
         homeFeedConnector: homeConnector,
+        communityConnector,
         now: () => new Date("2026-12-25T10:00:00.000Z"),
         budgetMs: 30_000,
       });

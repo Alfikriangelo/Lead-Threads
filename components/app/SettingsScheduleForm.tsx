@@ -401,9 +401,9 @@ export default function SettingsScheduleForm({
             })}
           </div>
           <p className={hintClass}>
-            Optional. Include matching posts from the communities you joined in
-            every hourly search. Leave all unchecked to use public Threads and
-            your home feed only.
+            Matching posts from all joined communities are included by default.
+            Uncheck any community to exclude it from hourly searches; if all are
+            unchecked, every joined community is still used by default.
           </p>
         </fieldset>
       ) : null}

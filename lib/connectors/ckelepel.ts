@@ -10,6 +10,7 @@ import {
 import { isSearchPostLanguage } from "@/lib/domain";
 import { matchesPostLanguage } from "@/lib/post-language";
 import { isWithinWibDateRange } from "@/lib/search-date-range";
+import { collectQueryTerms, matchesQueryTerms } from "./query-terms";
 import {
   AuthorizedDataConnector,
   ConnectorError,
@@ -671,12 +672,19 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
       }
     };
 
+    // The provider's loose/collected results can include posts unrelated to
+    // any requested query term. Validate locally before counting strict results
+    // (which decides whether the loose fallback runs) and before returning.
+    const queryTerms = collectQueryTerms(keywords);
+    const matchesQuery = (post: ConnectorPost) =>
+      matchesQueryTerms(post.content, queryTerms);
     const filterPosts = (posts: ConnectorPost[]): ConnectorPost[] =>
       dedupeConnectorPosts(posts)
         .posts.filter((post) =>
           isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo),
         )
-        .filter((post) => matchesPostLanguage(post.content, input.language));
+        .filter((post) => matchesPostLanguage(post.content, input.language))
+        .filter(matchesQuery);
 
     // Strict matching protects precision, but when strict results are too few
     // to fill the requested page, fall back to the package's looser matcher
@@ -763,9 +771,9 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     const dateFiltered = deduped.posts.filter((post) =>
       isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo),
     );
-    const languageFiltered = dateFiltered.filter((post) =>
-      matchesPostLanguage(post.content, input.language),
-    );
+    const languageFiltered = dateFiltered
+      .filter((post) => matchesPostLanguage(post.content, input.language))
+      .filter(matchesQuery);
     const posts = languageFiltered.slice(
       cursorOffset,
       cursorOffset + input.limit,

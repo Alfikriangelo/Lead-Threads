@@ -565,7 +565,7 @@ describe("Threads Community combined live search", () => {
         item.post.communityId ?? null,
       ]),
       [
-        ["merge-shared", "ckelepel_threads", null],
+        ["merge-shared", "ckelepel_threads", AI_COMMUNITY.id],
         ["merge-public", "ckelepel_threads", null],
         ["merge-home", "threads_home_feed", null],
         ["merge-community", "ckelepel_threads", AI_COMMUNITY.id],
@@ -585,6 +585,15 @@ describe("Threads Community combined live search", () => {
       savedCommunityPost.post.id,
     );
     assert.equal(stored?.communityId, AI_COMMUNITY.id);
+    const savedSharedPost = outcome.items.find(
+      (item) => item.post.externalPostId === "merge-shared",
+    );
+    assert.ok(savedSharedPost);
+    const storedShared = await store.getPost(
+      ownerUser.id,
+      savedSharedPost.post.id,
+    );
+    assert.equal(storedShared?.communityId, AI_COMMUNITY.id);
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
       store,
@@ -997,6 +1006,105 @@ describe("Threads Community combined live search", () => {
       AI_COMMUNITY.id,
       TECH_COMMUNITY.id,
     ]);
+    await deleteThreadsHomeFeedCookieForUser({
+      userId: ownerUser.id,
+      store,
+    });
+  });
+
+  it("defaults owner schedules with empty communityIds to all allowlisted communities and keeps non-owners fail-closed", async () => {
+    await saveThreadsHomeFeedCookieForUser({
+      userId: ownerUser.id,
+      user: ownerUser,
+      cookie: RAW_COOKIE,
+      store,
+    });
+    const baseSchedule = {
+      enabled: true,
+      goal: "",
+      keywords: ["website"],
+      source: "ckelepel_threads" as const,
+      language: "all" as const,
+      limit: 1,
+      autoReply: false,
+      maxRepliesPerRun: 1,
+      communityIds: [] as ThreadsCommunityId[],
+      lastRunAt: null,
+      lastRunStatus: null,
+      lastRunError: null,
+      lastFetchedCount: 0,
+      lastRepliedCount: 0,
+      createdAt: "2026-12-25T00:00:00.000Z",
+      updatedAt: "2026-12-25T00:00:00.000Z",
+    };
+    await store.saveSearchSchedule({
+      ...baseSchedule,
+      userId: ownerUser.id,
+    });
+    const ownerSchedule = await store.getSearchSchedule(ownerUser.id);
+    assert.ok(ownerSchedule);
+    assert.deepEqual(ownerSchedule.communityIds, []);
+
+    const publicConnector = new StubConnector("ckelepel_threads", () => ({
+      posts: [connectorPost("default-public", "2026-12-25T09:20:00.000Z")],
+      hasMore: false,
+    }));
+    const homeConnector = new StubConnector("threads_home_feed", () => ({
+      posts: [connectorPost("default-home", "2026-12-25T09:10:00.000Z")],
+      hasMore: false,
+    }));
+    const communityConnector = new StubConnector("ckelepel_threads", () => ({
+      posts: [
+        connectorPost("default-community", "2026-12-25T09:00:00.000Z", {
+          communityId: AI_COMMUNITY.id,
+        }),
+      ],
+      hasMore: false,
+    }));
+    const ownerResult = await runSearchSchedule(ownerSchedule, {
+      store,
+      connector: publicConnector,
+      homeFeedConnector: homeConnector,
+      communityConnector,
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      budgetMs: 30_000,
+    });
+    assert.equal(ownerResult.status, "success", ownerResult.errorMessage);
+    assert.equal(communityConnector.calls.length, 1);
+    assert.deepEqual(
+      communityConnector.calls[0].communityIds,
+      THREADS_COMMUNITIES.map((community) => community.id),
+    );
+    const ownerHistories = await store.listSearchHistory(ownerUser.id, 1, 0);
+    assert.deepEqual(
+      ownerHistories[0].parameters.communityIds,
+      THREADS_COMMUNITIES.map((community) => community.id),
+    );
+
+    await store.saveSearchSchedule({
+      ...baseSchedule,
+      userId: otherUser.id,
+    });
+    const otherSchedule = await store.getSearchSchedule(otherUser.id);
+    assert.ok(otherSchedule);
+    const otherPublic = new StubConnector("ckelepel_threads", () => ({
+      posts: [connectorPost("other-public", "2026-12-25T09:20:00.000Z")],
+      hasMore: false,
+    }));
+    const otherCommunity = new StubConnector("ckelepel_threads", () => {
+      throw new Error("non-owner communities must not run");
+    });
+    const otherResult = await runSearchSchedule(otherSchedule, {
+      store,
+      connector: otherPublic,
+      communityConnector: otherCommunity,
+      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      budgetMs: 30_000,
+    });
+    assert.equal(otherResult.status, "success", otherResult.errorMessage);
+    assert.equal(otherCommunity.calls.length, 0);
+    const otherHistories = await store.listSearchHistory(otherUser.id, 1, 0);
+    assert.equal(otherHistories[0].parameters.communityIds, undefined);
     await deleteThreadsHomeFeedCookieForUser({
       userId: ownerUser.id,
       store,

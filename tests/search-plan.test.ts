@@ -1598,6 +1598,40 @@ describe("heuristic pre-filter", () => {
           "If you’re a Christian business owner who believes God is going to do extraordinary things in your business in 2027… let’s connect! 🙏🏼",
         intent: "discussion",
       },
+      {
+        content:
+          "🏥 NEED A WEBSITE FOR YOUR CLINIC OR HEALTHCARE BUSINESS? GET IT LIVE WITHIN JUST 7 DAYS! Contact us today.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "🚀 Need a Website or App for your business? Get a professional website starting at ₹29,999. DM now!",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Need a professional website for your business? Zanhost delivers fast, secure and affordable websites.",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Why do you not have a website for your business? Let's fix that today.",
+        intent: "discussion",
+      },
+      {
+        content: "Tipi tipi tap… which one will you pick? Website atau aplikasi?",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Bingung cara pakai AI buat bikin aplikasi? Saya pengen bikin aplikasi database (bank) soal Matematika buat anak, tapi masih cari aja lah yg gratisan di threads.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "LOOKING FOR A LOGO DESIGNER for my new brand. DM your portfolio and rates.",
+        intent: "discussion",
+      },
     ];
 
     for (const { content, intent } of nonBuyerPosts) {

@@ -3,14 +3,17 @@ import { randomUUID } from "node:crypto";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import {
   AUTO_REPLY_MIN_SCORE,
+  defaultThreadsCommunityIds,
   isThreadsReplyTarget,
   type SearchHistoryRecord,
   type SearchResultItem,
   type SearchSchedule,
   type SearchScheduleRunStatus,
   type SearchScheduleRunTrigger,
+  type ThreadsCommunityId,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
+import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getQuickSearchDateRange } from "@/lib/search-date-range";
 import { getAdminStore } from "@/lib/store";
 import type { DataStore } from "@/lib/store/types";
@@ -250,6 +253,7 @@ function buildScheduleSearchInput(
     "goal" | "keywords" | "source" | "language" | "limit" | "communityIds"
   >,
   now: Date,
+  communityIds: readonly ThreadsCommunityId[] = schedule.communityIds ?? [],
 ) {
   const limits = getSearchLimits();
   // Hourly automation should find current buying signals, not years-old posts
@@ -265,11 +269,26 @@ function buildScheduleSearchInput(
     dateFrom: freshnessWindow.dateFrom,
     dateTo: freshnessWindow.dateTo,
     analyze: true,
-    communityIds:
-      schedule.communityIds && schedule.communityIds.length > 0
-        ? schedule.communityIds
-        : undefined,
+    communityIds: communityIds.length > 0 ? [...communityIds] : undefined,
   });
+}
+
+async function resolveScheduleCommunityIds(
+  schedule: Pick<SearchSchedule, "source" | "communityIds">,
+  ctx: ScheduleContext,
+  userId: string,
+): Promise<ThreadsCommunityId[]> {
+  const explicit = schedule.communityIds ?? [];
+  if (explicit.length > 0) return explicit;
+  if (schedule.source !== "ckelepel_threads") return [];
+  // Legacy/empty owner schedules default to every allowlisted community.
+  // Non-owners and failed owner lookups stay fail-closed with no communities.
+  try {
+    const user = await ctx.store.getUser(userId);
+    return isThreadsHomeFeedOwner(user) ? defaultThreadsCommunityIds() : [];
+  } catch {
+    return [];
+  }
 }
 
 async function ensureRelevantLeads(
@@ -507,6 +526,11 @@ async function runOneSchedule(
   });
   const userId = input.userId;
   const scheduleForRun: SearchSchedule = { ...input, ...schedule };
+  const effectiveCommunityIds = await resolveScheduleCommunityIds(
+    scheduleForRun,
+    ctx,
+    userId,
+  );
   const automationState = createAutomationSendState(
     schedule.maxRepliesPerRun,
   );
@@ -603,7 +627,11 @@ async function runOneSchedule(
         Date.now() + Math.max(0, searchDeadlineMs - searchStart.getTime());
       const outcome = await runSearch(
         userId,
-        buildScheduleSearchInput(schedule, searchStart),
+        buildScheduleSearchInput(
+          schedule,
+          searchStart,
+          effectiveCommunityIds,
+        ),
         {
           store: ctx.store,
           connector: ctx.connector,

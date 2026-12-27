@@ -102,6 +102,11 @@ export function getThreadsCommunity(
     : null;
 }
 
+/** Every allowlisted community, used as the owner's default schedule scope. */
+export function defaultThreadsCommunityIds(): ThreadsCommunityId[] {
+  return THREADS_COMMUNITIES.map((community) => community.id);
+}
+
 /** Keeps only allowlisted communities in first-seen order. */
 export function normalizeThreadsCommunityIds(
   values: readonly string[] | null | undefined,
