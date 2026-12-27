@@ -91,8 +91,10 @@ hardening, and the fail-closed third-party connector adapter).
   automatically fetches businesses in the current viewport. Fetched viewports
   are cached per query and filter, so revisiting an already loaded area skips
   Google while a new area still fetches even if it contains old saved markers.
-  The last map search query and filters are restored after reload. Local leads
-  stay separate from Threads leads and never enter reply automation.
+  The last map search query and filters are restored after reload. The saved
+  leads list can be filtered by website status or searched by name, category,
+  address, and phone, and shows six leads per page with full pagination. Local
+  leads stay separate from Threads leads and never enter reply automation.
 - **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Every
   draft includes the portfolio link `https://alfikriportfolio.vercel.app/`
   exactly once and stays within the 500-character Threads reply limit. Drafts

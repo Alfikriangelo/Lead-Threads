@@ -7,6 +7,7 @@ import {
   LOCAL_LEAD_SOURCE_LABELS,
   LOCAL_WEBSITE_FILTERS,
   LOCAL_WEBSITE_FILTER_LABELS,
+  LOCAL_WEBSITE_STATUSES,
   LOCAL_WEBSITE_STATUS_LABELS,
   isLocalWebsiteFilter,
   type LocalBusinessLeadRecord,
@@ -17,6 +18,8 @@ import {
 } from "@/lib/domain";
 import {
   IconAlert,
+  IconArrowLeft,
+  IconArrowRight,
   IconCheck,
   IconExternal,
   IconMap,
@@ -29,6 +32,7 @@ import {
   alertSuccessClass,
   alertWarningClass,
   badgeBase,
+  buttonBase,
   buttonPrimary,
   buttonSmall,
   cardClass,
@@ -54,6 +58,58 @@ type LocalLeadSearchResponse = {
 };
 
 const LOCAL_SEARCH_PREFS_KEY = "threads-local-leads:last-search:v1";
+
+const SAVED_LEADS_PAGE_SIZE = 6;
+
+type SavedListFilter = "all" | LocalWebsiteStatus;
+
+type PaginationItem = number | "ellipsis-start" | "ellipsis-end";
+
+const STATUS_AVATAR_CLASSES: Record<LocalWebsiteStatus, string> = {
+  NO_WEBSITE: "bg-accent-soft text-accent-dark",
+  SOCIAL_ONLY: "bg-warning-soft text-warning",
+  HAS_WEBSITE: "border border-line bg-paper text-muted",
+};
+
+const SAVED_LIST_FILTERS: { value: SavedListFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  ...LOCAL_WEBSITE_STATUSES.map((status) => ({
+    value: status as SavedListFilter,
+    label: LOCAL_WEBSITE_STATUS_LABELS[status],
+  })),
+];
+
+function leadInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  return parts
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function paginationItems(
+  currentPage: number,
+  totalPages: number,
+): PaginationItem[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1);
+  }
+  const start = Math.max(
+    2,
+    Math.min(currentPage - 1, totalPages - 4),
+  );
+  const end = Math.min(
+    totalPages - 1,
+    Math.max(currentPage + 1, 5),
+  );
+  const items: PaginationItem[] = [1];
+  if (start > 2) items.push("ellipsis-start");
+  for (let page = start; page <= end; page += 1) items.push(page);
+  if (end < totalPages - 1) items.push("ellipsis-end");
+  items.push(totalPages);
+  return items;
+}
 
 type StoredLocalSearchPrefs = {
   query?: string;
@@ -179,6 +235,10 @@ export default function LocalLeadsExplorer({
   const [activeQuery, setActiveQuery] = useState(initialActiveQuery);
   const [focusKey, setFocusKey] = useState(0);
   const [areaStatus, setAreaStatus] = useState<AreaStatus | null>(null);
+  const [listFilter, setListFilter] = useState<SavedListFilter>("all");
+  const [listQuery, setListQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const listSectionRef = useRef<HTMLElement | null>(null);
 
   const pendingRef = useRef(false);
   const areaPendingRef = useRef(false);
@@ -382,6 +442,7 @@ export default function LocalLeadsExplorer({
     const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } = result.data;
     setLeads(nextLeads);
     setMatchedPlaceIds(nextMatched);
+    setCurrentPage(1);
     activeQueryRef.current = trimmedQuery;
     setActiveQuery(trimmedQuery);
     writeStoredLocalSearchPrefs({
@@ -428,6 +489,52 @@ export default function LocalLeadsExplorer({
   }
 
   const matchedSet = new Set(matchedPlaceIds);
+
+  const statusCounts = leads.reduce<Record<SavedListFilter, number>>(
+    (counts, lead) => {
+      counts.all += 1;
+      counts[lead.websiteStatus] += 1;
+      return counts;
+    },
+    { all: 0, NO_WEBSITE: 0, SOCIAL_ONLY: 0, HAS_WEBSITE: 0 },
+  );
+  const normalizedListQuery = listQuery.trim().toLowerCase();
+  const filteredLeads = leads.filter((lead) => {
+    if (listFilter !== "all" && lead.websiteStatus !== listFilter) {
+      return false;
+    }
+    if (!normalizedListQuery) return true;
+    return [lead.name, lead.category ?? "", lead.address ?? "", lead.phone ?? ""]
+      .join(" ")
+      .toLowerCase()
+      .includes(normalizedListQuery);
+  });
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredLeads.length / SAVED_LEADS_PAGE_SIZE),
+  );
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStart = (safePage - 1) * SAVED_LEADS_PAGE_SIZE;
+  const pagedLeads = filteredLeads.slice(
+    pageStart,
+    pageStart + SAVED_LEADS_PAGE_SIZE,
+  );
+  const hasListFilters = listFilter !== "all" || normalizedListQuery.length > 0;
+
+  function goToPage(page: number) {
+    const nextPage = Math.min(Math.max(1, page), totalPages);
+    setCurrentPage(nextPage);
+    listSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }
+
+  function clearListFilters() {
+    setListFilter("all");
+    setListQuery("");
+    setCurrentPage(1);
+  }
 
   return (
     <>
@@ -661,7 +768,11 @@ export default function LocalLeadsExplorer({
           </div>
         </section>
 
-        <section className="min-w-0" aria-labelledby="saved-local-title">
+        <section
+          ref={listSectionRef}
+          className="min-w-0 scroll-mt-6"
+          aria-labelledby="saved-local-title"
+        >
           <div className={`${cardClass} ${cardPad}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="saved-local-title" className={sectionTitleClass}>
@@ -671,6 +782,74 @@ export default function LocalLeadsExplorer({
                 {leads.length} {leads.length === 1 ? "lead" : "leads"}
               </span>
             </div>
+
+            {leads.length > 0 ? (
+              <div className="mt-4 space-y-3 rounded-card border border-line bg-paper/60 p-3">
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  role="group"
+                  aria-label="Filter saved leads by website status"
+                >
+                  {SAVED_LIST_FILTERS.map((option) => {
+                    const active = listFilter === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => {
+                          setListFilter(option.value);
+                          setCurrentPage(1);
+                        }}
+                        aria-pressed={active}
+                        className={`${buttonBase} h-8 border px-3 text-xs ${
+                          active
+                            ? "border-accent bg-accent text-white"
+                            : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
+                        }`}
+                      >
+                        {option.label}
+                        <span
+                          className={`font-mono text-[0.6875rem] ${
+                            active ? "text-white/80" : "text-muted"
+                          }`}
+                        >
+                          {statusCounts[option.value]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="saved-leads-filter" className="sr-only">
+                    Filter saved leads by name, category, address, or phone
+                  </label>
+                  <input
+                    id="saved-leads-filter"
+                    type="search"
+                    value={listQuery}
+                    onChange={(event) => {
+                      setListQuery(event.target.value);
+                      setCurrentPage(1);
+                    }}
+                    placeholder="Filter by name, category, address, or phone..."
+                    autoComplete="off"
+                    className={`${inputClass} max-w-md`}
+                  />
+                  {hasListFilters ? (
+                    <button
+                      type="button"
+                      onClick={clearListFilters}
+                      className={buttonSmall}
+                    >
+                      Clear filters
+                    </button>
+                  ) : null}
+                  <span className="text-xs text-muted sm:ml-auto">
+                    {filteredLeads.length} of {leads.length} shown
+                  </span>
+                </div>
+              </div>
+            ) : null}
 
             {error ? (
               <div className={`${alertErrorClass} mt-3`} role="alert">
@@ -701,175 +880,303 @@ export default function LocalLeadsExplorer({
                   </p>
                 </div>
               </div>
+            ) : filteredLeads.length === 0 ? (
+              <div className={`${emptyStateClass} mt-4`}>
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
+                  <IconSearch className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
+                    No saved leads match this filter
+                  </h3>
+                  <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-body">
+                    Try a different keyword or clear the filters to see all{" "}
+                    {leads.length} saved {leads.length === 1 ? "lead" : "leads"}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={clearListFilters}
+                    className={`${buttonSmall} mt-3`}
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              </div>
             ) : (
-              <ul className="mt-4 space-y-3">
-                {leads.map((lead) => {
-                  const selected = lead.id === selectedId;
-                  const isMatched = matchedSet.has(lead.placeId);
-                  const hasCoordinates =
-                    lead.latitude !== null && lead.longitude !== null;
-                  const closed =
-                    lead.businessStatus !== null &&
-                    lead.businessStatus !== "OPERATIONAL";
-                  const phoneHref = lead.phone
-                    ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-                    : null;
-                  return (
-                    <li key={lead.id}>
-                      <article
-                        className={`rounded-card border p-4 transition-colors ${
-                          selected
-                            ? "border-accent-line bg-accent-soft/50 shadow-card"
-                            : "border-line bg-surface"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-start gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedId(lead.id)}
-                            aria-pressed={selected}
-                            aria-label={`Show ${lead.name} on the map`}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <h3 className="font-display text-base font-medium leading-snug tracking-[-0.015em] text-ink hover:text-accent">
-                              {lead.name}
-                            </h3>
-                            <span className="mt-1 block text-xs text-muted">
-                              {lead.category ?? "Uncategorized local business"}
-                            </span>
-                          </button>
-                          <WebsiteStatusBadge status={lead.websiteStatus} />
-                        </div>
-
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          <ConfidenceBadge confidence={lead.confidence} />
-                          {isMatched ? (
+              <>
+                <ul className="mt-4 space-y-3">
+                  {pagedLeads.map((lead) => {
+                    const selected = lead.id === selectedId;
+                    const isMatched = matchedSet.has(lead.placeId);
+                    const hasCoordinates =
+                      lead.latitude !== null && lead.longitude !== null;
+                    const closed =
+                      lead.businessStatus !== null &&
+                      lead.businessStatus !== "OPERATIONAL";
+                    const phoneHref = lead.phone
+                      ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+                      : null;
+                    return (
+                      <li key={lead.id}>
+                        <article
+                          className={`rounded-card border p-4 transition-colors ${
+                            selected
+                              ? "border-accent-line bg-accent-soft/50 shadow-card"
+                              : "border-line bg-surface"
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
                             <span
-                              className={`${badgeBase} border-accent-line bg-surface text-accent-dark`}
+                              aria-hidden="true"
+                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                                STATUS_AVATAR_CLASSES[lead.websiteStatus]
+                              }`}
                             >
-                              Matched search
+                              {leadInitials(lead.name)}
                             </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedId(lead.id)}
+                                  aria-pressed={selected}
+                                  aria-label={`Show ${lead.name} on the map`}
+                                  className="min-w-0 flex-1 text-left"
+                                >
+                                  <h3 className="font-display text-base font-medium leading-snug tracking-[-0.015em] text-ink hover:text-accent">
+                                    {lead.name}
+                                  </h3>
+                                  <span className="mt-0.5 block text-xs text-muted">
+                                    {lead.category ??
+                                      "Uncategorized local business"}
+                                  </span>
+                                </button>
+                                <WebsiteStatusBadge
+                                  status={lead.websiteStatus}
+                                />
+                              </div>
+                              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                                <span className="inline-flex items-center gap-1 font-medium text-ink">
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-warning"
+                                  >
+                                    ★
+                                  </span>
+                                  {lead.rating !== null
+                                    ? `${lead.rating.toFixed(1)} / 5`
+                                    : "No rating yet"}
+                                  {lead.reviewCount !== null ? (
+                                    <span className="font-normal text-muted">
+                                      ({lead.reviewCount}{" "}
+                                      {lead.reviewCount === 1
+                                        ? "review"
+                                        : "reviews"}
+                                      )
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <ConfidenceBadge confidence={lead.confidence} />
+                            {isMatched ? (
+                              <span
+                                className={`${badgeBase} border-accent-line bg-surface text-accent-dark`}
+                              >
+                                Matched search
+                              </span>
+                            ) : null}
+                            {closed ? (
+                              <span
+                                className={`${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`}
+                              >
+                                {businessStatusLabel(lead.businessStatus ?? "")}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {lead.address ? (
+                            <p className="mt-2.5 text-sm leading-relaxed text-body">
+                              {lead.address}
+                            </p>
                           ) : null}
-                          {closed ? (
-                            <span
-                              className={`${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`}
-                            >
-                              {businessStatusLabel(lead.businessStatus ?? "")}
+
+                          <dl className="mt-3 grid gap-x-4 gap-y-2 rounded-control border border-line bg-paper/50 px-3 py-2.5 text-xs sm:grid-cols-2">
+                            <div className="flex min-w-0 gap-2">
+                              <dt className="shrink-0 font-medium text-muted">
+                                Phone
+                              </dt>
+                              <dd className="min-w-0 break-all text-body">
+                                {lead.phone && phoneHref ? (
+                                  <a
+                                    href={phoneHref}
+                                    className="text-accent underline-offset-2 hover:underline"
+                                  >
+                                    {lead.phone}
+                                  </a>
+                                ) : (
+                                  "No public phone"
+                                )}
+                              </dd>
+                            </div>
+                            <div className="flex min-w-0 gap-2">
+                              <dt className="shrink-0 font-medium text-muted">
+                                Website
+                              </dt>
+                              <dd className="min-w-0 break-all text-body">
+                                {lead.websiteUrl ? (
+                                  <a
+                                    href={lead.websiteUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-accent underline-offset-2 hover:underline"
+                                  >
+                                    {websiteHost(lead.websiteUrl)}
+                                  </a>
+                                ) : (
+                                  "None listed"
+                                )}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          <p className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[0.6875rem] text-muted">
+                            <span>
+                              Business status:{" "}
+                              <span className="text-body">
+                                {lead.businessStatus
+                                  ? businessStatusLabel(lead.businessStatus)
+                                  : "Unknown"}
+                              </span>
                             </span>
-                          ) : null}
-                        </div>
-
-                        {lead.address ? (
-                          <p className="mt-2.5 text-sm leading-relaxed text-body">
-                            {lead.address}
-                          </p>
-                        ) : null}
-
-                        <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
-                          <div>
-                            <dt className="font-medium text-muted">Phone</dt>
-                            <dd className="mt-0.5 break-all text-body">
-                              {lead.phone && phoneHref ? (
-                                <a
-                                  href={phoneHref}
-                                  className="text-accent underline-offset-2 hover:underline"
-                                >
-                                  {lead.phone}
-                                </a>
-                              ) : (
-                                "No public phone"
-                              )}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="font-medium text-muted">Website</dt>
-                            <dd className="mt-0.5 break-all text-body">
-                              {lead.websiteUrl ? (
-                                <a
-                                  href={lead.websiteUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-accent underline-offset-2 hover:underline"
-                                >
-                                  {websiteHost(lead.websiteUrl)}
-                                </a>
-                              ) : (
-                                "None listed"
-                              )}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="font-medium text-muted">Rating</dt>
-                            <dd className="mt-0.5 text-body">
-                              {lead.rating !== null
-                                ? `${lead.rating.toFixed(1)} / 5${
-                                    lead.reviewCount !== null
-                                      ? ` · ${lead.reviewCount} reviews`
-                                      : ""
-                                  }`
-                                : "No rating yet"}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="font-medium text-muted">
-                              Coordinates
-                            </dt>
-                            <dd className="mt-0.5 font-mono text-[0.6875rem] text-body">
+                            <span>
+                              Source:{" "}
+                              <span className="text-body">
+                                {LOCAL_LEAD_SOURCE_LABELS[lead.source]}
+                              </span>
+                            </span>
+                            <span className="font-mono">
                               {hasCoordinates
                                 ? `${lead.latitude?.toFixed(5)}, ${lead.longitude?.toFixed(5)}`
-                                : "Not provided"}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="font-medium text-muted">
-                              Business status
-                            </dt>
-                            <dd className="mt-0.5 text-body">
-                              {lead.businessStatus
-                                ? businessStatusLabel(lead.businessStatus)
-                                : "Unknown"}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="font-medium text-muted">Source</dt>
-                            <dd className="mt-0.5 text-body">
-                              {LOCAL_LEAD_SOURCE_LABELS[lead.source]}
-                            </dd>
-                          </div>
-                        </dl>
+                                : "No coordinates"}
+                            </span>
+                          </p>
 
-                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                          {lead.googleMapsUrl ? (
-                            <a
-                              href={lead.googleMapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={buttonSmall}
+                          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                            {lead.googleMapsUrl ? (
+                              <a
+                                href={lead.googleMapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={buttonSmall}
+                              >
+                                Google Maps
+                                <IconExternal className="h-3.5 w-3.5" />
+                              </a>
+                            ) : null}
+                            {phoneHref ? (
+                              <a href={phoneHref} className={buttonSmall}>
+                                Call
+                              </a>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void onDelete(lead)}
+                              disabled={deletingId === lead.id}
+                              className={`${buttonSmall} ml-auto text-danger hover:border-danger hover:bg-danger-soft`}
                             >
-                              Google Maps
-                              <IconExternal className="h-3.5 w-3.5" />
-                            </a>
-                          ) : null}
-                          {phoneHref ? (
-                            <a href={phoneHref} className={buttonSmall}>
-                              Call
-                            </a>
-                          ) : null}
+                              <IconTrash className="h-3.5 w-3.5" />
+                              {deletingId === lead.id
+                                ? "Removing..."
+                                : "Remove"}
+                            </button>
+                          </div>
+                        </article>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs text-muted">
+                    Showing{" "}
+                    <span className="font-medium text-ink">
+                      {pageStart + 1}–
+                      {Math.min(
+                        pageStart + SAVED_LEADS_PAGE_SIZE,
+                        filteredLeads.length,
+                      )}
+                    </span>{" "}
+                    of{" "}
+                    <span className="font-medium text-ink">
+                      {filteredLeads.length}
+                    </span>{" "}
+                    {hasListFilters
+                      ? `matching (${leads.length} total)`
+                      : filteredLeads.length === 1
+                        ? "saved lead"
+                        : "saved leads"}
+                  </p>
+                  {totalPages > 1 ? (
+                    <nav
+                      className="flex flex-wrap items-center gap-1.5"
+                      aria-label="Saved local leads pagination"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => goToPage(safePage - 1)}
+                        disabled={safePage <= 1}
+                        className={buttonSmall}
+                        aria-label="Previous page"
+                      >
+                        <IconArrowLeft className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Previous</span>
+                      </button>
+                      {paginationItems(safePage, totalPages).map((item) =>
+                        typeof item === "number" ? (
                           <button
+                            key={item}
                             type="button"
-                            onClick={() => void onDelete(lead)}
-                            disabled={deletingId === lead.id}
-                            className={`${buttonSmall} ml-auto text-danger hover:border-danger hover:bg-danger-soft`}
+                            onClick={() => goToPage(item)}
+                            aria-current={
+                              item === safePage ? "page" : undefined
+                            }
+                            aria-label={`Page ${item}`}
+                            className={`${buttonBase} h-9 min-w-9 border px-3 text-[0.8125rem] ${
+                              item === safePage
+                                ? "border-accent bg-accent text-white"
+                                : "border-line-strong bg-surface text-ink hover:border-accent hover:bg-accent-soft"
+                            }`}
                           >
-                            <IconTrash className="h-3.5 w-3.5" />
-                            {deletingId === lead.id ? "Removing..." : "Remove"}
+                            {item}
                           </button>
-                        </div>
-                      </article>
-                    </li>
-                  );
-                })}
-              </ul>
+                        ) : (
+                          <span
+                            key={item}
+                            aria-hidden="true"
+                            className="px-1 text-sm text-muted"
+                          >
+                            …
+                          </span>
+                        ),
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => goToPage(safePage + 1)}
+                        disabled={safePage >= totalPages}
+                        className={buttonSmall}
+                        aria-label="Next page"
+                      >
+                        <span className="hidden sm:inline">Next</span>
+                        <IconArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </nav>
+                  ) : null}
+                </div>
+              </>
             )}
           </div>
         </section>
