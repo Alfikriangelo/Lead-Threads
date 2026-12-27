@@ -19,7 +19,7 @@ export default function DeleteWorkspaceDataButton() {
   async function removeAll() {
     if (pending) return;
     const confirmed = window.confirm(
-      "Delete all workspace data? This removes your saved leads, notes, reply drafts, search history, analyses, imported posts, and Threads connection. Your login stays active. This cannot be undone.",
+      "Delete all workspace data? This removes your saved leads, local business leads, notes, reply drafts, search history, analyses, imported posts, and Threads connection. Your login stays active. This cannot be undone.",
     );
     if (!confirmed) return;
     setError(null);

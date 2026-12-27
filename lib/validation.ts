@@ -4,6 +4,7 @@ import { THREADS_REPLY_MAX_CHARS } from "./site";
 import {
   LEAD_CATEGORIES,
   LEAD_STATUSES,
+  LOCAL_WEBSITE_FILTERS,
   PRIORITIES,
   REPLY_REJECTION_REASONS,
   SEARCH_POST_LANGUAGES,
@@ -402,6 +403,36 @@ export const leadListQuerySchema = z
   .strict();
 
 export type LeadListQuery = z.output<typeof leadListQuerySchema>;
+
+/** Google Places local-business search input. Filtering happens server-side. */
+export const localLeadSearchSchema = z
+  .object({
+    query: z
+      .string()
+      .trim()
+      .min(2, "Enter a business category or keyword (at least 2 characters).")
+      .max(120, "Keep the search query under 120 characters.")
+      .transform((value) => value.replace(/\s+/g, " ")),
+    location: z
+      .string()
+      .trim()
+      .max(120, "Keep the location under 120 characters.")
+      .optional()
+      .default("")
+      .transform((value) => value.replace(/\s+/g, " ")),
+    websiteFilter: z.enum(LOCAL_WEBSITE_FILTERS).optional().default("all"),
+    requirePhone: z.boolean().optional().default(false),
+    limit: z.coerce
+      .number()
+      .int("Limit must be a whole number.")
+      .min(1, "Limit must be at least 1.")
+      .max(20, "Limit must be 20 or fewer.")
+      .optional()
+      .default(20),
+  })
+  .strict();
+
+export type LocalLeadSearchInput = z.output<typeof localLeadSearchSchema>;
 
 export const importSchema = z.object({
   content: z

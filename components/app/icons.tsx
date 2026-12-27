@@ -58,6 +58,16 @@ export function IconSearch(props: IconProps) {
   );
 }
 
+export function IconMap(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z" />
+      <path d="M9 4v14" />
+      <path d="M15 6v14" />
+    </Svg>
+  );
+}
+
 export function IconTarget(props: IconProps) {
   return (
     <Svg {...props}>

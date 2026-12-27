@@ -318,6 +318,15 @@ export function getDemoDataFile(): string | undefined {
   return read("DEMO_DATA_FILE");
 }
 
+/** Server-only Google Maps Platform key used for Places API (New) searches. */
+export function getGoogleMapsApiKey(): string | undefined {
+  return read("GOOGLE_MAPS_API");
+}
+
+export function isGoogleMapsConfigured(): boolean {
+  return Boolean(getGoogleMapsApiKey());
+}
+
 export function isCookieSecure(): boolean {
   const explicit = read("COOKIE_SECURE")?.toLowerCase();
   if (explicit === "true") return true;

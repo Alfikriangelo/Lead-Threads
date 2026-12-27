@@ -1,0 +1,572 @@
+"use client";
+
+import { useState } from "react";
+import { apiRequest } from "@/lib/client";
+import {
+  LOCAL_LEAD_CONFIDENCE_LABELS,
+  LOCAL_LEAD_SOURCE_LABELS,
+  LOCAL_WEBSITE_FILTERS,
+  LOCAL_WEBSITE_FILTER_LABELS,
+  LOCAL_WEBSITE_STATUS_LABELS,
+  type LocalBusinessLeadRecord,
+  type LocalLeadConfidence,
+  type LocalWebsiteFilter,
+  type LocalWebsiteStatus,
+} from "@/lib/domain";
+import {
+  IconAlert,
+  IconCheck,
+  IconExternal,
+  IconMap,
+  IconSearch,
+  IconTrash,
+} from "./icons";
+import LocalLeadsMap from "./LocalLeadsMap";
+import {
+  alertErrorClass,
+  alertSuccessClass,
+  alertWarningClass,
+  badgeBase,
+  buttonPrimary,
+  buttonSmall,
+  cardClass,
+  cardPad,
+  emptyStateClass,
+  hintClass,
+  inputClass,
+  labelClass,
+  sectionTitleClass,
+  selectClass,
+} from "./ui";
+
+type LocalLeadSearchResponse = {
+  leads: LocalBusinessLeadRecord[];
+  matchedPlaceIds: string[];
+  stats: { fetchedCount: number; matchedCount: number };
+};
+
+type LocalLeadsExplorerProps = {
+  initialLeads: LocalBusinessLeadRecord[];
+  configured: boolean;
+};
+
+function websiteHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function businessStatusLabel(status: string): string {
+  if (status === "OPERATIONAL") return "Operational";
+  if (status === "CLOSED_PERMANENTLY") return "Permanently closed";
+  if (status === "CLOSED_TEMPORARILY") return "Temporarily closed";
+  const label = status.replace(/_/g, " ").toLowerCase();
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function WebsiteStatusBadge({ status }: { status: LocalWebsiteStatus }) {
+  const tone =
+    status === "NO_WEBSITE"
+      ? "border-accent-line bg-accent-soft text-accent-dark"
+      : status === "SOCIAL_ONLY"
+        ? "border-[#f0d49b] bg-warning-soft text-warning"
+        : "border-line bg-paper text-muted";
+  return (
+    <span className={`${badgeBase} ${tone}`}>
+      {LOCAL_WEBSITE_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+function ConfidenceBadge({ confidence }: { confidence: LocalLeadConfidence }) {
+  return (
+    <span
+      className={`${badgeBase} border-line bg-surface text-muted`}
+      title="Based on how many public details Google returned for this business."
+    >
+      {LOCAL_LEAD_CONFIDENCE_LABELS[confidence]}
+    </span>
+  );
+}
+
+export default function LocalLeadsExplorer({
+  initialLeads,
+  configured,
+}: LocalLeadsExplorerProps) {
+  const [leads, setLeads] = useState(initialLeads);
+  const [query, setQuery] = useState("");
+  const [location, setLocation] = useState("");
+  const [websiteFilter, setWebsiteFilter] =
+    useState<LocalWebsiteFilter>("no_real_website");
+  const [requirePhone, setRequirePhone] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialLeads[0]?.id ?? null,
+  );
+  const [matchedPlaceIds, setMatchedPlaceIds] = useState<string[]>([]);
+
+  async function onSearch(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !configured) return;
+    setNotice(null);
+    const trimmedQuery = query.trim();
+    if (trimmedQuery.length < 2) {
+      setError("Enter a business category or keyword (at least 2 characters).");
+      return;
+    }
+    setError(null);
+    setPending(true);
+    const result = await apiRequest<LocalLeadSearchResponse>(
+      "/api/local-leads/search",
+      {
+        method: "POST",
+        json: {
+          query: trimmedQuery,
+          location: location.trim(),
+          websiteFilter,
+          requirePhone,
+        },
+      },
+    );
+    setPending(false);
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } = result.data;
+    setLeads(nextLeads);
+    setMatchedPlaceIds(nextMatched);
+    const firstMatched = nextMatched[0]
+      ? nextLeads.find((lead) => lead.placeId === nextMatched[0])
+      : undefined;
+    setSelectedId(firstMatched?.id ?? null);
+    setNotice(
+      `Fetched ${stats.fetchedCount} places from Google Maps. ${stats.matchedCount} matched your filters and were saved to your local leads.`,
+    );
+  }
+
+  async function onDelete(lead: LocalBusinessLeadRecord) {
+    if (deletingId) return;
+    const confirmed = window.confirm(
+      `Remove "${lead.name}" from your saved local leads?`,
+    );
+    if (!confirmed) return;
+    setError(null);
+    setNotice(null);
+    setDeletingId(lead.id);
+    const result = await apiRequest(`/api/local-leads/${lead.id}`, {
+      method: "DELETE",
+    });
+    setDeletingId(null);
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    const nextLeads = leads.filter((item) => item.id !== lead.id);
+    setLeads(nextLeads);
+    setMatchedPlaceIds((previous) =>
+      previous.filter((placeId) => placeId !== lead.placeId),
+    );
+    if (selectedId === lead.id) {
+      setSelectedId(nextLeads[0]?.id ?? null);
+    }
+    setNotice(`Removed ${lead.name} from saved local leads.`);
+  }
+
+  const matchedSet = new Set(matchedPlaceIds);
+
+  return (
+    <>
+      <section
+        className={`${cardClass} ${cardPad} mt-6`}
+        aria-labelledby="local-search-title"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="local-search-title" className={sectionTitleClass}>
+              Find local businesses
+            </h2>
+            <p className="mt-1.5 max-w-2xl text-[0.8125rem] leading-relaxed text-body">
+              Search Google Maps for a business category and area, then keep
+              places that do not have a real website yet. Matching results are
+              saved automatically with their contact details, coordinates, and
+              Google Maps link.
+            </p>
+          </div>
+          <span
+            className={`${badgeBase} ${
+              configured
+                ? "border-[#bfe3d2] bg-positive-soft text-positive"
+                : "border-[#f0d49b] bg-warning-soft text-warning"
+            }`}
+          >
+            {configured ? (
+              <IconCheck className="h-3.5 w-3.5" />
+            ) : (
+              <IconAlert className="h-3.5 w-3.5" />
+            )}
+            {configured ? "Google Places connected" : "Setup needed"}
+          </span>
+        </div>
+
+        {!configured ? (
+          <div className={`${alertWarningClass} mt-4`} role="alert">
+            <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Add <code className="font-mono">GOOGLE_MAPS_API</code> on the
+              server with Places API (New) and billing enabled to search Google
+              Maps. Saved local leads still load below.
+            </span>
+          </div>
+        ) : null}
+
+        <form onSubmit={onSearch} className="mt-4 space-y-4">
+          <div className="grid gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <div>
+              <label htmlFor="local-query" className={labelClass}>
+                Business category or keyword
+              </label>
+              <input
+                id="local-query"
+                name="query"
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="coffee shop, salon, dental clinic..."
+                maxLength={120}
+                autoComplete="off"
+                required
+                disabled={!configured || pending}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="local-location" className={labelClass}>
+                City or area (optional)
+              </label>
+              <input
+                id="local-location"
+                name="location"
+                type="text"
+                value={location}
+                onChange={(event) => setLocation(event.target.value)}
+                placeholder="Bandung, Jakarta Selatan..."
+                maxLength={120}
+                autoComplete="off"
+                disabled={!configured || pending}
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-end">
+            <div>
+              <label htmlFor="local-website-filter" className={labelClass}>
+                Website status
+              </label>
+              <select
+                id="local-website-filter"
+                name="websiteFilter"
+                value={websiteFilter}
+                onChange={(event) =>
+                  setWebsiteFilter(event.target.value as LocalWebsiteFilter)
+                }
+                disabled={!configured || pending}
+                className={selectClass}
+              >
+                {LOCAL_WEBSITE_FILTERS.map((filter) => (
+                  <option key={filter} value={filter}>
+                    {LOCAL_WEBSITE_FILTER_LABELS[filter]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex h-11 cursor-pointer items-center gap-2.5 rounded-control border border-line-strong bg-surface px-3.5 text-sm text-body">
+                <input
+                  type="checkbox"
+                  checked={requirePhone}
+                  onChange={(event) => setRequirePhone(event.target.checked)}
+                  disabled={!configured || pending}
+                  className="h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
+                />
+                Require a public phone number
+              </label>
+              <button
+                type="submit"
+                className={buttonPrimary}
+                disabled={!configured || pending}
+              >
+                <IconSearch className="h-4 w-4" />
+                {pending ? "Searching Google Maps..." : "Search Google Maps"}
+              </button>
+            </div>
+          </div>
+          <p className={hintClass}>
+            One Google Places Text Search request is made per search and returns
+            up to 20 places. Website filtering happens after Google responds,
+            so a search can return fewer matches than places fetched.
+          </p>
+        </form>
+      </section>
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px] xl:items-start">
+        <section className="min-w-0" aria-labelledby="local-map-title">
+          <div className={`${cardClass} ${cardPad}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="local-map-title" className={sectionTitleClass}>
+                Map
+              </h2>
+              <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
+                {leads.length} saved
+              </span>
+            </div>
+            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
+              Click a marker or a saved lead to focus it on the map. Markers
+              are colored by website status.
+            </p>
+            <div className="mt-4">
+              <LocalLeadsMap
+                leads={leads}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+              />
+            </div>
+            <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+              <li className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#4a3bd0]" />
+                No website
+              </li>
+              <li className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#8a5209]" />
+                Social media only
+              </li>
+              <li className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#5d6379]" />
+                Has website
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section className="min-w-0" aria-labelledby="saved-local-title">
+          <div className={`${cardClass} ${cardPad}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="saved-local-title" className={sectionTitleClass}>
+                Saved local leads
+              </h2>
+              <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
+                {leads.length} {leads.length === 1 ? "lead" : "leads"}
+              </span>
+            </div>
+
+            {error ? (
+              <div className={`${alertErrorClass} mt-3`} role="alert">
+                <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            ) : null}
+            {notice ? (
+              <div className={`${alertSuccessClass} mt-3`} role="status">
+                <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{notice}</span>
+              </div>
+            ) : null}
+
+            {leads.length === 0 ? (
+              <div className={`${emptyStateClass} mt-4`}>
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
+                  <IconMap className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
+                    No local leads yet
+                  </h3>
+                  <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-body">
+                    Try a category such as &ldquo;coffee shop&rdquo; and a city
+                    such as &ldquo;Bandung&rdquo;. Results without a real
+                    website appear here and on the map.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <ul className="mt-4 space-y-3">
+                {leads.map((lead) => {
+                  const selected = lead.id === selectedId;
+                  const isMatched = matchedSet.has(lead.placeId);
+                  const hasCoordinates =
+                    lead.latitude !== null && lead.longitude !== null;
+                  const closed =
+                    lead.businessStatus !== null &&
+                    lead.businessStatus !== "OPERATIONAL";
+                  const phoneHref = lead.phone
+                    ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+                    : null;
+                  return (
+                    <li key={lead.id}>
+                      <article
+                        className={`rounded-card border p-4 transition-colors ${
+                          selected
+                            ? "border-accent-line bg-accent-soft/50 shadow-card"
+                            : "border-line bg-surface"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(lead.id)}
+                            aria-pressed={selected}
+                            aria-label={`Show ${lead.name} on the map`}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <h3 className="font-display text-base font-medium leading-snug tracking-[-0.015em] text-ink hover:text-accent">
+                              {lead.name}
+                            </h3>
+                            <span className="mt-1 block text-xs text-muted">
+                              {lead.category ?? "Uncategorized local business"}
+                            </span>
+                          </button>
+                          <WebsiteStatusBadge status={lead.websiteStatus} />
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          <ConfidenceBadge confidence={lead.confidence} />
+                          {isMatched ? (
+                            <span
+                              className={`${badgeBase} border-accent-line bg-surface text-accent-dark`}
+                            >
+                              Matched search
+                            </span>
+                          ) : null}
+                          {closed ? (
+                            <span
+                              className={`${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`}
+                            >
+                              {businessStatusLabel(lead.businessStatus ?? "")}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {lead.address ? (
+                          <p className="mt-2.5 text-sm leading-relaxed text-body">
+                            {lead.address}
+                          </p>
+                        ) : null}
+
+                        <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                          <div>
+                            <dt className="font-medium text-muted">Phone</dt>
+                            <dd className="mt-0.5 break-all text-body">
+                              {lead.phone && phoneHref ? (
+                                <a
+                                  href={phoneHref}
+                                  className="text-accent underline-offset-2 hover:underline"
+                                >
+                                  {lead.phone}
+                                </a>
+                              ) : (
+                                "No public phone"
+                              )}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-medium text-muted">Website</dt>
+                            <dd className="mt-0.5 break-all text-body">
+                              {lead.websiteUrl ? (
+                                <a
+                                  href={lead.websiteUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-accent underline-offset-2 hover:underline"
+                                >
+                                  {websiteHost(lead.websiteUrl)}
+                                </a>
+                              ) : (
+                                "None listed"
+                              )}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-medium text-muted">Rating</dt>
+                            <dd className="mt-0.5 text-body">
+                              {lead.rating !== null
+                                ? `${lead.rating.toFixed(1)} / 5${
+                                    lead.reviewCount !== null
+                                      ? ` · ${lead.reviewCount} reviews`
+                                      : ""
+                                  }`
+                                : "No rating yet"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-medium text-muted">
+                              Coordinates
+                            </dt>
+                            <dd className="mt-0.5 font-mono text-[0.6875rem] text-body">
+                              {hasCoordinates
+                                ? `${lead.latitude?.toFixed(5)}, ${lead.longitude?.toFixed(5)}`
+                                : "Not provided"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-medium text-muted">
+                              Business status
+                            </dt>
+                            <dd className="mt-0.5 text-body">
+                              {lead.businessStatus
+                                ? businessStatusLabel(lead.businessStatus)
+                                : "Unknown"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-medium text-muted">Source</dt>
+                            <dd className="mt-0.5 text-body">
+                              {LOCAL_LEAD_SOURCE_LABELS[lead.source]}
+                            </dd>
+                          </div>
+                        </dl>
+
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                          {lead.googleMapsUrl ? (
+                            <a
+                              href={lead.googleMapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={buttonSmall}
+                            >
+                              Google Maps
+                              <IconExternal className="h-3.5 w-3.5" />
+                            </a>
+                          ) : null}
+                          {phoneHref ? (
+                            <a href={phoneHref} className={buttonSmall}>
+                              Call
+                            </a>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => void onDelete(lead)}
+                            disabled={deletingId === lead.id}
+                            className={`${buttonSmall} ml-auto text-danger hover:border-danger hover:bg-danger-soft`}
+                          >
+                            <IconTrash className="h-3.5 w-3.5" />
+                            {deletingId === lead.id ? "Removing..." : "Remove"}
+                          </button>
+                        </div>
+                      </article>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}

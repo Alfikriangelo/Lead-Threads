@@ -11,6 +11,7 @@ import {
   IconClock,
   IconDashboard,
   IconLogOut,
+  IconMap,
   IconSearch,
   IconSettings,
   IconTarget,
@@ -41,6 +42,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: IconBolt,
   },
   { href: "/leads", label: "Leads", icon: IconTarget },
+  {
+    href: "/local-leads",
+    label: "Local Leads",
+    shortLabel: "Local",
+    icon: IconMap,
+  },
   { href: "/settings", label: "Settings", icon: IconSettings },
 ];
 
@@ -163,7 +170,7 @@ export function WorkspaceMobileBottomNav() {
       aria-label="Workspace"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-18px_rgba(11,14,34,0.35)] backdrop-blur lg:hidden"
     >
-      <ul className="grid grid-cols-6">
+      <ul className="grid grid-cols-7">
         {NAV_ITEMS.map((item) => {
           const active = isActivePath(pathname, item.href);
           const Icon = item.icon;

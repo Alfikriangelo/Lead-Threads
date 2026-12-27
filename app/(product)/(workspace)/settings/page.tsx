@@ -570,12 +570,12 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 Delete workspace data
               </p>
               <p className="mt-1.5 text-xs leading-relaxed text-body">
-                This removes your saved leads, notes, reply drafts, search
-                history, analyses, imported posts, hourly automation schedule,
-                and Threads connection right away, so you do not need to wait
-                for a request. Your login stays active and you can start fresh
-                at any time. Individual search history entries can also be
-                deleted from Search History.
+                This removes your saved leads, local business leads, notes,
+                reply drafts, search history, analyses, imported posts, hourly
+                automation schedule, and Threads connection right away, so you
+                do not need to wait for a request. Your login stays active and
+                you can start fresh at any time. Individual search history
+                entries can also be deleted from Search History.
               </p>
               <div className="mt-3">
                 <DeleteWorkspaceDataButton />

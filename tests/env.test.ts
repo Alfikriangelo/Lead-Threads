@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
   DEFAULT_THREADS_SCOPES,
+  getGoogleMapsApiKey,
+  isGoogleMapsConfigured,
   isMetaThreadsApiEnabled,
   isThreadsConfigured,
 } from "@/lib/env";
@@ -11,6 +13,7 @@ const ENV_KEYS = [
   "THREADS_APP_ID",
   "THREADS_APP_SECRET",
   "TOKEN_ENCRYPTION_KEY",
+  "GOOGLE_MAPS_API",
 ] as const;
 
 function setEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>) {
@@ -58,5 +61,18 @@ describe("Meta Threads API feature flag", () => {
     assert.equal(isThreadsConfigured(), false);
     setEnv({ THREADS_META_API_ENABLED: "yes", THREADS_APP_ID: "app-id", THREADS_APP_SECRET: "secret", TOKEN_ENCRYPTION_KEY: "key" });
     assert.equal(isThreadsConfigured(), false);
+  });
+});
+
+describe("Google Maps configuration", () => {
+  it("reads GOOGLE_MAPS_API without exposing an empty key", () => {
+    setEnv({});
+    assert.equal(getGoogleMapsApiKey(), undefined);
+    assert.equal(isGoogleMapsConfigured(), false);
+    setEnv({ GOOGLE_MAPS_API: "  " });
+    assert.equal(isGoogleMapsConfigured(), false);
+    setEnv({ GOOGLE_MAPS_API: " test-maps-key " });
+    assert.equal(getGoogleMapsApiKey(), "test-maps-key");
+    assert.equal(isGoogleMapsConfigured(), true);
   });
 });

@@ -17,6 +17,8 @@ import {
   type LeadDetail,
   type LeadListItem,
   type LeadRecord,
+  type LocalBusinessLeadRecord,
+  type LocalLeadUpsertInput,
   type PostRecord,
   type ReplyOutcomeRecord,
   type ReplySuggestionRecord,
@@ -988,6 +990,69 @@ export class DemoStore implements DataStore {
     );
   }
 
+  async upsertLocalLeads(
+    userId: string,
+    inputs: LocalLeadUpsertInput[],
+  ): Promise<LocalBusinessLeadRecord[]> {
+    if (inputs.length === 0) return [];
+    return withDemoDb((db) => {
+      const timestamp = now();
+      const saved: LocalBusinessLeadRecord[] = [];
+      for (const input of inputs) {
+        const existing = db.localLeads.find(
+          (item) => item.userId === userId && item.placeId === input.placeId,
+        );
+        if (existing) {
+          Object.assign(existing, input, {
+            id: existing.id,
+            userId,
+            placeId: input.placeId,
+            updatedAt: timestamp,
+          });
+          saved.push({ ...existing });
+          continue;
+        }
+        const created: LocalBusinessLeadRecord = {
+          ...input,
+          id: randomUUID(),
+          userId,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        };
+        db.localLeads.push(created);
+        saved.push({ ...created });
+      }
+      return saved;
+    });
+  }
+
+  async listLocalLeads(userId: string): Promise<LocalBusinessLeadRecord[]> {
+    return withDemoDb((db) =>
+      db.localLeads
+        .filter((item) => item.userId === userId)
+        .sort(
+          (a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt) ||
+            b.createdAt.localeCompare(a.createdAt) ||
+            b.id.localeCompare(a.id),
+        )
+        .map((item) => ({ ...item })),
+    );
+  }
+
+  async deleteLocalLead(userId: string, leadId: string): Promise<boolean> {
+    return withDemoDb((db) => {
+      const exists = db.localLeads.some(
+        (item) => item.id === leadId && item.userId === userId,
+      );
+      if (!exists) return false;
+      db.localLeads = db.localLeads.filter(
+        (item) => !(item.id === leadId && item.userId === userId),
+      );
+      return true;
+    });
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -1753,6 +1818,9 @@ export class DemoStore implements DataStore {
         (item) => item.userId !== userId,
       );
       db.searchScheduleRuns = db.searchScheduleRuns.filter(
+        (item) => item.userId !== userId,
+      );
+      db.localLeads = db.localLeads.filter(
         (item) => item.userId !== userId,
       );
     });

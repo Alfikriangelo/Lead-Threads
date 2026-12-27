@@ -5,6 +5,8 @@ import {
   isAutomationJobStatus,
   isAutomationJobType,
   isLeadCategory,
+  isLocalLeadConfidence,
+  isLocalWebsiteStatus,
   isPostIntent,
   isReplyOutcomeEvaluation,
   isReplyRejectionReason,
@@ -32,6 +34,8 @@ import {
   type LeadListItem,
   type LeadRecord,
   type LeadStatus,
+  type LocalBusinessLeadRecord,
+  type LocalLeadUpsertInput,
   type PostRecord,
   type Priority,
   type ReplyOutcomeRecord,
@@ -104,6 +108,12 @@ function asNullableString(value: unknown): string | null {
 function asNumber(value: unknown): number {
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function asNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function asBoolean(value: unknown): boolean {
@@ -440,6 +450,34 @@ function mapReplyOutcome(row: Row): ReplyOutcomeRecord {
     leadCategory: isLeadCategory(row.lead_category) ? row.lead_category : null,
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapLocalLead(row: Row): LocalBusinessLeadRecord {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    placeId: asString(row.place_id),
+    name: asString(row.name),
+    category: asNullableString(row.category),
+    address: asNullableString(row.address),
+    phone: asNullableString(row.phone),
+    websiteUrl: asNullableString(row.website_url),
+    websiteStatus: isLocalWebsiteStatus(row.website_status)
+      ? row.website_status
+      : "NO_WEBSITE",
+    googleMapsUrl: asNullableString(row.google_maps_url),
+    latitude: asNullableNumber(row.latitude),
+    longitude: asNullableNumber(row.longitude),
+    rating: asNullableNumber(row.rating),
+    reviewCount: asNullableNumber(row.review_count),
+    businessStatus: asNullableString(row.business_status),
+    source: "google_places",
+    confidence: isLocalLeadConfidence(row.confidence)
+      ? row.confidence
+      : "low",
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at) || asString(row.created_at),
   };
 }
 
@@ -1049,6 +1087,63 @@ export class SupabaseStore implements DataStore {
       .eq("user_id", userId)
       .select("id");
     if (error) fail("Could not delete search history record", error);
+    return asRows(data).length > 0;
+  }
+
+  async upsertLocalLeads(
+    userId: string,
+    inputs: LocalLeadUpsertInput[],
+  ): Promise<LocalBusinessLeadRecord[]> {
+    if (inputs.length === 0) return [];
+    const timestamp = new Date().toISOString();
+    const rows = inputs.map((input) => ({
+      user_id: userId,
+      place_id: input.placeId,
+      name: input.name,
+      category: input.category,
+      address: input.address,
+      phone: input.phone,
+      website_url: input.websiteUrl,
+      website_status: input.websiteStatus,
+      google_maps_url: input.googleMapsUrl,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      rating: input.rating,
+      review_count: input.reviewCount,
+      business_status: input.businessStatus,
+      source: input.source,
+      confidence: input.confidence,
+      updated_at: timestamp,
+    }));
+    const { data, error } = await this.supabase
+      .from("local_business_leads")
+      .upsert(rows, { onConflict: "user_id,place_id" })
+      .select("*");
+    if (error) fail("Could not save local business leads", error);
+    return asRows(data).map(mapLocalLead);
+  }
+
+  async listLocalLeads(userId: string): Promise<LocalBusinessLeadRecord[]> {
+    const { data, error } = await this.supabase
+      .from("local_business_leads")
+      .select("*")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(500);
+    if (error) fail("Could not load local business leads", error);
+    return asRows(data).map(mapLocalLead);
+  }
+
+  async deleteLocalLead(userId: string, leadId: string): Promise<boolean> {
+    const { data, error } = await this.supabase
+      .from("local_business_leads")
+      .delete()
+      .eq("id", leadId)
+      .eq("user_id", userId)
+      .select("id");
+    if (error) fail("Could not delete local business lead", error);
     return asRows(data).length > 0;
   }
 
@@ -2294,6 +2389,7 @@ export class SupabaseStore implements DataStore {
       { table: "automation_events", label: "automation events" },
       { table: "automation_alerts", label: "automation alerts" },
       { table: "reply_suggestions", label: "reply drafts" },
+      { table: "local_business_leads", label: "local business leads" },
       { table: "leads", label: "leads" },
       { table: "lead_analysis", label: "analyses" },
       { table: "search_history_results", label: "search history results" },

@@ -9,6 +9,8 @@ import {
   isAutomationJobStatus,
   isAutomationJobType,
   isLeadCategory,
+  isLocalLeadConfidence,
+  isLocalWebsiteStatus,
   isPostIntent,
   isReplyOutcomeEvaluation,
   isReplyRejectionReason,
@@ -27,6 +29,7 @@ import {
   type LeadAnalysisRecord,
   type PostRecord,
   type LeadRecord,
+  type LocalBusinessLeadRecord,
   type ReplyOutcomeRecord,
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
@@ -78,6 +81,7 @@ export type DemoDatabase = {
   learningProfiles: UserLearningProfile[];
   searchSchedules: SearchSchedule[];
   searchScheduleRuns: SearchScheduleRun[];
+  localLeads: LocalBusinessLeadRecord[];
   automationEvents: AutomationEventRecord[];
   automationAlerts: AutomationAlertRecord[];
   automationReplyClaims: AutomationReplyClaim[];
@@ -101,6 +105,7 @@ export function emptyDemoDatabase(): DemoDatabase {
     learningProfiles: [],
     searchSchedules: [],
     searchScheduleRuns: [],
+    localLeads: [],
     automationEvents: [],
     automationAlerts: [],
     automationReplyClaims: [],
@@ -405,6 +410,61 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
       ? Math.min(max, Math.max(min, Math.floor(raw)))
       : fallback;
 
+  const numberOrNull = (raw: unknown): number | null =>
+    typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+
+  const localLeads: LocalBusinessLeadRecord[] = objects(value.localLeads)
+    .map((item) => {
+      const latitude = numberOrNull(item.latitude);
+      const longitude = numberOrNull(item.longitude);
+      return {
+        id: text(item.id),
+        userId: text(item.userId),
+        placeId: text(item.placeId),
+        name: text(item.name),
+        category: nullable(item.category),
+        address: nullable(item.address),
+        phone: nullable(item.phone),
+        websiteUrl: nullable(item.websiteUrl),
+        websiteStatus: isLocalWebsiteStatus(item.websiteStatus)
+          ? item.websiteStatus
+          : "NO_WEBSITE",
+        googleMapsUrl: nullable(item.googleMapsUrl),
+        latitude: latitude !== null && latitude >= -90 && latitude <= 90 ? latitude : null,
+        longitude:
+          longitude !== null && longitude >= -180 && longitude <= 180
+            ? longitude
+            : null,
+        rating:
+          typeof item.rating === "number" &&
+          Number.isFinite(item.rating) &&
+          item.rating >= 0 &&
+          item.rating <= 5
+            ? item.rating
+            : null,
+        reviewCount:
+          typeof item.reviewCount === "number" &&
+          Number.isFinite(item.reviewCount) &&
+          item.reviewCount >= 0
+            ? Math.floor(item.reviewCount)
+            : null,
+        businessStatus: nullable(item.businessStatus),
+        source: "google_places" as const,
+        confidence: isLocalLeadConfidence(item.confidence)
+          ? item.confidence
+          : "low",
+        createdAt: text(item.createdAt),
+        updatedAt: text(item.updatedAt) || text(item.createdAt),
+      };
+    })
+    .filter(
+      (item) =>
+        item.id.length > 0 &&
+        item.userId.length > 0 &&
+        item.placeId.length > 0 &&
+        item.name.length > 0,
+    );
+
   const automationEvents: AutomationEventRecord[] = objects(
     value.automationEvents,
   )
@@ -571,6 +631,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     learningProfiles,
     searchSchedules,
     searchScheduleRuns,
+    localLeads,
     automationEvents,
     automationAlerts,
     automationReplyClaims,

@@ -80,6 +80,15 @@ hardening, and the fail-closed third-party connector adapter).
   statuses (New, Qualified, Contacted, Converted, Not Interested), notes,
   filters including source, pagination, lead deletion, and re-analysis of a
   saved lead.
+- **Local business discovery and map.** Search Google Places API (New) by
+  business category and optional city, filter for places without a website or
+  with only social links, and save results to a separate Local Leads workspace.
+  Each saved lead keeps its name, category, address, phone, website status,
+  Google Maps link, coordinates, rating and review count, business status,
+  source, and confidence. A Leaflet map with OpenStreetMap tiles plots saved
+  leads with website-status markers beside a details list with Google Maps,
+  call, and remove actions. Local leads stay separate from Threads leads and
+  never enter reply automation.
 - **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Every
   draft includes the portfolio link `https://alfikriportfolio.vercel.app/`
   exactly once and stays within the 500-character Threads reply limit. Drafts
@@ -149,11 +158,13 @@ Product pages (all require a signed-in session except auth pages):
 | `/automation` | Hourly automation status, latest run, Run now, auto-sent post insights (hourly vs manual-run filter, post/reply details, lead links), and paginated run history with timestamps and links to matching search results |
 | `/leads` | Saved lead list with filters, source filter, and pagination |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
+| `/local-leads` | Google Maps local business discovery, website filters, saved lead details, and Leaflet map |
 | `/settings` | Profile, data sources, hourly automation, AI status, privacy and deletion, session |
 
 API routes (all JSON routes use the response envelope above):
 
 - `POST /api/search`
+- `GET /api/local-leads`, `POST /api/local-leads/search`, `DELETE /api/local-leads/[id]`
 - `GET /api/search-history`, `GET /api/search-history/[id]`, `DELETE /api/search-history/[id]`
 - `POST /api/search-history/[id]/analyze` (requeue failed or stale post analyses for retry)
 - `POST /api/search-history/[id]/process` (bounded, lease-based analysis batch)
@@ -192,6 +203,8 @@ is marked `noindex`.
 - Supabase (`@supabase/ssr`, `@supabase/supabase-js`) for auth and PostgreSQL
 - Groq Chat Completions API for AI classification and reply drafting
 - Threads API for OAuth and keyword search
+- Google Places API (New) for local business discovery
+- Leaflet with OpenStreetMap tiles for the local leads map
 - Zod for request and AI output validation
 - Self-hosted fonts (Space Grotesk Variable, Geist, Geist Mono); no runtime
   requests to Google Fonts
@@ -262,6 +275,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `THREADS_CKELEPEL_ENABLED` | `false` | Fail-closed flag for the live ckelepel-threads connector; only the exact value `true` opens the first gate |
 | `THREADS_CKELEPEL_AUTHORIZATION_STATUS` | `pending` | Must be `approved` for the ckelepel-threads gate to open |
 | `THREADS_CKELEPEL_REVIEW_REFERENCE` | empty | Non-empty internal review reference required by the ckelepel gate; never returned in API responses |
+| `GOOGLE_MAPS_API` | empty | Server-only key for Google Places API (New) Text Search used by Local Leads; enable billing and Places API (New) in Google Cloud; never exposed to the browser |
 | `COOKIE_SECURE` | Vercel: `true`, else `false` | `Secure` flag for the demo session cookie. Leave `false` for local `http://localhost` |
 | `DEMO_DATA_FILE` | `.data/demo-db.json` | Optional path override for the demo JSON database |
 
@@ -299,6 +313,18 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261225000003_hourly_pg_cron.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261225000004_reply_send_source.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261226000001_threads_home_feed.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261226000002_queue_pg_cron.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261226000003_analysis_deferred.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261227000001_automation_reliability.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261227000002_threads_community_search.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261227000003_local_business_leads.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -338,12 +364,21 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    Vault entry. The twelfth migration adds `reply_suggestions.send_source`
    (`manual`, `hourly_automation`, or `manual_automation`) plus an index for
    the Automation page's auto-sent post insights. Existing sent replies keep
-   the `manual` default because their original trigger was not stored.
-   Preserve all migrations; do not replace them. Existing deployments must
-   apply the third through twelfth migrations before using search history
-   details, per-post analysis states, goal filtering, reply send tracking,
-   cross-search result deduplication, feedback learning, hourly automation,
-   Automation run history, and auto-sent post insights.
+   the `manual` default because their original trigger was not stored. The
+   thirteenth migration adds the encrypted per-user Threads home-feed cookie
+   table and allows the owner-only `threads_home_feed` source. The fourteenth
+   adds the minute-level queued-analysis pg_cron worker, the fifteenth adds
+   deferred-analysis queue metadata, the sixteenth adds automation
+   observability, job, alert, and reply-outcome tables, and the seventeenth
+   adds Threads Community ids to posts and schedules. The eighteenth migration
+   adds `local_business_leads` with owner-scoped RLS, a unique
+   `(user_id, place_id)` constraint for search upserts, and an updated-at
+   trigger. Preserve all migrations; do not replace them. Existing deployments
+   must apply the third through eighteenth migrations before using search
+   history details, per-post analysis states, goal filtering, reply send
+   tracking, cross-search result deduplication, feedback learning, hourly
+   automation, Automation run history, auto-sent post insights, and Local
+   Leads.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
    `<origin>/api/auth/confirm` to the redirect allowlist. The app sends
    confirmation and recovery links through `/api/auth/confirm`.
@@ -792,7 +827,7 @@ app/
     layout.tsx                Product metadata/viewport, loads product.css
     product.css               Scoped Tailwind v4 theme, utilities, base reset
     (auth)/login, register    Auth pages
-    (workspace)/              Dashboard, search, history, leads, lead detail, settings
+    (workspace)/              Dashboard, search, history, automation, leads, local leads, settings
   api/                        Route handlers with the JSON response envelope
 components/
   ThreadField.tsx             Three.js scene for the landing page
@@ -805,6 +840,7 @@ lib/
   env.ts                      Mode detection, gates, search and AI limits
   crypto.ts                   AES-256-GCM token encryption, HMAC helpers
   domain.ts                   Shared types, categories, statuses, intents, plan types, scoring, filters
+  google-places.ts            Google Places request/response parsing, website classification, filters
   search-plan.ts              Rules planner, plan normalization, stored-signal matching
   validation.ts               Zod schemas and request parsers
   format.ts                   Date and text formatting
@@ -815,9 +851,9 @@ lib/
   connectors/                 Legacy demo data, manual import, Threads API, fail-closed ckelepel adapter
   ai/                         Groq client with retry/timeout, goal planner, heuristic, strict schema
   store/                      Store interface, demo JSON store, Supabase store
-  services/                   Search, lead, data-source workflows
+  services/                   Search, lead, local-leads, data-source workflows
 proxy.ts                      Next 16 proxy: refreshes Supabase sessions
-supabase/migrations/          Init, v2.2, search-history-results, analysis-status, goal/post-intent, reply-send-tracking, send-source insight migrations
+supabase/migrations/          Ordered schema, RLS, automation, community-search, and local-business-lead migrations
 tests/                        node:test unit and integration tests
 next.config.ts                Redirects and security headers
 ```
@@ -826,15 +862,15 @@ next.config.ts                Redirects and security headers
 
 - **Workspace isolation.** In Supabase mode every table has RLS enabled with
   per-user policies, and server queries always scope by the signed-in user. In
-  demo mode all records are keyed by user id. Cross-user lead, history, reply,
-  and feedback access is rejected.
+  demo mode all records are keyed by user id. Cross-user lead, local lead,
+  history, reply, and feedback access is rejected.
 - **Sessions.** Supabase mode uses `@supabase/ssr` cookies refreshed in
   `proxy.ts`. Demo mode uses an opaque, httpOnly, SameSite=Lax session cookie
   backed by server-side sessions with 30-day expiry.
 - **Secrets stay server-side.** Supabase service/secret keys, Groq keys, Threads
-  app secrets, token encryption keys, and the connector review reference are
-  read only in server code and are never included in client bundles, API
-  responses, or logs.
+  app secrets, token encryption keys, the Google Maps key, and the connector
+  review reference are read only in server code and are never included in
+  client bundles, API responses, or logs.
 - **Token storage.** Threads access tokens are encrypted with AES-256-GCM
   before being written to the database and are never returned to the browser.
 - **API errors.** Unknown errors are logged by message only and returned as a
@@ -847,9 +883,10 @@ next.config.ts                Redirects and security headers
   record and its stored result links; it does not delete leads, stored posts,
   or analyses.
 - **Self-service deletion.** Settings -> "Delete workspace data" disconnects
-  Threads best-effort and removes saved leads, notes, reply drafts, search
-  history, analyses, imported posts, and the Threads connection immediately
-  while keeping the login active. Account deletion is handled by request
+  Threads best-effort and removes saved leads, local business leads, notes,
+  reply drafts, search history, analyses, imported posts, and the Threads
+  connection immediately while keeping the login active. Account deletion is
+  handled by request
   through the contact email in the Privacy Policy. Both flows are described in
   `/privacy-policy` (version 1.2, last updated 23 December 2026).
 - **Privacy Policy.** Sections 04 to 06 describe the implemented retention and
@@ -874,9 +911,10 @@ numeric cursor pagination, goal planning with query rotation and expanded
 bilingual synonyms, goal criteria matching, analysis prioritization, feedback
 learning including manual retraining,
 hourly scheduler search/lead/auto-send behavior, schedule validation and cron
-authentication, and API error-code mapping. Live Supabase,
-Groq, and Threads smoke checks remain environment-dependent and require
-credentials and the latest migrations.
+authentication, Google Places local lead parsing/classification/filtering,
+local lead persistence and owner isolation, and API error-code mapping. Live
+Supabase, Groq, Threads, and Google Places smoke checks remain
+environment-dependent and require credentials and the latest migrations.
 
 ## Editing the policy
 

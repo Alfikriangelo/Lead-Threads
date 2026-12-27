@@ -1,0 +1,181 @@
+import "server-only";
+import { ApiError } from "@/lib/api";
+import { getGoogleMapsApiKey } from "@/lib/env";
+import {
+  GOOGLE_PLACES_FIELD_MASK,
+  GOOGLE_PLACES_TEXT_SEARCH_URL,
+  buildGooglePlacesRequestBody,
+  parseGooglePlacesResponse,
+  websiteStatusMatchesFilter,
+} from "@/lib/google-places";
+import type {
+  LocalBusinessLeadRecord,
+  LocalLeadUpsertInput,
+} from "@/lib/domain";
+import { getStore, type DataStore } from "@/lib/store";
+import type { LocalLeadSearchInput } from "@/lib/validation";
+
+const GOOGLE_MAPS_TIMEOUT_MS = 20_000;
+
+export type LocalLeadSearchResult = {
+  /** All saved local leads for this user after the upsert, newest first. */
+  leads: LocalBusinessLeadRecord[];
+  /** Place ids that matched this search's filters and were saved/updated. */
+  matchedPlaceIds: string[];
+  stats: {
+    fetchedCount: number;
+    matchedCount: number;
+  };
+};
+
+export type SearchLocalLeadsOptions = {
+  store?: DataStore;
+  fetchImpl?: typeof fetch;
+  /** Test injection only; routes always read GOOGLE_MAPS_API on the server. */
+  apiKey?: string;
+};
+
+function googleMapsHttpError(status: number): ApiError {
+  if (status === 400) {
+    return new ApiError(
+      "INVALID_SEARCH_REQUEST",
+      "Google Maps rejected the search. Try a simpler category and location.",
+      400,
+    );
+  }
+  if (status === 401 || status === 403) {
+    return new ApiError(
+      "GOOGLE_MAPS_UNAVAILABLE",
+      "Google Maps is not authorized on this server. Check that Places API (New) is enabled and billing is active for GOOGLE_MAPS_API.",
+      503,
+    );
+  }
+  if (status === 429) {
+    return new ApiError(
+      "RATE_LIMITED",
+      "Google Maps rate limit reached. Wait a moment and try again.",
+      429,
+    );
+  }
+  return new ApiError(
+    "GOOGLE_MAPS_PROVIDER_ERROR",
+    "Google Maps is temporarily unavailable. Please try again shortly.",
+    502,
+  );
+}
+
+export async function searchLocalBusinessLeadsForUser(
+  userId: string,
+  input: LocalLeadSearchInput,
+  options: SearchLocalLeadsOptions = {},
+): Promise<LocalLeadSearchResult> {
+  const apiKey = options.apiKey ?? getGoogleMapsApiKey();
+  if (!apiKey) {
+    throw new ApiError(
+      "GOOGLE_MAPS_NOT_CONFIGURED",
+      "Google Maps discovery is not configured on this server. Add GOOGLE_MAPS_API with Places API (New) enabled.",
+      503,
+    );
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  let response: Response;
+  try {
+    response = await fetchImpl(GOOGLE_PLACES_TEXT_SEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask": GOOGLE_PLACES_FIELD_MASK,
+      },
+      body: JSON.stringify(
+        buildGooglePlacesRequestBody(input.query, input.location),
+      ),
+      signal: AbortSignal.timeout(GOOGLE_MAPS_TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    ) {
+      throw new ApiError(
+        "GOOGLE_MAPS_TIMEOUT",
+        "Google Maps took too long to respond. Please try again.",
+        504,
+      );
+    }
+    throw new ApiError(
+      "GOOGLE_MAPS_PROVIDER_ERROR",
+      "Could not reach Google Maps. Please try again shortly.",
+      502,
+    );
+  }
+
+  if (!response.ok) {
+    throw googleMapsHttpError(response.status);
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiError(
+      "GOOGLE_MAPS_PROVIDER_ERROR",
+      "Google Maps returned an unexpected response.",
+      502,
+    );
+  }
+
+  let places: LocalLeadUpsertInput[];
+  try {
+    places = parseGooglePlacesResponse(payload);
+  } catch {
+    throw new ApiError(
+      "GOOGLE_MAPS_PROVIDER_ERROR",
+      "Google Maps returned an unexpected response.",
+      502,
+    );
+  }
+
+  const limit = Math.max(1, Math.min(20, Math.floor(input.limit)));
+  const matched = places
+    .filter(
+      (place) =>
+        websiteStatusMatchesFilter(place.websiteStatus, input.websiteFilter) &&
+        (!input.requirePhone || Boolean(place.phone)),
+    )
+    .slice(0, limit);
+
+  const store = options.store ?? (await getStore());
+  const saved =
+    matched.length > 0 ? await store.upsertLocalLeads(userId, matched) : [];
+  const leads = await store.listLocalLeads(userId);
+
+  return {
+    leads,
+    matchedPlaceIds: saved.map((lead) => lead.placeId),
+    stats: {
+      fetchedCount: places.length,
+      matchedCount: matched.length,
+    },
+  };
+}
+
+export async function listLocalLeadsForUser(
+  userId: string,
+): Promise<LocalBusinessLeadRecord[]> {
+  const store = await getStore();
+  return store.listLocalLeads(userId);
+}
+
+export async function deleteLocalLeadForUser(
+  userId: string,
+  leadId: string,
+): Promise<void> {
+  const store = await getStore();
+  const deleted = await store.deleteLocalLead(userId, leadId);
+  if (!deleted) {
+    throw new ApiError("NOT_FOUND", "Local lead not found.", 404);
+  }
+}

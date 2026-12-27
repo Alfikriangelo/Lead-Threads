@@ -8,9 +8,10 @@ import { disconnectDataSourceForUser } from "@/lib/services/data-sources";
 import { getStore } from "@/lib/store";
 
 /**
- * Deletes all workspace data for the signed-in user: leads, analyses, posts,
- * search history, reply drafts, and connected accounts. The login itself is
- * kept; account deletion is handled through the privacy contact.
+ * Deletes all workspace data for the signed-in user: leads, local business
+ * leads, analyses, posts, search history, reply drafts, and connected accounts.
+ * The login itself is kept; account deletion is handled through the privacy
+ * contact.
  */
 export async function DELETE() {
   try {

@@ -20,6 +20,8 @@ import type {
   LeadListItem,
   LeadRecord,
   LeadStatus,
+  LocalBusinessLeadRecord,
+  LocalLeadUpsertInput,
   PostRecord,
   PostIntent,
   Priority,
@@ -355,6 +357,14 @@ export interface DataStore {
   /** Marks stored posts as seen once their deferred analysis completes. */
   markPostsSeen(userId: string, postIds: string[]): Promise<void>;
   deleteSearchHistory(userId: string, historyId: string): Promise<boolean>;
+
+  /** Local Google Places leads, upserted per owner + Google place id. */
+  upsertLocalLeads(
+    userId: string,
+    inputs: LocalLeadUpsertInput[],
+  ): Promise<LocalBusinessLeadRecord[]>;
+  listLocalLeads(userId: string): Promise<LocalBusinessLeadRecord[]>;
+  deleteLocalLead(userId: string, leadId: string): Promise<boolean>;
 
   upsertPost(input: UpsertPostInput): Promise<PostRecord>;
   getPost(userId: string, postId: string): Promise<PostRecord | null>;

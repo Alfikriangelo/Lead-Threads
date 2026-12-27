@@ -630,6 +630,109 @@ export type LeadDetail = LeadListItem & {
   replies: ReplySuggestionRecord[];
 };
 
+/**
+ * Local business discovery leads come from Google Places and live in their own
+ * table. They never enter Threads post/reply automation because they have no
+ * Threads post to reply to.
+ */
+export const LOCAL_WEBSITE_STATUSES = [
+  "NO_WEBSITE",
+  "SOCIAL_ONLY",
+  "HAS_WEBSITE",
+] as const;
+export type LocalWebsiteStatus = (typeof LOCAL_WEBSITE_STATUSES)[number];
+
+export function isLocalWebsiteStatus(
+  value: unknown,
+): value is LocalWebsiteStatus {
+  return (
+    typeof value === "string" &&
+    (LOCAL_WEBSITE_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+export const LOCAL_WEBSITE_STATUS_LABELS: Record<LocalWebsiteStatus, string> =
+  {
+    NO_WEBSITE: "No website",
+    SOCIAL_ONLY: "Social media only",
+    HAS_WEBSITE: "Has website",
+  };
+
+export const LOCAL_WEBSITE_FILTERS = [
+  "all",
+  "no_website",
+  "no_real_website",
+  "has_website",
+] as const;
+export type LocalWebsiteFilter = (typeof LOCAL_WEBSITE_FILTERS)[number];
+
+export function isLocalWebsiteFilter(
+  value: unknown,
+): value is LocalWebsiteFilter {
+  return (
+    typeof value === "string" &&
+    (LOCAL_WEBSITE_FILTERS as readonly string[]).includes(value)
+  );
+}
+
+export const LOCAL_WEBSITE_FILTER_LABELS: Record<LocalWebsiteFilter, string> = {
+  all: "Any website status",
+  no_website: "No website",
+  no_real_website: "No website or social only",
+  has_website: "Has website",
+};
+
+export const LOCAL_LEAD_CONFIDENCES = ["high", "medium", "low"] as const;
+export type LocalLeadConfidence = (typeof LOCAL_LEAD_CONFIDENCES)[number];
+
+export function isLocalLeadConfidence(
+  value: unknown,
+): value is LocalLeadConfidence {
+  return (
+    typeof value === "string" &&
+    (LOCAL_LEAD_CONFIDENCES as readonly string[]).includes(value)
+  );
+}
+
+export const LOCAL_LEAD_CONFIDENCE_LABELS: Record<LocalLeadConfidence, string> =
+  {
+    high: "High confidence",
+    medium: "Medium confidence",
+    low: "Low confidence",
+  };
+
+export type LocalLeadSource = "google_places";
+
+export const LOCAL_LEAD_SOURCE_LABELS: Record<LocalLeadSource, string> = {
+  google_places: "Google Places",
+};
+
+/** Provider-derived business fields persisted for one Google Place. */
+export type LocalLeadUpsertInput = {
+  placeId: string;
+  name: string;
+  category: string | null;
+  address: string | null;
+  phone: string | null;
+  websiteUrl: string | null;
+  websiteStatus: LocalWebsiteStatus;
+  googleMapsUrl: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  rating: number | null;
+  reviewCount: number | null;
+  businessStatus: string | null;
+  source: LocalLeadSource;
+  confidence: LocalLeadConfidence;
+};
+
+export type LocalBusinessLeadRecord = LocalLeadUpsertInput & {
+  id: string;
+  userId: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type SearchResultItem = {
   post: PostRecord;
   analysis: LeadAnalysisRecord | null;
