@@ -671,6 +671,70 @@ describe("Threads media ID resolution", () => {
     assert.equal(extractThreadsMediaIdFromHtml(html, "MissingCode"), null);
   });
 
+  it("extracts the media ID when video manifest data pushes it past 5k characters", () => {
+    const longManifest = "x".repeat(12_000);
+    const payload = {
+      require: [
+        [
+          "ScheduledServerJS",
+          "handle",
+          null,
+          [
+            {
+              media: {
+                pk: "4060659711665746547",
+                video_dash_manifest: longManifest,
+                code: "DhaXH5Tk7Jz",
+                caption: { text: "Izin bang bikin web untuk catat lemburan" },
+                fbid: "18041191022906494",
+              },
+              related: {
+                code: "DecoyCode",
+                fbid: "11111111111111111",
+              },
+            },
+          ],
+        ],
+      ],
+    };
+    const html = `<script type="application/json" data-sjs>${JSON.stringify(payload)}</script>`;
+    assert.equal(
+      extractThreadsMediaIdFromHtml(html, "DhaXH5Tk7Jz"),
+      "18041191022906494",
+    );
+    assert.equal(
+      extractThreadsMediaIdFromHtml(
+        html.replace('"code":"DhaXH5Tk7Jz"', '"code":"OtherCode"'),
+        "DhaXH5Tk7Jz",
+      ),
+      null,
+    );
+  });
+
+  it("ignores media IDs from a different post object in embedded JSON", () => {
+    const payload = {
+      data: {
+        media: [
+          {
+            code: "OtherCode",
+            fbid: "22222222222222222",
+          },
+          {
+            code: "TargetCode",
+            manifest: "y".repeat(8_000),
+            caption: { text: "Request" },
+            fbid: "17963897994015816",
+          },
+        ],
+      },
+    };
+    const html = `<script type="application/json">${JSON.stringify(payload)}</script>`;
+    assert.equal(
+      extractThreadsMediaIdFromHtml(html, "TargetCode"),
+      "17963897994015816",
+    );
+  });
+
   it("passes API media IDs through and resolves ckclepel permalinks", async () => {
     assert.equal(
       await resolveThreadsReplyTargetId({

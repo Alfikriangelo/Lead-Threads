@@ -159,6 +159,63 @@ export function requiresThreadsPermalinkResolution(source: string): boolean {
   return source === "ckelepel_threads" || source === "threads_home_feed";
 }
 
+const THREADS_MEDIA_ID_PATTERN = /^\d{10,25}$/;
+
+function findMediaIdInJsonValue(
+  value: unknown,
+  shortcode: string,
+): string | null {
+  if (!value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findMediaIdInJsonValue(item, shortcode);
+      if (found) return found;
+    }
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (record.code === shortcode && typeof record.fbid === "string") {
+    if (THREADS_MEDIA_ID_PATTERN.test(record.fbid)) return record.fbid;
+  }
+  for (const child of Object.values(record)) {
+    const found = findMediaIdInJsonValue(child, shortcode);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Threads embeds the post page payload as JSON script tags. Videos can place
+ * many kilobytes of manifest data between the post code and its media ID, so
+ * parse the containing script and locate the matching post object first.
+ */
+function findMediaIdInJsonScript(
+  html: string,
+  shortcode: string,
+): string | null {
+  const marker = `"code":${JSON.stringify(shortcode)}`;
+  let index = html.indexOf(marker);
+  while (index >= 0) {
+    const scriptStart = html.lastIndexOf("<script", index);
+    const openEnd =
+      scriptStart >= 0 ? html.indexOf(">", scriptStart) : -1;
+    const scriptEnd =
+      openEnd >= 0 ? html.indexOf("</script>", openEnd) : -1;
+    if (scriptStart >= 0 && openEnd >= 0 && scriptEnd > index) {
+      const body = html.slice(openEnd + 1, scriptEnd);
+      try {
+        const parsed: unknown = JSON.parse(body);
+        const found = findMediaIdInJsonValue(parsed, shortcode);
+        if (found) return found;
+      } catch {
+        // Not a standalone JSON script; try the next occurrence.
+      }
+    }
+    index = html.indexOf(marker, index + marker.length);
+  }
+  return null;
+}
+
 /**
  * The ckclepel package exposes the Threads web `pk`, while the Meta reply API
  * requires the Graph API media ID (`fbid`). Extract the media ID nearest to the
@@ -168,8 +225,11 @@ export function extractThreadsMediaIdFromHtml(
   html: string,
   shortcode: string,
 ): string | null {
+  const fromJson = findMediaIdInJsonScript(html, shortcode);
+  if (fromJson) return fromJson;
+
   const marker = `"code":${JSON.stringify(shortcode)}`;
-  const lookahead = 5_000;
+  const lookahead = 50_000;
   let index = html.indexOf(marker);
   while (index >= 0) {
     const start = index + marker.length;
