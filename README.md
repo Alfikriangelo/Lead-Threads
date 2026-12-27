@@ -283,7 +283,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `THREADS_CKELEPEL_AUTHORIZATION_STATUS` | `pending` | Must be `approved` for the ckelepel-threads gate to open |
 | `THREADS_CKELEPEL_REVIEW_REFERENCE` | empty | Non-empty internal review reference required by the ckelepel gate; never returned in API responses |
 | `GOOGLE_MAPS_API` | empty | Server-only key for Google Places API (New) Text Search used by Local Leads; enable billing and Places API (New) in Google Cloud; never exposed to the browser |
-| `RESEND_API_KEY` | empty | Optional server-only Resend API key for demo request emails; when set, demo requests send through Resend |
+| `RESEND_API_KEY` | empty | Recommended server-only Resend API key for demo request emails. Create the Resend account with `DEMO_REQUEST_TO_EMAIL` (or verify a sending domain) so `onboarding@resend.dev` can deliver to the recipient; when set, demo requests send through Resend |
 | `DEMO_REQUEST_FROM_EMAIL` | `Threads Lead Finder <onboarding@resend.dev>` | Sender used for Resend demo request emails; use a verified domain address in production |
 | `DEMO_REQUEST_TO_EMAIL` | `alfikriwork@gmail.com` | Recipient of public demo request emails; when Resend is not configured, FormSubmit.co delivers to this address after its first-time activation email |
 | `DEMO_REQUEST_FORMSUBMIT_TOKEN` | empty | Optional FormSubmit alias token from the activation email; when set, the FormSubmit fallback posts to the alias instead of exposing the recipient email in the endpoint URL. Activate the form from the email first |
