@@ -6,11 +6,14 @@ import {
   GOOGLE_PLACES_TEXT_SEARCH_URL,
   buildGooglePlacesRequestBody,
   isPointInViewport,
+  normalizeLocalLeadQuery,
   parseGooglePlacesResponse,
+  viewportWithinArea,
   websiteStatusMatchesFilter,
 } from "@/lib/google-places";
 import type {
   LocalBusinessLeadRecord,
+  LocalLeadSearchAreaRecord,
   LocalLeadUpsertInput,
 } from "@/lib/domain";
 import { getStore, type DataStore } from "@/lib/store";
@@ -26,9 +29,9 @@ export type LocalLeadSearchResult = {
   stats: {
     fetchedCount: number;
     matchedCount: number;
-    /** True when the viewport already had saved leads, so Google was skipped. */
+    /** True when this viewport/query was fetched before, so Google was skipped. */
     skipped?: boolean;
-    skipReason?: "already_saved";
+    skipReason?: "already_fetched";
     savedInAreaCount?: number;
   };
 };
@@ -76,18 +79,33 @@ export async function searchLocalBusinessLeadsForUser(
 ): Promise<LocalLeadSearchResult> {
   const store = options.store ?? (await getStore());
   const viewport = input.bounds;
+  const queryKey = normalizeLocalLeadQuery(input.query);
 
-  // Map-pan discovery first checks saved leads inside the viewport. If matching
-  // leads are already in the database, return them without a Google request.
+  // Map-pan discovery is cached per query, filters, and viewport. A pan back
+  // inside a previously fetched rectangle returns saved leads without a new
+  // Google request; a new area still fetches even if it contains old markers.
   if (viewport) {
-    const existing = await store.listLocalLeads(userId);
-    const savedInArea = existing.filter(
-      (lead) =>
-        isPointInViewport(lead.latitude, lead.longitude, viewport) &&
-        websiteStatusMatchesFilter(lead.websiteStatus, input.websiteFilter) &&
-        (!input.requirePhone || Boolean(lead.phone)),
+    let areas: LocalLeadSearchAreaRecord[] = [];
+    try {
+      areas = await store.listLocalLeadSearchAreas(userId);
+    } catch {
+      // Area cache is optional until its migration is applied; keep searching.
+    }
+    const alreadyFetched = areas.some(
+      (area) =>
+        normalizeLocalLeadQuery(area.query) === queryKey &&
+        area.websiteFilter === input.websiteFilter &&
+        area.requirePhone === input.requirePhone &&
+        viewportWithinArea(viewport, area.bounds),
     );
-    if (savedInArea.length > 0) {
+    if (alreadyFetched) {
+      const existing = await store.listLocalLeads(userId);
+      const savedInArea = existing.filter(
+        (lead) =>
+          isPointInViewport(lead.latitude, lead.longitude, viewport) &&
+          websiteStatusMatchesFilter(lead.websiteStatus, input.websiteFilter) &&
+          (!input.requirePhone || Boolean(lead.phone)),
+      );
       return {
         leads: existing,
         matchedPlaceIds: savedInArea.map((lead) => lead.placeId),
@@ -95,7 +113,7 @@ export async function searchLocalBusinessLeadsForUser(
           fetchedCount: 0,
           matchedCount: 0,
           skipped: true,
-          skipReason: "already_saved",
+          skipReason: "already_fetched",
           savedInAreaCount: savedInArea.length,
         },
       };
@@ -184,6 +202,18 @@ export async function searchLocalBusinessLeadsForUser(
 
   const saved =
     matched.length > 0 ? await store.upsertLocalLeads(userId, matched) : [];
+  if (viewport) {
+    try {
+      await store.recordLocalLeadSearchArea(userId, {
+        query: queryKey,
+        websiteFilter: input.websiteFilter,
+        requirePhone: input.requirePhone,
+        bounds: viewport,
+      });
+    } catch {
+      // Area cache is best-effort; the matched leads are already saved.
+    }
+  }
   const leads = await store.listLocalLeads(userId);
 
   return {

@@ -11,7 +11,9 @@ import {
   buildPlacesTextQuery,
   classifyWebsiteUrl,
   isPointInViewport,
+  normalizeLocalLeadQuery,
   parseGooglePlacesResponse,
+  viewportWithinArea,
   websiteStatusMatchesFilter,
 } from "@/lib/google-places";
 import {
@@ -177,6 +179,22 @@ describe("Google Places local lead helpers", () => {
     assert.equal(isPointInViewport(-6.85, 107.55, bounds), true);
     assert.equal(isPointInViewport(-6.8, 107.6, bounds), false);
     assert.equal(isPointInViewport(null, 107.6, bounds), false);
+    assert.equal(viewportWithinArea(bounds, bounds), true);
+    assert.equal(
+      viewportWithinArea(
+        { north: -6.88, south: -6.92, east: 107.62, west: 107.58 },
+        bounds,
+      ),
+      true,
+    );
+    assert.equal(
+      viewportWithinArea(
+        { north: -6.8, south: -6.9, east: 107.62, west: 107.58 },
+        bounds,
+      ),
+      false,
+    );
+    assert.equal(normalizeLocalLeadQuery("  Coffee   SHOP "), "coffee shop");
   });
 
   it("parses places into safe local lead fields and deduplicates ids", () => {
@@ -345,9 +363,20 @@ describe("local lead persistence and search service", () => {
     assert.equal(await store.deleteLocalLead("user-local-a", a1.id), true);
     assert.equal((await store.listLocalLeads("user-local-a")).length, 0);
 
+    const area = await store.recordLocalLeadSearchArea("user-local-a", {
+      query: "  Coffee   SHOP ",
+      websiteFilter: "all",
+      requirePhone: false,
+      bounds: { north: -6.85, south: -6.95, east: 107.65, west: 107.55 },
+    });
+    assert.equal(area.query, "coffee shop");
+    assert.equal((await store.listLocalLeadSearchAreas("user-local-a")).length, 1);
+    assert.equal((await store.listLocalLeadSearchAreas("user-local-b")).length, 0);
+
     await store.upsertLocalLeads("user-local-a", [placeInput("place-a")]);
     await store.deleteWorkspaceData("user-local-a");
     assert.equal((await store.listLocalLeads("user-local-a")).length, 0);
+    assert.equal((await store.listLocalLeadSearchAreas("user-local-a")).length, 0);
     assert.equal((await store.listLocalLeads("user-local-b")).length, 1);
     await store.deleteWorkspaceData("user-local-b");
   });
@@ -437,9 +466,9 @@ describe("local lead persistence and search service", () => {
     await store.deleteWorkspaceData("user-search-a");
   });
 
-  it("skips Google when saved leads already cover the map view", async () => {
+  it("fetches a new map view even when an old saved lead is inside it", async () => {
     const store = new DemoStore();
-    const userId = "user-viewport";
+    const userId = "user-viewport-new";
     await store.deleteWorkspaceData(userId);
 
     await store.upsertLocalLeads(userId, [
@@ -455,55 +484,17 @@ describe("local lead persistence and search service", () => {
       bounds: { north: -6.85, south: -6.98, east: 107.68, west: 107.58 },
     });
     let fetchCalls = 0;
-    const skipped = await searchLocalBusinessLeadsForUser(userId, nearby, {
+    const fetched = await searchLocalBusinessLeadsForUser(userId, nearby, {
       store,
       apiKey: "test-key",
       fetchImpl: async () => {
         fetchCalls += 1;
-        throw new Error("Google should not be called for saved areas");
-      },
-    });
-    assert.equal(fetchCalls, 0);
-    assert.equal(skipped.stats.skipped, true);
-    assert.equal(skipped.stats.skipReason, "already_saved");
-    assert.equal(skipped.stats.savedInAreaCount, 1);
-    assert.deepEqual(skipped.matchedPlaceIds, ["place-saved"]);
-    assert.equal(skipped.leads.length, 1);
-
-    const farAway = localLeadSearchSchema.parse({
-      query: "coffee shop",
-      websiteFilter: "all",
-      bounds: { north: -6.2, south: -6.3, east: 106.9, west: 106.8 },
-    });
-    const fetched = await searchLocalBusinessLeadsForUser(userId, farAway, {
-      store,
-      apiKey: "test-key",
-      fetchImpl: async (_input, init) => {
-        fetchCalls += 1;
-        const body = JSON.parse(String(init?.body)) as {
-          locationRestriction?: {
-            rectangle: {
-              low: { latitude: number; longitude: number };
-              high: { latitude: number; longitude: number };
-            };
-          };
-        };
-        assert.deepEqual(body.locationRestriction, {
-          rectangle: {
-            low: { latitude: -6.3, longitude: 106.8 },
-            high: { latitude: -6.2, longitude: 106.9 },
-          },
-        });
         return new Response(
           JSON.stringify({
             places: [
               googlePlace({
-                id: "place-in-view",
-                location: { latitude: -6.25, longitude: 106.85 },
-              }),
-              googlePlace({
-                id: "place-outside-view",
-                location: { latitude: -6.9175, longitude: 107.6191 },
+                id: "place-new-in-view",
+                location: { latitude: -6.9, longitude: 107.6 },
               }),
             ],
           }),
@@ -513,10 +504,126 @@ describe("local lead persistence and search service", () => {
     });
     assert.equal(fetchCalls, 1);
     assert.equal(fetched.stats.skipped, undefined);
-    assert.equal(fetched.stats.fetchedCount, 2);
     assert.equal(fetched.stats.matchedCount, 1);
-    assert.deepEqual(fetched.matchedPlaceIds, ["place-in-view"]);
+    assert.deepEqual(fetched.matchedPlaceIds, ["place-new-in-view"]);
     assert.equal(fetched.leads.length, 2);
+    assert.equal((await store.listLocalLeadSearchAreas(userId)).length, 1);
+
+    await store.deleteWorkspaceData(userId);
+  });
+
+  it("skips Google when revisiting a fetched map area until the query changes", async () => {
+    const store = new DemoStore();
+    const userId = "user-viewport-cache";
+    await store.deleteWorkspaceData(userId);
+
+    const bounds = {
+      north: -6.2,
+      south: -6.3,
+      east: 106.9,
+      west: 106.8,
+    };
+    const firstInput = localLeadSearchSchema.parse({
+      query: "coffee shop",
+      websiteFilter: "all",
+      bounds,
+    });
+    let fetchCalls = 0;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body)) as {
+        locationRestriction?: {
+          rectangle: {
+            low: { latitude: number; longitude: number };
+            high: { latitude: number; longitude: number };
+          };
+        };
+      };
+      assert.ok(body.locationRestriction);
+      return new Response(
+        JSON.stringify({
+          places: [
+            googlePlace({
+              id: `place-${fetchCalls}`,
+              location:
+                fetchCalls === 2
+                  ? { latitude: -6.15, longitude: 106.85 }
+                  : { latitude: -6.25, longitude: 106.85 },
+            }),
+            googlePlace({
+              id: `place-outside-${fetchCalls}`,
+              displayName: { text: `Luar ${fetchCalls}` },
+              location: { latitude: -6.9175, longitude: 107.6191 },
+            }),
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    const options: SearchLocalLeadsOptions = {
+      store,
+      apiKey: "test-key",
+      fetchImpl,
+    };
+
+    const first = await searchLocalBusinessLeadsForUser(
+      userId,
+      firstInput,
+      options,
+    );
+    assert.equal(fetchCalls, 1);
+    assert.equal(first.stats.matchedCount, 1);
+    assert.deepEqual(first.matchedPlaceIds, ["place-1"]);
+    assert.equal((await store.listLocalLeadSearchAreas(userId)).length, 1);
+
+    const repeated = await searchLocalBusinessLeadsForUser(
+      userId,
+      firstInput,
+      options,
+    );
+    assert.equal(fetchCalls, 1);
+    assert.equal(repeated.stats.skipped, true);
+    assert.equal(repeated.stats.skipReason, "already_fetched");
+    assert.equal(repeated.stats.savedInAreaCount, 1);
+    assert.deepEqual(repeated.matchedPlaceIds, ["place-1"]);
+
+    const subset = await searchLocalBusinessLeadsForUser(
+      userId,
+      localLeadSearchSchema.parse({
+        query: "  Coffee   SHOP ",
+        websiteFilter: "all",
+        bounds: { north: -6.22, south: -6.28, east: 106.88, west: 106.82 },
+      }),
+      options,
+    );
+    assert.equal(fetchCalls, 1);
+    assert.equal(subset.stats.skipped, true);
+
+    const panned = await searchLocalBusinessLeadsForUser(
+      userId,
+      localLeadSearchSchema.parse({
+        query: "coffee shop",
+        websiteFilter: "all",
+        bounds: { north: -6.1, south: -6.2, east: 106.9, west: 106.8 },
+      }),
+      options,
+    );
+    assert.equal(fetchCalls, 2);
+    assert.equal(panned.stats.skipped, undefined);
+    assert.deepEqual(panned.matchedPlaceIds, ["place-2"]);
+
+    const newQuery = await searchLocalBusinessLeadsForUser(
+      userId,
+      localLeadSearchSchema.parse({
+        query: "salon",
+        websiteFilter: "all",
+        bounds,
+      }),
+      options,
+    );
+    assert.equal(fetchCalls, 3);
+    assert.equal(newQuery.stats.skipped, undefined);
+    assert.equal((await store.listLocalLeadSearchAreas(userId)).length, 3);
 
     await store.deleteWorkspaceData(userId);
   });

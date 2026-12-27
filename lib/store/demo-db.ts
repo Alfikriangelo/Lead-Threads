@@ -10,6 +10,7 @@ import {
   isAutomationJobType,
   isLeadCategory,
   isLocalLeadConfidence,
+  isLocalWebsiteFilter,
   isLocalWebsiteStatus,
   isPostIntent,
   isReplyOutcomeEvaluation,
@@ -30,6 +31,7 @@ import {
   type PostRecord,
   type LeadRecord,
   type LocalBusinessLeadRecord,
+  type LocalLeadSearchAreaRecord,
   type ReplyOutcomeRecord,
   type ReplySuggestionRecord,
   type SearchHistoryRecord,
@@ -82,6 +84,7 @@ export type DemoDatabase = {
   searchSchedules: SearchSchedule[];
   searchScheduleRuns: SearchScheduleRun[];
   localLeads: LocalBusinessLeadRecord[];
+  localLeadSearchAreas: LocalLeadSearchAreaRecord[];
   automationEvents: AutomationEventRecord[];
   automationAlerts: AutomationAlertRecord[];
   automationReplyClaims: AutomationReplyClaim[];
@@ -106,6 +109,7 @@ export function emptyDemoDatabase(): DemoDatabase {
     searchSchedules: [],
     searchScheduleRuns: [],
     localLeads: [],
+    localLeadSearchAreas: [],
     automationEvents: [],
     automationAlerts: [],
     automationReplyClaims: [],
@@ -465,6 +469,53 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
         item.name.length > 0,
     );
 
+  const localLeadSearchAreas: LocalLeadSearchAreaRecord[] = objects(
+    value.localLeadSearchAreas,
+  )
+    .map((item) => {
+      const bounds =
+        item.bounds && typeof item.bounds === "object"
+          ? (item.bounds as Record<string, unknown>)
+          : {};
+      const north = numberOrNull(bounds.north);
+      const south = numberOrNull(bounds.south);
+      const east = numberOrNull(bounds.east);
+      const west = numberOrNull(bounds.west);
+      return {
+        id: text(item.id),
+        userId: text(item.userId),
+        query: text(item.query),
+        websiteFilter: isLocalWebsiteFilter(item.websiteFilter)
+          ? item.websiteFilter
+          : "all",
+        requirePhone: item.requirePhone === true,
+        bounds: {
+          north: north ?? 0,
+          south: south ?? 0,
+          east: east ?? 0,
+          west: west ?? 0,
+        },
+        fetchedAt: text(item.fetchedAt),
+      };
+    })
+    .filter(
+      (item) =>
+        item.id.length > 0 &&
+        item.userId.length > 0 &&
+        item.query.length > 0 &&
+        item.fetchedAt.length > 0 &&
+        item.bounds.north > item.bounds.south &&
+        item.bounds.east > item.bounds.west &&
+        item.bounds.north >= -90 &&
+        item.bounds.north <= 90 &&
+        item.bounds.south >= -90 &&
+        item.bounds.south <= 90 &&
+        item.bounds.east >= -180 &&
+        item.bounds.east <= 180 &&
+        item.bounds.west >= -180 &&
+        item.bounds.west <= 180,
+    );
+
   const automationEvents: AutomationEventRecord[] = objects(
     value.automationEvents,
   )
@@ -632,6 +683,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
     searchSchedules,
     searchScheduleRuns,
     localLeads,
+    localLeadSearchAreas,
     automationEvents,
     automationAlerts,
     automationReplyClaims,

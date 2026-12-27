@@ -18,6 +18,8 @@ import {
   type LeadListItem,
   type LeadRecord,
   type LocalBusinessLeadRecord,
+  type LocalLeadSearchAreaInput,
+  type LocalLeadSearchAreaRecord,
   type LocalLeadUpsertInput,
   type PostRecord,
   type ReplyOutcomeRecord,
@@ -1053,6 +1055,36 @@ export class DemoStore implements DataStore {
     });
   }
 
+  async listLocalLeadSearchAreas(
+    userId: string,
+  ): Promise<LocalLeadSearchAreaRecord[]> {
+    return withDemoDb((db) =>
+      db.localLeadSearchAreas
+        .filter((item) => item.userId === userId)
+        .sort((a, b) => b.fetchedAt.localeCompare(a.fetchedAt))
+        .map((item) => ({ ...item, bounds: { ...item.bounds } })),
+    );
+  }
+
+  async recordLocalLeadSearchArea(
+    userId: string,
+    input: LocalLeadSearchAreaInput,
+  ): Promise<LocalLeadSearchAreaRecord> {
+    return withDemoDb((db) => {
+      const created: LocalLeadSearchAreaRecord = {
+        id: randomUUID(),
+        userId,
+        query: input.query.replace(/\s+/g, " ").trim().toLowerCase(),
+        websiteFilter: input.websiteFilter,
+        requirePhone: input.requirePhone,
+        bounds: { ...input.bounds },
+        fetchedAt: now(),
+      };
+      db.localLeadSearchAreas.push(created);
+      return { ...created, bounds: { ...created.bounds } };
+    });
+  }
+
   async createLead(
     userId: string,
     postId: string,
@@ -1821,6 +1853,9 @@ export class DemoStore implements DataStore {
         (item) => item.userId !== userId,
       );
       db.localLeads = db.localLeads.filter(
+        (item) => item.userId !== userId,
+      );
+      db.localLeadSearchAreas = db.localLeadSearchAreas.filter(
         (item) => item.userId !== userId,
       );
     });

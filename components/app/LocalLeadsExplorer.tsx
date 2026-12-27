@@ -8,6 +8,7 @@ import {
   LOCAL_WEBSITE_FILTERS,
   LOCAL_WEBSITE_FILTER_LABELS,
   LOCAL_WEBSITE_STATUS_LABELS,
+  isLocalWebsiteFilter,
   type LocalBusinessLeadRecord,
   type LocalLeadConfidence,
   type LocalLeadViewport,
@@ -47,10 +48,54 @@ type LocalLeadSearchResponse = {
     fetchedCount: number;
     matchedCount: number;
     skipped?: boolean;
-    skipReason?: "already_saved";
+    skipReason?: "already_fetched";
     savedInAreaCount?: number;
   };
 };
+
+const LOCAL_SEARCH_PREFS_KEY = "threads-local-leads:last-search:v1";
+
+type StoredLocalSearchPrefs = {
+  query?: string;
+  websiteFilter?: LocalWebsiteFilter;
+  requirePhone?: boolean;
+};
+
+function readStoredLocalSearchPrefs(): StoredLocalSearchPrefs | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SEARCH_PREFS_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const record = parsed as Record<string, unknown>;
+    return {
+      query: typeof record.query === "string" ? record.query : undefined,
+      websiteFilter: isLocalWebsiteFilter(record.websiteFilter)
+        ? record.websiteFilter
+        : undefined,
+      requirePhone:
+        typeof record.requirePhone === "boolean"
+          ? record.requirePhone
+          : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLocalSearchPrefs(prefs: {
+  query: string;
+  websiteFilter: LocalWebsiteFilter;
+  requirePhone: boolean;
+}) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_SEARCH_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Storage can be unavailable in private mode; map panning still works.
+  }
+}
 
 type AreaStatusTone = "loading" | "info" | "success" | "error";
 
@@ -109,8 +154,15 @@ export default function LocalLeadsExplorer({
   initialLeads,
   configured,
 }: LocalLeadsExplorerProps) {
+  // After a reload, infer the category from the newest categorized saved lead
+  // so map panning works immediately even before restoring local storage.
+  const fallbackQuery = (
+    initialLeads.find((lead) => Boolean(lead.category))?.category ?? ""
+  ).trim();
+  const initialActiveQuery = fallbackQuery.length >= 2 ? fallbackQuery : "";
+
   const [leads, setLeads] = useState(initialLeads);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialActiveQuery);
   const [location, setLocation] = useState("");
   const [websiteFilter, setWebsiteFilter] =
     useState<LocalWebsiteFilter>("no_real_website");
@@ -124,19 +176,43 @@ export default function LocalLeadsExplorer({
     initialLeads[0]?.id ?? null,
   );
   const [matchedPlaceIds, setMatchedPlaceIds] = useState<string[]>([]);
-  const [activeQuery, setActiveQuery] = useState("");
+  const [activeQuery, setActiveQuery] = useState(initialActiveQuery);
   const [focusKey, setFocusKey] = useState(0);
   const [areaStatus, setAreaStatus] = useState<AreaStatus | null>(null);
 
   const pendingRef = useRef(false);
   const areaPendingRef = useRef(false);
-  const activeQueryRef = useRef("");
+  const activeQueryRef = useRef(initialActiveQuery);
+  const queryRef = useRef("");
   const configuredRef = useRef(configured);
   const websiteFilterRef = useRef(websiteFilter);
   const requirePhoneRef = useRef(requirePhone);
   const areaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queuedBoundsRef = useRef<LocalLeadViewport | null>(null);
   const aliveRef = useRef(true);
+
+  useEffect(() => {
+    const stored = readStoredLocalSearchPrefs();
+    if (!stored) return;
+    // Defer to a task so hydration paints the server defaults first.
+    const timer = window.setTimeout(() => {
+      const storedQuery = stored.query?.trim() ?? "";
+      if (storedQuery.length >= 2) {
+        activeQueryRef.current = storedQuery;
+        setActiveQuery(storedQuery);
+        setQuery(storedQuery);
+      }
+      if (stored.websiteFilter) setWebsiteFilter(stored.websiteFilter);
+      if (typeof stored.requirePhone === "boolean") {
+        setRequirePhone(stored.requirePhone);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    queryRef.current = query;
+  }, [query]);
 
   useEffect(() => {
     configuredRef.current = configured;
@@ -180,7 +256,7 @@ export default function LocalLeadsExplorer({
   async function runAreaFetch() {
     if (areaPendingRef.current) return;
     const bounds = queuedBoundsRef.current;
-    const queryText = activeQueryRef.current.trim();
+    const queryText = (activeQueryRef.current || queryRef.current).trim();
     if (
       !bounds ||
       queryText.length < 2 ||
@@ -218,6 +294,13 @@ export default function LocalLeadsExplorer({
     if (!result.ok) {
       setAreaStatus({ tone: "error", message: result.error.message });
     } else {
+      activeQueryRef.current = queryText;
+      setActiveQuery(queryText);
+      writeStoredLocalSearchPrefs({
+        query: queryText,
+        websiteFilter: websiteFilterRef.current,
+        requirePhone: requirePhoneRef.current,
+      });
       const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } =
         result.data;
       setLeads(nextLeads);
@@ -231,9 +314,12 @@ export default function LocalLeadsExplorer({
         const count = stats.savedInAreaCount ?? 0;
         setAreaStatus({
           tone: "info",
-          message: `This map view already has ${count} saved ${
-            count === 1 ? "lead" : "leads"
-          }, so Google Maps was not called again.`,
+          message:
+            count > 0
+              ? `This map view was already fetched earlier (${count} matching saved ${
+                  count === 1 ? "lead" : "leads"
+                }), so Google Maps was not called again.`
+              : "This map view was already fetched earlier and had no matching leads, so Google Maps was not called again.",
         });
       } else {
         setAreaStatus({
@@ -249,10 +335,11 @@ export default function LocalLeadsExplorer({
   }
 
   function onMapAreaChange(bounds: LocalLeadViewport) {
+    const queryText = (activeQueryRef.current || queryRef.current).trim();
     if (
       !configuredRef.current ||
       pendingRef.current ||
-      activeQueryRef.current.trim().length < 2
+      queryText.length < 2
     ) {
       return;
     }
@@ -297,6 +384,11 @@ export default function LocalLeadsExplorer({
     setMatchedPlaceIds(nextMatched);
     activeQueryRef.current = trimmedQuery;
     setActiveQuery(trimmedQuery);
+    writeStoredLocalSearchPrefs({
+      query: trimmedQuery,
+      websiteFilter,
+      requirePhone,
+    });
     setFocusKey((value) => value + 1);
     const firstMatched = nextMatched[0]
       ? nextLeads.find((lead) => lead.placeId === nextMatched[0])
@@ -430,9 +522,20 @@ export default function LocalLeadsExplorer({
                 id="local-website-filter"
                 name="websiteFilter"
                 value={websiteFilter}
-                onChange={(event) =>
-                  setWebsiteFilter(event.target.value as LocalWebsiteFilter)
-                }
+                onChange={(event) => {
+                  const nextFilter = event.target.value as LocalWebsiteFilter;
+                  setWebsiteFilter(nextFilter);
+                  const queryText = (
+                    activeQueryRef.current || queryRef.current
+                  ).trim();
+                  if (queryText.length >= 2) {
+                    writeStoredLocalSearchPrefs({
+                      query: queryText,
+                      websiteFilter: nextFilter,
+                      requirePhone: requirePhoneRef.current,
+                    });
+                  }
+                }}
                 disabled={!configured || pending}
                 className={selectClass}
               >
@@ -448,7 +551,20 @@ export default function LocalLeadsExplorer({
                 <input
                   type="checkbox"
                   checked={requirePhone}
-                  onChange={(event) => setRequirePhone(event.target.checked)}
+                  onChange={(event) => {
+                    const nextRequirePhone = event.target.checked;
+                    setRequirePhone(nextRequirePhone);
+                    const queryText = (
+                      activeQueryRef.current || queryRef.current
+                    ).trim();
+                    if (queryText.length >= 2) {
+                      writeStoredLocalSearchPrefs({
+                        query: queryText,
+                        websiteFilter: websiteFilterRef.current,
+                        requirePhone: nextRequirePhone,
+                      });
+                    }
+                  }}
                   disabled={!configured || pending}
                   className="h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
                 />
@@ -467,7 +583,7 @@ export default function LocalLeadsExplorer({
           <p className={hintClass}>
             One Google Places Text Search request is made per search and returns
             up to 20 places. After searching, you can pan the map to fetch
-            businesses around that area; saved areas are not requested again.
+            businesses around that area; previously fetched areas are skipped.
             Website filtering happens after Google responds, so a search can
             return fewer matches than places fetched.
           </p>
@@ -496,7 +612,8 @@ export default function LocalLeadsExplorer({
                 <span className="font-medium text-ink">
                   &ldquo;{activeQuery}&rdquo;
                 </span>
-                . Areas whose leads are already saved are skipped.
+                . Revisiting a map area already fetched with these filters is
+                skipped.
               </p>
             ) : null}
             <div className="mt-4">

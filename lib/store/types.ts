@@ -21,6 +21,8 @@ import type {
   LeadRecord,
   LeadStatus,
   LocalBusinessLeadRecord,
+  LocalLeadSearchAreaInput,
+  LocalLeadSearchAreaRecord,
   LocalLeadUpsertInput,
   PostRecord,
   PostIntent,
@@ -365,6 +367,14 @@ export interface DataStore {
   ): Promise<LocalBusinessLeadRecord[]>;
   listLocalLeads(userId: string): Promise<LocalBusinessLeadRecord[]>;
   deleteLocalLead(userId: string, leadId: string): Promise<boolean>;
+  /** Map areas already fetched from Google Places for this owner. */
+  listLocalLeadSearchAreas(
+    userId: string,
+  ): Promise<LocalLeadSearchAreaRecord[]>;
+  recordLocalLeadSearchArea(
+    userId: string,
+    input: LocalLeadSearchAreaInput,
+  ): Promise<LocalLeadSearchAreaRecord>;
 
   upsertPost(input: UpsertPostInput): Promise<PostRecord>;
   getPost(userId: string, postId: string): Promise<PostRecord | null>;

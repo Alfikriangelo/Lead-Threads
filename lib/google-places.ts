@@ -189,6 +189,25 @@ export function isPointInViewport(
   );
 }
 
+/** Stable cache key for a local-lead query, ignoring case and extra spacing. */
+export function normalizeLocalLeadQuery(query: string): string {
+  return normalizeWhitespace(query).toLowerCase();
+}
+
+/** True when a map viewport is fully inside a previously fetched area. */
+export function viewportWithinArea(
+  viewport: LocalLeadViewport,
+  area: LocalLeadViewport,
+): boolean {
+  const epsilon = 1e-6;
+  return (
+    viewport.north <= area.north + epsilon &&
+    viewport.south >= area.south - epsilon &&
+    viewport.east <= area.east + epsilon &&
+    viewport.west >= area.west - epsilon
+  );
+}
+
 function textFromLocalized(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
   return cleanText((value as { text?: unknown }).text, 200);

@@ -6,6 +6,7 @@ import {
   isAutomationJobType,
   isLeadCategory,
   isLocalLeadConfidence,
+  isLocalWebsiteFilter,
   isLocalWebsiteStatus,
   isPostIntent,
   isReplyOutcomeEvaluation,
@@ -35,6 +36,8 @@ import {
   type LeadRecord,
   type LeadStatus,
   type LocalBusinessLeadRecord,
+  type LocalLeadSearchAreaInput,
+  type LocalLeadSearchAreaRecord,
   type LocalLeadUpsertInput,
   type PostRecord,
   type Priority,
@@ -478,6 +481,25 @@ function mapLocalLead(row: Row): LocalBusinessLeadRecord {
       : "low",
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at) || asString(row.created_at),
+  };
+}
+
+function mapLocalLeadSearchArea(row: Row): LocalLeadSearchAreaRecord {
+  return {
+    id: asString(row.id),
+    userId: asString(row.user_id),
+    query: asString(row.query),
+    websiteFilter: isLocalWebsiteFilter(row.website_filter)
+      ? row.website_filter
+      : "all",
+    requirePhone: row.require_phone === true,
+    bounds: {
+      north: asNumber(row.north),
+      south: asNumber(row.south),
+      east: asNumber(row.east),
+      west: asNumber(row.west),
+    },
+    fetchedAt: asString(row.fetched_at),
   };
 }
 
@@ -1145,6 +1167,41 @@ export class SupabaseStore implements DataStore {
       .select("id");
     if (error) fail("Could not delete local business lead", error);
     return asRows(data).length > 0;
+  }
+
+  async listLocalLeadSearchAreas(
+    userId: string,
+  ): Promise<LocalLeadSearchAreaRecord[]> {
+    const { data, error } = await this.supabase
+      .from("local_lead_search_areas")
+      .select("*")
+      .eq("user_id", userId)
+      .order("fetched_at", { ascending: false })
+      .limit(500);
+    if (error) fail("Could not load local search areas", error);
+    return asRows(data).map(mapLocalLeadSearchArea);
+  }
+
+  async recordLocalLeadSearchArea(
+    userId: string,
+    input: LocalLeadSearchAreaInput,
+  ): Promise<LocalLeadSearchAreaRecord> {
+    const { data, error } = await this.supabase
+      .from("local_lead_search_areas")
+      .insert({
+        user_id: userId,
+        query: input.query.replace(/\s+/g, " ").trim().toLowerCase(),
+        website_filter: input.websiteFilter,
+        require_phone: input.requirePhone,
+        north: input.bounds.north,
+        south: input.bounds.south,
+        east: input.bounds.east,
+        west: input.bounds.west,
+      })
+      .select("*")
+      .single();
+    if (error) fail("Could not save local search area", error);
+    return mapLocalLeadSearchArea(asRow(data));
   }
 
   async upsertPost(input: UpsertPostInput): Promise<PostRecord> {
@@ -2389,6 +2446,7 @@ export class SupabaseStore implements DataStore {
       { table: "automation_events", label: "automation events" },
       { table: "automation_alerts", label: "automation alerts" },
       { table: "reply_suggestions", label: "reply drafts" },
+      { table: "local_lead_search_areas", label: "local search areas" },
       { table: "local_business_leads", label: "local business leads" },
       { table: "leads", label: "leads" },
       { table: "lead_analysis", label: "analyses" },

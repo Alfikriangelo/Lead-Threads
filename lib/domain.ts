@@ -741,6 +741,20 @@ export type LocalBusinessLeadRecord = LocalLeadUpsertInput & {
   updatedAt: string;
 };
 
+/** One Google Places map request, cached so revisiting the same area is free. */
+export type LocalLeadSearchAreaInput = {
+  query: string;
+  websiteFilter: LocalWebsiteFilter;
+  requirePhone: boolean;
+  bounds: LocalLeadViewport;
+};
+
+export type LocalLeadSearchAreaRecord = LocalLeadSearchAreaInput & {
+  id: string;
+  userId: string;
+  fetchedAt: string;
+};
+
 export type SearchResultItem = {
   post: PostRecord;
   analysis: LeadAnalysisRecord | null;

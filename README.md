@@ -88,9 +88,11 @@ hardening, and the fail-closed third-party connector adapter).
   source, and confidence. A Leaflet map with OpenStreetMap tiles plots saved
   leads with website-status markers above a details list with Google Maps,
   call, and remove actions. After a search, panning or zooming the map
-  automatically fetches businesses in the current viewport and skips areas
-  whose matching leads are already saved. Local leads stay separate from
-  Threads leads and never enter reply automation.
+  automatically fetches businesses in the current viewport. Fetched viewports
+  are cached per query and filter, so revisiting an already loaded area skips
+  Google while a new area still fetches even if it contains old saved markers.
+  The last map search query and filters are restored after reload. Local leads
+  stay separate from Threads leads and never enter reply automation.
 - **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Every
   draft includes the portfolio link `https://alfikriportfolio.vercel.app/`
   exactly once and stays within the 500-character Threads reply limit. Drafts
@@ -327,6 +329,8 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261227000002_threads_community_search.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261227000003_local_business_leads.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261227000004_local_lead_search_areas.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
