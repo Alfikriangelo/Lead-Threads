@@ -334,6 +334,7 @@ export function getDemoRequestEmailConfig(): {
   toEmail: string;
   fromEmail: string;
   resendApiKey?: string;
+  formsubmitToken?: string;
 } {
   return {
     toEmail: read("DEMO_REQUEST_TO_EMAIL") ?? CONTACT_EMAIL,
@@ -341,6 +342,7 @@ export function getDemoRequestEmailConfig(): {
       read("DEMO_REQUEST_FROM_EMAIL") ??
       `${SITE_NAME} <onboarding@resend.dev>`,
     resendApiKey: read("RESEND_API_KEY"),
+    formsubmitToken: read("DEMO_REQUEST_FORMSUBMIT_TOKEN"),
   };
 }
 

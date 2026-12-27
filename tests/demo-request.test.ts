@@ -71,7 +71,9 @@ describe("demo request email", () => {
     const result = await sendDemoRequestNotification(input, {
       fetchImpl,
       resendApiKey: null,
+      formsubmitToken: null,
       toEmail: "owner@example.com",
+      origin: "https://lead-threads.example/",
       now: new Date("2026-12-27T08:00:00.000Z"),
     });
 
@@ -81,13 +83,46 @@ describe("demo request email", () => {
       request.url,
       "https://formsubmit.co/ajax/owner%40example.com",
     );
+    assert.equal(request.headers.get("origin"), "https://lead-threads.example");
+    assert.equal(
+      request.headers.get("referer"),
+      "https://lead-threads.example/request-demo",
+    );
     const body = (await request.json()) as Record<string, unknown>;
     assert.equal(body.name, "Siti <Rahma>");
     assert.equal(body.email, "siti@example.com");
     assert.equal(body._replyto, "siti@example.com");
     assert.equal(body._captcha, "false");
+    assert.equal(body._url, "https://lead-threads.example/request-demo");
     assert.match(String(body._subject), /New demo request/);
     assert.match(String(body.message), /Ingin mencoba fitur lead lokal/);
+  });
+
+  it("uses the FormSubmit alias token instead of the recipient email when set", async () => {
+    let request: Request | undefined;
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      request = new Request(String(url), init);
+      return new Response(JSON.stringify({ success: "true" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const result = await sendDemoRequestNotification(input, {
+      fetchImpl,
+      resendApiKey: null,
+      formsubmitToken: "alias-token-123",
+      toEmail: "alfikriwork@gmail.com",
+      origin: "https://lead-threads.example",
+    });
+
+    assert.deepEqual(result, { ok: true, provider: "formsubmit" });
+    assert.ok(request);
+    assert.equal(
+      request.url,
+      "https://formsubmit.co/ajax/alias-token-123",
+    );
+    assert.ok(!request.url.includes("alfikriwork"));
   });
 
   it("returns safe errors without leaking secrets when delivery fails", async () => {
@@ -112,15 +147,44 @@ describe("demo request email", () => {
           headers: { "Content-Type": "application/json" },
         })) as typeof fetch,
       resendApiKey: null,
+      formsubmitToken: null,
       toEmail: "owner@example.com",
     });
     assert.equal(formFailure.ok, false);
+    if (!formFailure.ok) {
+      assert.doesNotMatch(formFailure.error, /invalid/);
+      assert.match(formFailure.error, /alfikriwork@gmail\.com/);
+    }
+
+    const activationFailure = await sendDemoRequestNotification(input, {
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            success: "false",
+            message:
+              "This form needs Activation. We've sent you an email containing an 'Activate Form' link.",
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        )) as typeof fetch,
+      resendApiKey: null,
+      formsubmitToken: null,
+      toEmail: "owner@example.com",
+    });
+    assert.equal(activationFailure.ok, false);
+    if (!activationFailure.ok) {
+      assert.match(activationFailure.error, /activation/i);
+      assert.match(activationFailure.error, /owner@example\.com/);
+    }
 
     const networkFailure = await sendDemoRequestNotification(input, {
       fetchImpl: (async () => {
         throw new Error("network down");
       }) as typeof fetch,
       resendApiKey: null,
+      formsubmitToken: null,
       toEmail: "owner@example.com",
     });
     assert.equal(networkFailure.ok, false);

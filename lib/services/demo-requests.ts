@@ -1,6 +1,6 @@
 import "server-only";
 import { getDemoRequestEmailConfig } from "@/lib/env";
-import { CONTACT_EMAIL, SITE_NAME } from "@/lib/site";
+import { CONTACT_EMAIL, SITE_NAME, SITE_URL } from "@/lib/site";
 import type { DemoRequestInput } from "@/lib/validation";
 
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
@@ -16,6 +16,10 @@ export type SendDemoRequestOptions = {
   resendApiKey?: string | null;
   fromEmail?: string;
   toEmail?: string;
+  /** FormSubmit alias token; hides the recipient email in the endpoint. */
+  formsubmitToken?: string | null;
+  /** Public origin sent as Origin/Referer to FormSubmit. Defaults to SITE_URL. */
+  origin?: string;
   now?: Date;
 };
 
@@ -139,16 +143,24 @@ async function sendWithFormSubmit(
   input: DemoRequestInput,
   content: { subject: string; text: string },
   toEmail: string,
+  formsubmitToken: string | undefined,
+  origin: string,
   fetchImpl: typeof fetch,
 ): Promise<DemoRequestDeliveryResult> {
+  const normalizedOrigin = origin.replace(/\/+$/, "");
+  const formUrl = `${normalizedOrigin}/request-demo`;
+  const endpointId = formsubmitToken ?? toEmail;
   try {
     const response = await fetchImpl(
-      `${FORMSUBMIT_ENDPOINT}/${encodeURIComponent(toEmail)}`,
+      `${FORMSUBMIT_ENDPOINT}/${encodeURIComponent(endpointId)}`,
       {
         method: "POST",
         headers: {
           Accept: "application/json",
           "Content-Type": "application/json",
+          // FormSubmit rejects server-side requests without a web origin.
+          Origin: normalizedOrigin,
+          Referer: formUrl,
         },
         body: JSON.stringify({
           name: input.fullName,
@@ -157,15 +169,18 @@ async function sendWithFormSubmit(
           _subject: content.subject,
           _template: "table",
           _captcha: "false",
+          _url: formUrl,
           message: content.text,
         }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
     );
     let successFlag: unknown;
+    let providerMessage = "";
     try {
       const parsed = (await response.json()) as Record<string, unknown> | null;
       successFlag = parsed?.success;
+      if (typeof parsed?.message === "string") providerMessage = parsed.message;
     } catch {
       // Some deployments return an empty body; rely on the HTTP status.
     }
@@ -174,9 +189,18 @@ async function sendWithFormSubmit(
       successFlag === false ||
       successFlag === "false"
     ) {
+      const needsActivation = /activation/i.test(providerMessage);
       console.error(
-        `[demo-request] FormSubmit delivery failed with status ${response.status}.`,
+        `[demo-request] FormSubmit delivery failed with status ${response.status}${
+          needsActivation ? " (activation required)" : ""
+        }.`,
       );
+      if (needsActivation) {
+        return {
+          ok: false,
+          error: `Demo request email delivery is not activated yet. Check ${toEmail} for the FormSubmit activation email, click the activation link, then try again.`,
+        };
+      }
       return deliveryFailure();
     }
     return { ok: true, provider: "formsubmit" };
@@ -205,6 +229,10 @@ export async function sendDemoRequestNotification(
     options.resendApiKey === undefined
       ? config.resendApiKey
       : (options.resendApiKey ?? undefined);
+  const formsubmitToken =
+    options.formsubmitToken === undefined
+      ? config.formsubmitToken
+      : (options.formsubmitToken ?? undefined);
   const fetchImpl = options.fetchImpl ?? fetch;
   const content = buildDemoRequestEmail(input, options.now);
 
@@ -216,5 +244,13 @@ export async function sendDemoRequestNotification(
       fetchImpl,
     );
   }
-  return sendWithFormSubmit(input, content, toEmail, fetchImpl);
+  const origin = options.origin ?? SITE_URL;
+  return sendWithFormSubmit(
+    input,
+    content,
+    toEmail,
+    formsubmitToken,
+    origin,
+    fetchImpl,
+  );
 }

@@ -286,6 +286,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `RESEND_API_KEY` | empty | Optional server-only Resend API key for demo request emails; when set, demo requests send through Resend |
 | `DEMO_REQUEST_FROM_EMAIL` | `Threads Lead Finder <onboarding@resend.dev>` | Sender used for Resend demo request emails; use a verified domain address in production |
 | `DEMO_REQUEST_TO_EMAIL` | `alfikriwork@gmail.com` | Recipient of public demo request emails; when Resend is not configured, FormSubmit.co delivers to this address after its first-time activation email |
+| `DEMO_REQUEST_FORMSUBMIT_TOKEN` | empty | Optional FormSubmit alias token from the activation email; when set, the FormSubmit fallback posts to the alias instead of exposing the recipient email in the endpoint URL. Activate the form from the email first |
 | `COOKIE_SECURE` | Vercel: `true`, else `false` | `Secure` flag for the demo session cookie. Leave `false` for local `http://localhost` |
 | `DEMO_DATA_FILE` | `.data/demo-db.json` | Optional path override for the demo JSON database |
 

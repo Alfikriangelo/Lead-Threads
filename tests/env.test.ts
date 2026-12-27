@@ -18,6 +18,7 @@ const ENV_KEYS = [
   "RESEND_API_KEY",
   "DEMO_REQUEST_FROM_EMAIL",
   "DEMO_REQUEST_TO_EMAIL",
+  "DEMO_REQUEST_FORMSUBMIT_TOKEN",
 ] as const;
 
 function setEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>) {
@@ -88,16 +89,19 @@ describe("Demo request email configuration", () => {
       toEmail: "alfikriwork@gmail.com",
       fromEmail: "Threads Lead Finder <onboarding@resend.dev>",
       resendApiKey: undefined,
+      formsubmitToken: undefined,
     });
     setEnv({
       RESEND_API_KEY: " re_123 ",
       DEMO_REQUEST_FROM_EMAIL: " hello@example.com ",
       DEMO_REQUEST_TO_EMAIL: " owner@example.com ",
+      DEMO_REQUEST_FORMSUBMIT_TOKEN: " abcdef1234567890 ",
     });
     assert.deepEqual(getDemoRequestEmailConfig(), {
       toEmail: "owner@example.com",
       fromEmail: "hello@example.com",
       resendApiKey: "re_123",
+      formsubmitToken: "abcdef1234567890",
     });
   });
 });
