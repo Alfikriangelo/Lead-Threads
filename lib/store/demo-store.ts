@@ -50,10 +50,12 @@ import type {
   RecordAutomationAlertInput,
   RecordAutomationEventInput,
   SaveConnectionInput,
+  SearchHistoryAutomationOutcomeCounts,
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
   UpdateSearchResultStatusInput,
   UpdateSearchScheduleRunInput,
+  UpdateSearchScheduleRunRecordInput,
   UpsertAnalysisInput,
   UpsertPostInput,
   UpsertReplyOutcomeInput,
@@ -805,6 +807,36 @@ export class DemoStore implements DataStore {
     });
   }
 
+  async updateSearchScheduleRunRecord(
+    userId: string,
+    runId: string,
+    patch: UpdateSearchScheduleRunRecordInput,
+  ): Promise<SearchScheduleRun | null> {
+    return withDemoDb((db) => {
+      const run = db.searchScheduleRuns.find(
+        (item) => item.id === runId && item.userId === userId,
+      );
+      if (!run) return null;
+      if (patch.status !== undefined) run.status = patch.status;
+      if (patch.leadsSavedCount !== undefined) {
+        run.leadsSavedCount = Math.max(
+          0,
+          Math.floor(patch.leadsSavedCount),
+        );
+      }
+      if (patch.repliedCount !== undefined) {
+        run.repliedCount = Math.max(0, Math.floor(patch.repliedCount));
+      }
+      if (patch.analysisPending !== undefined) {
+        run.analysisPending = patch.analysisPending;
+      }
+      if (patch.errorMessage !== undefined) {
+        run.errorMessage = patch.errorMessage;
+      }
+      return structuredClone(run);
+    });
+  }
+
   async listSearchScheduleRuns(
     userId: string,
     limit = 20,
@@ -831,6 +863,40 @@ export class DemoStore implements DataStore {
       (db) =>
         db.searchScheduleRuns.filter((item) => item.userId === userId).length,
     );
+  }
+
+  async countSearchHistoryAutomationOutcomes(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryAutomationOutcomeCounts> {
+    return withDemoDb((db) => {
+      const postIds = new Set(
+        db.searchHistoryResults
+          .filter(
+            (item) => item.userId === userId && item.searchId === historyId,
+          )
+          .map((item) => item.postId),
+      );
+      if (postIds.size === 0) {
+        return { leadsSavedCount: 0, repliedCount: 0 };
+      }
+      const leadIds = new Set(
+        db.leads
+          .filter(
+            (item) => item.userId === userId && postIds.has(item.postId),
+          )
+          .map((item) => item.id),
+      );
+      const allowedSources = new Set(replySendSourcesForTrigger("all"));
+      const repliedCount = db.replies.filter(
+        (reply) =>
+          reply.userId === userId &&
+          leadIds.has(reply.leadId) &&
+          Boolean(reply.sentAt) &&
+          allowedSources.has(reply.sendSource),
+      ).length;
+      return { leadsSavedCount: leadIds.size, repliedCount };
+    });
   }
 
   async listAutomationSentReplies(

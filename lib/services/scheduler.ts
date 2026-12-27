@@ -35,6 +35,10 @@ import {
   recordAutomationEventSafe,
   resolveAutomationAlertSafe,
 } from "./automation-observability";
+import {
+  reconcilePendingScheduleRunsForUser,
+  reconcileScheduleRunsForHistory,
+} from "./automation-run-reconcile";
 import { processSearchAnalysisBatch, runSearch } from "./search";
 
 /** Stay safely inside the route's 60 second max duration. */
@@ -1034,6 +1038,7 @@ export async function runScheduledAnalysisQueue(
     // quota on new analyses. This recovers replies whose immediate send ran
     // out of time or was starved by the shared AI rate limiter.
     let skipAnalysesForReplyPriority = false;
+    const replyReconciledHistories: SearchHistoryRecord[] = [];
     if (
       schedule.autoReply &&
       isThreadsConfigured() &&
@@ -1062,6 +1067,7 @@ export async function runScheduledAnalysisQueue(
               scheduleBudgetMs: budgetMs,
               trigger: "hourly",
             };
+            const repliedBeforeSend = replyState.replied;
             await sendScheduledReplies(
               replyCtx,
               schedule,
@@ -1070,6 +1076,9 @@ export async function runScheduledAnalysisQueue(
               replyState,
               pending.postIds,
             );
+            if (replyState.replied > repliedBeforeSend) {
+              replyReconciledHistories.push(...pending.histories);
+            }
             if (replyState.incomplete || replyState.halted) {
               // Do not let new analysis requests push the shared rate-limit
               // window forward while a reply is still waiting for a slot.
@@ -1173,6 +1182,21 @@ export async function runScheduledAnalysisQueue(
         if (target) target.replied = replied;
       }
     }
+
+    // Background analyses and retry replies performed here belong to the
+    // schedule run that queued them, so refresh that run's stored metrics.
+    for (const history of replyReconciledHistories) {
+      await reconcileScheduleRunsForHistory({
+        store,
+        userId: schedule.userId,
+        history,
+        includeResolved: true,
+      });
+    }
+    await reconcilePendingScheduleRunsForUser({
+      store,
+      userId: schedule.userId,
+    });
   }
 
   return {

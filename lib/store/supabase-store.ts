@@ -68,10 +68,12 @@ import type {
   RecordAutomationAlertInput,
   RecordAutomationEventInput,
   SaveConnectionInput,
+  SearchHistoryAutomationOutcomeCounts,
   SearchHistoryResultInput,
   UpdateSearchHistoryInput,
   UpdateSearchResultStatusInput,
   UpdateSearchScheduleRunInput,
+  UpdateSearchScheduleRunRecordInput,
   UpsertAnalysisInput,
   UpsertPostInput,
   UpsertReplyOutcomeInput,
@@ -1360,6 +1362,49 @@ export class SupabaseStore implements DataStore {
     return mapSearchScheduleRun(asRow(data));
   }
 
+  async updateSearchScheduleRunRecord(
+    userId: string,
+    runId: string,
+    patch: UpdateSearchScheduleRunRecordInput,
+  ): Promise<SearchScheduleRun | null> {
+    const update: Record<string, unknown> = {};
+    if (patch.status !== undefined) update.status = patch.status;
+    if (patch.leadsSavedCount !== undefined) {
+      update.leads_saved_count = Math.max(
+        0,
+        Math.floor(patch.leadsSavedCount),
+      );
+    }
+    if (patch.repliedCount !== undefined) {
+      update.replied_count = Math.max(0, Math.floor(patch.repliedCount));
+    }
+    if (patch.analysisPending !== undefined) {
+      update.analysis_pending = patch.analysisPending;
+    }
+    if (patch.errorMessage !== undefined) {
+      update.error_message = patch.errorMessage;
+    }
+    if (Object.keys(update).length === 0) {
+      const { data, error } = await this.supabase
+        .from("search_schedule_runs")
+        .select("*")
+        .eq("id", runId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (error) fail("Could not load automation run", error);
+      return data ? mapSearchScheduleRun(asRow(data)) : null;
+    }
+    const { data, error } = await this.supabase
+      .from("search_schedule_runs")
+      .update(update)
+      .eq("id", runId)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not update automation run", error);
+    return data ? mapSearchScheduleRun(asRow(data)) : null;
+  }
+
   async listSearchScheduleRuns(
     userId: string,
     limit = 20,
@@ -1386,6 +1431,62 @@ export class SupabaseStore implements DataStore {
       .eq("user_id", userId);
     if (error) fail("Could not count automation history", error);
     return count ?? 0;
+  }
+
+  async countSearchHistoryAutomationOutcomes(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryAutomationOutcomeCounts> {
+    const { data: linkData, error: linkError } = await this.supabase
+      .from("search_history_results")
+      .select("post_id")
+      .eq("user_id", userId)
+      .eq("search_id", historyId);
+    if (linkError) fail("Could not load search history posts", linkError);
+    const postIds = [
+      ...new Set(
+        asRows(linkData)
+          .map((row) => asString(row.post_id))
+          .filter(Boolean),
+      ),
+    ];
+    if (postIds.length === 0) {
+      return { leadsSavedCount: 0, repliedCount: 0 };
+    }
+
+    const leadIds: string[] = [];
+    for (let index = 0; index < postIds.length; index += 100) {
+      const chunk = postIds.slice(index, index + 100);
+      const { data, error } = await this.supabase
+        .from("leads")
+        .select("id")
+        .eq("user_id", userId)
+        .in("post_id", chunk);
+      if (error) fail("Could not load search history leads", error);
+      for (const row of asRows(data)) {
+        const id = asString(row.id);
+        if (id) leadIds.push(id);
+      }
+    }
+    if (leadIds.length === 0) {
+      return { leadsSavedCount: 0, repliedCount: 0 };
+    }
+
+    const allowedSources = replySendSourcesForTrigger("all");
+    let repliedCount = 0;
+    for (let index = 0; index < leadIds.length; index += 100) {
+      const chunk = leadIds.slice(index, index + 100);
+      const { count, error } = await this.supabase
+        .from("reply_suggestions")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId)
+        .in("lead_id", chunk)
+        .not("sent_at", "is", null)
+        .in("send_source", allowedSources);
+      if (error) fail("Could not count search history auto-sent replies", error);
+      repliedCount += count ?? 0;
+    }
+    return { leadsSavedCount: leadIds.length, repliedCount };
   }
 
   async listAutomationSentReplies(

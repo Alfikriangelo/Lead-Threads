@@ -65,6 +65,7 @@ import {
   type ImmediateAutomationContext,
   type ScheduledAutomationOptions,
 } from "./automation-reply";
+import { reconcileScheduleRunsForHistory } from "./automation-run-reconcile";
 import { getReplyQualityPromptContextForUser } from "./reply-quality";
 import { loadThreadsHomeFeedCookieForSearch } from "./threads-home-feed";
 
@@ -763,6 +764,13 @@ export async function processSearchAnalysisBatch(
           completedAt: new Date().toISOString(),
         })) ?? history;
     }
+    if (history.parameters.schedule === true) {
+      await reconcileScheduleRunsForHistory({
+        store,
+        userId,
+        history: updated,
+      });
+    }
     return {
       history: updated,
       items: filtered,
@@ -895,6 +903,13 @@ export async function processSearchAnalysisBatch(
           completedAt: null,
         })) ?? history;
     }
+    if (history.parameters.schedule === true) {
+      await reconcileScheduleRunsForHistory({
+        store,
+        userId,
+        history: updated,
+      });
+    }
     return {
       history: updated,
       items: refreshed,
@@ -950,8 +965,16 @@ export async function processSearchAnalysisBatch(
     completedAt: new Date(now()).toISOString(),
   });
   recordMetric(`search_analysis_${status}_total`);
+  const finalHistory = updated ?? history;
+  if (history.parameters.schedule === true) {
+    await reconcileScheduleRunsForHistory({
+      store,
+      userId,
+      history: finalHistory,
+    });
+  }
   return {
-    history: updated ?? history,
+    history: finalHistory,
     items: filtered,
     metrics: summarizeSearchAnalysis(filtered),
     processed,

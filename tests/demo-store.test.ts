@@ -999,4 +999,112 @@ describe("DemoStore search schedules", () => {
     assert.equal(await store.countSearchScheduleRuns("hist-a"), 0);
     assert.equal(await store.countSearchScheduleRuns("hist-b"), 1);
   });
+
+  it("updates schedule run records and counts history automation outcomes", async () => {
+    const store = new DemoStore();
+    const userId = "sched-outcome-user";
+    await store.saveSearchSchedule(scheduleFor(userId));
+    await store.createSearchScheduleRun({
+      id: "run-outcome",
+      userId,
+      trigger: "hourly",
+      status: "partial",
+      goal: "Find website buyers",
+      keywords: ["website"],
+      source: "ckelepel_threads",
+      autoReply: true,
+      startedAt: "2026-12-25T08:00:00.000Z",
+      finishedAt: "2026-12-25T08:00:30.000Z",
+      fetchedCount: 3,
+      leadsSavedCount: 0,
+      repliedCount: 0,
+      analysisPending: true,
+      searchHistoryId: null,
+      errorMessage: "Pending analysis",
+    });
+
+    const updated = await store.updateSearchScheduleRunRecord(
+      userId,
+      "run-outcome",
+      {
+        status: "success",
+        leadsSavedCount: 2,
+        repliedCount: 1,
+        analysisPending: false,
+        errorMessage: null,
+      },
+    );
+    assert.ok(updated);
+    assert.equal(updated.status, "success");
+    assert.equal(updated.leadsSavedCount, 2);
+    assert.equal(updated.repliedCount, 1);
+    assert.equal(updated.analysisPending, false);
+    assert.equal(updated.errorMessage, null);
+    assert.equal(
+      await store.updateSearchScheduleRunRecord("other-user", "run-outcome", {
+        leadsSavedCount: 9,
+      }),
+      null,
+    );
+
+    const { post, analysis } = await seedLead(
+      store,
+      userId,
+      "outcome-post-1",
+    );
+    const lead = await store.findLeadByPost(userId, post.id);
+    assert.ok(lead);
+    const history = await store.createSearchHistory({
+      userId,
+      dataSource: "demo",
+      keyword: "website",
+      parameters: {
+        keywords: ["website"],
+        limit: 20,
+        analyze: true,
+        schedule: true,
+      },
+      status: "completed",
+      resultCount: 1,
+      errorMessage: null,
+    });
+    await store.setSearchHistoryResults(userId, history.id, [post.id]);
+    const autoReply = await store.createReply({
+      userId,
+      leadId: lead.id,
+      generatedContent: "Auto reply",
+      modelProvider: "demo-heuristic",
+    });
+    await store.markReplySent(userId, autoReply.id, {
+      content: "Auto reply",
+      sentAt: "2026-12-25T08:01:00.000Z",
+      remoteReplyId: "remote-auto",
+      sendSource: "hourly_automation",
+    });
+    const manualReply = await store.createReply({
+      userId,
+      leadId: lead.id,
+      generatedContent: "Manual reply",
+      modelProvider: "demo-heuristic",
+    });
+    await store.markReplySent(userId, manualReply.id, {
+      content: "Manual reply",
+      sentAt: "2026-12-25T08:02:00.000Z",
+      remoteReplyId: "remote-manual",
+      sendSource: "manual",
+    });
+
+    assert.deepEqual(
+      await store.countSearchHistoryAutomationOutcomes(userId, history.id),
+      { leadsSavedCount: 1, repliedCount: 1 },
+    );
+    assert.deepEqual(
+      await store.countSearchHistoryAutomationOutcomes(
+        "other-user",
+        history.id,
+      ),
+      { leadsSavedCount: 0, repliedCount: 0 },
+    );
+    assert.ok(analysis.id);
+  });
 });

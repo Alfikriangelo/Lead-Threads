@@ -1020,6 +1020,216 @@ describe("hourly search scheduler", () => {
     assert.equal(completionEventsAfter.length, 1);
   });
 
+  it("reconciles a pending schedule run after the queue worker saves leads and auto-sends replies", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-queue-reconcile-user";
+    await seedConnection(store, userId);
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const pendingMessage =
+      "Some leads will be saved automatically as analysis continues. Auto-reply continues automatically as more posts finish analyzing. Some analyses are still queued and will continue automatically in the background.";
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: new Date(nowMs - 60_000).toISOString(),
+        lastRepliedCount: 0,
+      }),
+    );
+    const [basePost] = connectorPosts(1);
+    const connector = new PoolConnector(
+      [
+        {
+          ...basePost,
+          publishedAt: new Date(nowMs - 30_000).toISOString(),
+          retrievedAt: nowDate.toISOString(),
+        },
+      ],
+      "threads",
+    );
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.includes("/conversation?")) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        analyze: true,
+      }),
+      { store, connector, scheduled: true },
+    );
+    assert.equal(outcome.status, "queued");
+
+    const startedAt = new Date(nowMs - 60_000).toISOString();
+    const finishedAt = new Date(nowMs - 30_000).toISOString();
+    await store.createSearchScheduleRun({
+      id: "run-pending-reconcile",
+      userId,
+      trigger: "hourly",
+      status: "partial",
+      goal: "",
+      keywords: ["website"],
+      source: "threads",
+      autoReply: true,
+      startedAt,
+      finishedAt,
+      fetchedCount: 1,
+      leadsSavedCount: 0,
+      repliedCount: 0,
+      analysisPending: true,
+      searchHistoryId: outcome.history.id,
+      errorMessage: pendingMessage,
+    });
+
+    const tick = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs),
+      budgetMs: 30_000,
+    });
+    assert.equal(tick.totalProcessed, 1);
+    assert.equal(tick.totalReplied, 1);
+
+    const runs = await store.listSearchScheduleRuns(userId);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].leadsSavedCount, 1);
+    assert.equal(runs[0].repliedCount, 1);
+    assert.equal(runs[0].analysisPending, false);
+    assert.equal(runs[0].status, "success");
+    assert.equal(runs[0].errorMessage, null);
+
+    // Another minute tick does not double-count or duplicate the reply.
+    const second = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs + 60_000),
+      budgetMs: 30_000,
+    });
+    assert.equal(second.totalReplied, 0);
+    const runsAfter = await store.listSearchScheduleRuns(userId);
+    assert.equal(runsAfter[0].leadsSavedCount, 1);
+    assert.equal(runsAfter[0].repliedCount, 1);
+  });
+
+  it("reconciles legacy pending runs whose history already completed in the background", async () => {
+    setMetaEnv();
+    const store = new DemoStore();
+    const userId = "sched-legacy-reconcile-user";
+    await seedConnection(store, userId);
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: new Date(nowMs - 60_000).toISOString(),
+        lastRepliedCount: 0,
+      }),
+    );
+    const [basePost] = connectorPosts(1);
+    const connector = new PoolConnector(
+      [
+        {
+          ...basePost,
+          publishedAt: new Date(nowMs - 30_000).toISOString(),
+          retrievedAt: nowDate.toISOString(),
+        },
+      ],
+      "threads",
+    );
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async (input) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.includes("/conversation?")) return jsonResponse({ data: [] });
+      if (url.endsWith("/threads_publish")) {
+        return jsonResponse({ id: `remote-reply-${fetchCalls}` });
+      }
+      return jsonResponse({ id: `creation-${fetchCalls}` });
+    }) as typeof fetch;
+
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        keywords: ["website"],
+        source: "threads",
+        limit: 1,
+        analyze: true,
+      }),
+      { store, connector, scheduled: true },
+    );
+    assert.equal(outcome.status, "queued");
+
+    // Analyze before the run row exists, like a workspace background resumer
+    // that finished the queued history before reconciliation shipped.
+    const batch = await processSearchAnalysisBatch(userId, outcome.history.id, {
+      store,
+      now: () => nowMs,
+      automation: {
+        trigger: "hourly",
+        allowDisabledSchedule: true,
+        deadlineAt: nowMs + 20_000,
+      },
+    });
+    assert.ok(batch);
+    assert.equal(batch.done, true);
+    assert.equal((await store.listLeads(userId)).length, 1);
+
+    await store.createSearchScheduleRun({
+      id: "run-legacy-pending",
+      userId,
+      trigger: "hourly",
+      status: "partial",
+      goal: "",
+      keywords: ["website"],
+      source: "threads",
+      autoReply: true,
+      startedAt: new Date(nowMs - 60_000).toISOString(),
+      finishedAt: new Date(nowMs - 30_000).toISOString(),
+      fetchedCount: 1,
+      leadsSavedCount: 0,
+      repliedCount: 0,
+      analysisPending: true,
+      searchHistoryId: outcome.history.id,
+      errorMessage:
+        "Some analyses are still queued and will continue automatically in the background.",
+    });
+
+    const tick = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs + 60_000),
+      budgetMs: 30_000,
+    });
+    assert.equal(tick.totalProcessed, 0);
+
+    const runs = await store.listSearchScheduleRuns(userId);
+    assert.equal(runs[0].leadsSavedCount, 1);
+    assert.equal(runs[0].repliedCount, 1);
+    assert.equal(runs[0].analysisPending, false);
+    assert.equal(runs[0].status, "success");
+    assert.equal(runs[0].errorMessage, null);
+  });
+
   it("queue worker marks a lead contacted without replying when the account already commented", async () => {
     setMetaEnv();
     const store = new DemoStore();

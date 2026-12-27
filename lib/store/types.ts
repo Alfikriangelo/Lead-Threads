@@ -169,6 +169,19 @@ export type UpdateSearchScheduleRunInput = {
   lastRepliedCount: number;
 };
 
+export type UpdateSearchScheduleRunRecordInput = {
+  status?: SearchScheduleRunStatus;
+  leadsSavedCount?: number;
+  repliedCount?: number;
+  analysisPending?: boolean;
+  errorMessage?: string | null;
+};
+
+export type SearchHistoryAutomationOutcomeCounts = {
+  leadsSavedCount: number;
+  repliedCount: number;
+};
+
 export type RecordAutomationEventInput = {
   userId: string;
   kind: string;
@@ -381,12 +394,22 @@ export interface DataStore {
   /** Enabled schedules across all users for the hourly cron sweep. */
   listEnabledSearchSchedules(): Promise<SearchSchedule[]>;
   createSearchScheduleRun(run: SearchScheduleRun): Promise<SearchScheduleRun>;
+  updateSearchScheduleRunRecord(
+    userId: string,
+    runId: string,
+    patch: UpdateSearchScheduleRunRecordInput,
+  ): Promise<SearchScheduleRun | null>;
   listSearchScheduleRuns(
     userId: string,
     limit?: number,
     offset?: number,
   ): Promise<SearchScheduleRun[]>;
   countSearchScheduleRuns(userId: string): Promise<number>;
+  /** Leads and auto-sent replies attributable to one search history's posts. */
+  countSearchHistoryAutomationOutcomes(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryAutomationOutcomeCounts>;
   /** Posts whose reply was sent by hourly automation or a manual Run now. */
   listAutomationSentReplies(
     userId: string,
