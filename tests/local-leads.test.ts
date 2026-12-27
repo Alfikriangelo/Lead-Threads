@@ -7,8 +7,10 @@ import { ApiError } from "@/lib/api";
 import {
   GOOGLE_PLACES_FIELD_MASK,
   GOOGLE_PLACES_TEXT_SEARCH_URL,
+  buildGooglePlacesRequestBody,
   buildPlacesTextQuery,
   classifyWebsiteUrl,
+  isPointInViewport,
   parseGooglePlacesResponse,
   websiteStatusMatchesFilter,
 } from "@/lib/google-places";
@@ -155,6 +157,28 @@ describe("Google Places local lead helpers", () => {
     );
   });
 
+  it("scopes map-pan searches to the viewport rectangle", () => {
+    const bounds = {
+      north: -6.85,
+      south: -6.95,
+      east: 107.65,
+      west: 107.55,
+    };
+    const body = buildGooglePlacesRequestBody("coffee shop", "Bandung", bounds);
+    assert.equal(body.textQuery, "coffee shop");
+    assert.equal(body.rankPreference, "DISTANCE");
+    assert.deepEqual(body.locationRestriction, {
+      rectangle: {
+        low: { latitude: -6.95, longitude: 107.55 },
+        high: { latitude: -6.85, longitude: 107.65 },
+      },
+    });
+    assert.equal(isPointInViewport(-6.9, 107.6, bounds), true);
+    assert.equal(isPointInViewport(-6.85, 107.55, bounds), true);
+    assert.equal(isPointInViewport(-6.8, 107.6, bounds), false);
+    assert.equal(isPointInViewport(null, 107.6, bounds), false);
+  });
+
   it("parses places into safe local lead fields and deduplicates ids", () => {
     const parsed = parseGooglePlacesResponse({
       places: [
@@ -240,6 +264,35 @@ describe("local lead search validation", () => {
     assert.equal(parsed.websiteFilter, "all");
     assert.equal(parsed.requirePhone, false);
     assert.equal(parsed.limit, 20);
+    assert.equal(parsed.bounds, undefined);
+  });
+
+  it("accepts valid map bounds and rejects inverted bounds", () => {
+    const bounds = {
+      north: -6.85,
+      south: -6.95,
+      east: 107.65,
+      west: 107.55,
+    };
+    const parsed = localLeadSearchSchema.parse({
+      query: "coffee shop",
+      bounds,
+    });
+    assert.deepEqual(parsed.bounds, bounds);
+    assert.equal(
+      localLeadSearchSchema.safeParse({
+        query: "coffee shop",
+        bounds: { ...bounds, north: bounds.south, south: bounds.north },
+      }).success,
+      false,
+    );
+    assert.equal(
+      localLeadSearchSchema.safeParse({
+        query: "coffee shop",
+        bounds: { ...bounds, east: 200 },
+      }).success,
+      false,
+    );
   });
 
   it("rejects too-short queries, unknown keys, and oversized limits", () => {
@@ -382,6 +435,90 @@ describe("local lead persistence and search service", () => {
     }
 
     await store.deleteWorkspaceData("user-search-a");
+  });
+
+  it("skips Google when saved leads already cover the map view", async () => {
+    const store = new DemoStore();
+    const userId = "user-viewport";
+    await store.deleteWorkspaceData(userId);
+
+    await store.upsertLocalLeads(userId, [
+      placeInput("place-saved", {
+        latitude: -6.9175,
+        longitude: 107.6191,
+      }),
+    ]);
+
+    const nearby = localLeadSearchSchema.parse({
+      query: "coffee shop",
+      websiteFilter: "all",
+      bounds: { north: -6.85, south: -6.98, east: 107.68, west: 107.58 },
+    });
+    let fetchCalls = 0;
+    const skipped = await searchLocalBusinessLeadsForUser(userId, nearby, {
+      store,
+      apiKey: "test-key",
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        throw new Error("Google should not be called for saved areas");
+      },
+    });
+    assert.equal(fetchCalls, 0);
+    assert.equal(skipped.stats.skipped, true);
+    assert.equal(skipped.stats.skipReason, "already_saved");
+    assert.equal(skipped.stats.savedInAreaCount, 1);
+    assert.deepEqual(skipped.matchedPlaceIds, ["place-saved"]);
+    assert.equal(skipped.leads.length, 1);
+
+    const farAway = localLeadSearchSchema.parse({
+      query: "coffee shop",
+      websiteFilter: "all",
+      bounds: { north: -6.2, south: -6.3, east: 106.9, west: 106.8 },
+    });
+    const fetched = await searchLocalBusinessLeadsForUser(userId, farAway, {
+      store,
+      apiKey: "test-key",
+      fetchImpl: async (_input, init) => {
+        fetchCalls += 1;
+        const body = JSON.parse(String(init?.body)) as {
+          locationRestriction?: {
+            rectangle: {
+              low: { latitude: number; longitude: number };
+              high: { latitude: number; longitude: number };
+            };
+          };
+        };
+        assert.deepEqual(body.locationRestriction, {
+          rectangle: {
+            low: { latitude: -6.3, longitude: 106.8 },
+            high: { latitude: -6.2, longitude: 106.9 },
+          },
+        });
+        return new Response(
+          JSON.stringify({
+            places: [
+              googlePlace({
+                id: "place-in-view",
+                location: { latitude: -6.25, longitude: 106.85 },
+              }),
+              googlePlace({
+                id: "place-outside-view",
+                location: { latitude: -6.9175, longitude: 107.6191 },
+              }),
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(fetched.stats.skipped, undefined);
+    assert.equal(fetched.stats.fetchedCount, 2);
+    assert.equal(fetched.stats.matchedCount, 1);
+    assert.deepEqual(fetched.matchedPlaceIds, ["place-in-view"]);
+    assert.equal(fetched.leads.length, 2);
+
+    await store.deleteWorkspaceData(userId);
   });
 
   it("maps missing keys and Google errors to safe API errors", async () => {

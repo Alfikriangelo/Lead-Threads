@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client";
 import {
   LOCAL_LEAD_CONFIDENCE_LABELS,
@@ -10,6 +10,7 @@ import {
   LOCAL_WEBSITE_STATUS_LABELS,
   type LocalBusinessLeadRecord,
   type LocalLeadConfidence,
+  type LocalLeadViewport,
   type LocalWebsiteFilter,
   type LocalWebsiteStatus,
 } from "@/lib/domain";
@@ -42,7 +43,20 @@ import {
 type LocalLeadSearchResponse = {
   leads: LocalBusinessLeadRecord[];
   matchedPlaceIds: string[];
-  stats: { fetchedCount: number; matchedCount: number };
+  stats: {
+    fetchedCount: number;
+    matchedCount: number;
+    skipped?: boolean;
+    skipReason?: "already_saved";
+    savedInAreaCount?: number;
+  };
+};
+
+type AreaStatusTone = "loading" | "info" | "success" | "error";
+
+type AreaStatus = {
+  tone: AreaStatusTone;
+  message: string;
 };
 
 type LocalLeadsExplorerProps = {
@@ -102,6 +116,7 @@ export default function LocalLeadsExplorer({
     useState<LocalWebsiteFilter>("no_real_website");
   const [requirePhone, setRequirePhone] = useState(false);
   const [pending, setPending] = useState(false);
+  const [areaPending, setAreaPending] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -109,17 +124,155 @@ export default function LocalLeadsExplorer({
     initialLeads[0]?.id ?? null,
   );
   const [matchedPlaceIds, setMatchedPlaceIds] = useState<string[]>([]);
+  const [activeQuery, setActiveQuery] = useState("");
+  const [focusKey, setFocusKey] = useState(0);
+  const [areaStatus, setAreaStatus] = useState<AreaStatus | null>(null);
+
+  const pendingRef = useRef(false);
+  const areaPendingRef = useRef(false);
+  const activeQueryRef = useRef("");
+  const configuredRef = useRef(configured);
+  const websiteFilterRef = useRef(websiteFilter);
+  const requirePhoneRef = useRef(requirePhone);
+  const areaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queuedBoundsRef = useRef<LocalLeadViewport | null>(null);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    configuredRef.current = configured;
+  }, [configured]);
+
+  useEffect(() => {
+    websiteFilterRef.current = websiteFilter;
+  }, [websiteFilter]);
+
+  useEffect(() => {
+    requirePhoneRef.current = requirePhone;
+  }, [requirePhone]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (areaTimerRef.current) {
+        clearTimeout(areaTimerRef.current);
+        areaTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  function clearAreaTimer() {
+    if (areaTimerRef.current) {
+      clearTimeout(areaTimerRef.current);
+      areaTimerRef.current = null;
+    }
+  }
+
+  function scheduleAreaFetch(bounds: LocalLeadViewport, delay: number) {
+    queuedBoundsRef.current = bounds;
+    clearAreaTimer();
+    areaTimerRef.current = setTimeout(() => {
+      areaTimerRef.current = null;
+      void runAreaFetch();
+    }, delay);
+  }
+
+  async function runAreaFetch() {
+    if (areaPendingRef.current) return;
+    const bounds = queuedBoundsRef.current;
+    const queryText = activeQueryRef.current.trim();
+    if (
+      !bounds ||
+      queryText.length < 2 ||
+      !configuredRef.current ||
+      pendingRef.current
+    ) {
+      return;
+    }
+
+    queuedBoundsRef.current = null;
+    areaPendingRef.current = true;
+    setAreaPending(true);
+    setAreaStatus({
+      tone: "loading",
+      message: "Loading businesses around this map view...",
+    });
+
+    const result = await apiRequest<LocalLeadSearchResponse>(
+      "/api/local-leads/search",
+      {
+        method: "POST",
+        json: {
+          query: queryText,
+          websiteFilter: websiteFilterRef.current,
+          requirePhone: requirePhoneRef.current,
+          bounds,
+        },
+      },
+    );
+
+    if (!aliveRef.current) return;
+    areaPendingRef.current = false;
+    setAreaPending(false);
+
+    if (!result.ok) {
+      setAreaStatus({ tone: "error", message: result.error.message });
+    } else {
+      const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } =
+        result.data;
+      setLeads(nextLeads);
+      setMatchedPlaceIds(nextMatched);
+      setSelectedId((current) =>
+        current && nextLeads.some((lead) => lead.id === current)
+          ? current
+          : null,
+      );
+      if (stats.skipped) {
+        const count = stats.savedInAreaCount ?? 0;
+        setAreaStatus({
+          tone: "info",
+          message: `This map view already has ${count} saved ${
+            count === 1 ? "lead" : "leads"
+          }, so Google Maps was not called again.`,
+        });
+      } else {
+        setAreaStatus({
+          tone: "success",
+          message: `Fetched ${stats.fetchedCount} places around this map view. ${stats.matchedCount} matched your filters and were saved.`,
+        });
+      }
+    }
+
+    if (aliveRef.current && queuedBoundsRef.current) {
+      scheduleAreaFetch(queuedBoundsRef.current, 250);
+    }
+  }
+
+  function onMapAreaChange(bounds: LocalLeadViewport) {
+    if (
+      !configuredRef.current ||
+      pendingRef.current ||
+      activeQueryRef.current.trim().length < 2
+    ) {
+      return;
+    }
+    scheduleAreaFetch(bounds, 550);
+  }
 
   async function onSearch(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || !configured) return;
+    if (pending || areaPending || !configured) return;
+    clearAreaTimer();
+    queuedBoundsRef.current = null;
     setNotice(null);
+    setAreaStatus(null);
     const trimmedQuery = query.trim();
     if (trimmedQuery.length < 2) {
       setError("Enter a business category or keyword (at least 2 characters).");
       return;
     }
     setError(null);
+    pendingRef.current = true;
     setPending(true);
     const result = await apiRequest<LocalLeadSearchResponse>(
       "/api/local-leads/search",
@@ -133,6 +286,7 @@ export default function LocalLeadsExplorer({
         },
       },
     );
+    pendingRef.current = false;
     setPending(false);
     if (!result.ok) {
       setError(result.error.message);
@@ -141,6 +295,9 @@ export default function LocalLeadsExplorer({
     const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } = result.data;
     setLeads(nextLeads);
     setMatchedPlaceIds(nextMatched);
+    activeQueryRef.current = trimmedQuery;
+    setActiveQuery(trimmedQuery);
+    setFocusKey((value) => value + 1);
     const firstMatched = nextMatched[0]
       ? nextLeads.find((lead) => lead.placeId === nextMatched[0])
       : undefined;
@@ -151,7 +308,7 @@ export default function LocalLeadsExplorer({
   }
 
   async function onDelete(lead: LocalBusinessLeadRecord) {
-    if (deletingId) return;
+    if (deletingId || areaPending) return;
     const confirmed = window.confirm(
       `Remove "${lead.name}" from your saved local leads?`,
     );
@@ -309,13 +466,15 @@ export default function LocalLeadsExplorer({
           </div>
           <p className={hintClass}>
             One Google Places Text Search request is made per search and returns
-            up to 20 places. Website filtering happens after Google responds,
-            so a search can return fewer matches than places fetched.
+            up to 20 places. After searching, you can pan the map to fetch
+            businesses around that area; saved areas are not requested again.
+            Website filtering happens after Google responds, so a search can
+            return fewer matches than places fetched.
           </p>
         </form>
       </section>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px] xl:items-start">
+      <div className="mt-6 space-y-6">
         <section className="min-w-0" aria-labelledby="local-map-title">
           <div className={`${cardClass} ${cardPad}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -327,16 +486,47 @@ export default function LocalLeadsExplorer({
               </span>
             </div>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Click a marker or a saved lead to focus it on the map. Markers
-              are colored by website status.
+              Click a marker or a saved lead to focus it on the map. After a
+              search, pan or zoom the map to automatically fetch businesses
+              around that view. Markers are colored by website status.
             </p>
+            {activeQuery ? (
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                Map panning searches for{" "}
+                <span className="font-medium text-ink">
+                  &ldquo;{activeQuery}&rdquo;
+                </span>
+                . Areas whose leads are already saved are skipped.
+              </p>
+            ) : null}
             <div className="mt-4">
               <LocalLeadsMap
                 leads={leads}
                 selectedId={selectedId}
+                focusKey={focusKey}
                 onSelect={setSelectedId}
+                onAreaChange={onMapAreaChange}
               />
             </div>
+            {areaStatus ? (
+              <div
+                className={`mt-3 ${
+                  areaStatus.tone === "error"
+                    ? alertErrorClass
+                    : areaStatus.tone === "success"
+                      ? alertSuccessClass
+                      : alertWarningClass
+                }`}
+                role={areaStatus.tone === "error" ? "alert" : "status"}
+              >
+                {areaStatus.tone === "success" ? (
+                  <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span>{areaStatus.message}</span>
+              </div>
+            ) : null}
             <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
               <li className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-full bg-[#4a3bd0]" />

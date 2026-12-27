@@ -6,7 +6,10 @@ import type {
 } from "leaflet";
 import { useEffect, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
-import type { LocalBusinessLeadRecord } from "@/lib/domain";
+import type {
+  LocalBusinessLeadRecord,
+  LocalLeadViewport,
+} from "@/lib/domain";
 
 const INDONESIA_CENTER: [number, number] = [-2.5, 118];
 
@@ -22,20 +25,27 @@ const STATUS_COLORS: Record<
 type LocalLeadsMapProps = {
   leads: LocalBusinessLeadRecord[];
   selectedId: string | null;
+  focusKey: number;
   onSelect: (leadId: string) => void;
+  onAreaChange: (bounds: LocalLeadViewport) => void;
 };
 
 export default function LocalLeadsMap({
   leads,
   selectedId,
+  focusKey,
   onSelect,
+  onAreaChange,
 }: LocalLeadsMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const leafletRef = useRef<typeof import("leaflet") | null>(null);
   const markersRef = useRef<Map<string, LeafletCircleMarker>>(new Map());
   const onSelectRef = useRef(onSelect);
+  const onAreaChangeRef = useRef(onAreaChange);
   const selectedIdRef = useRef(selectedId);
+  const leadsRef = useRef(leads);
+  const suppressMoveRef = useRef(false);
   const [mapVersion, setMapVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,8 +54,16 @@ export default function LocalLeadsMap({
   }, [onSelect]);
 
   useEffect(() => {
+    onAreaChangeRef.current = onAreaChange;
+  }, [onAreaChange]);
+
+  useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+
+  useEffect(() => {
+    leadsRef.current = leads;
+  }, [leads]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +85,17 @@ export default function LocalLeadsMap({
           attribution:
             '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         }).addTo(map);
+
+        map.on("moveend", () => {
+          if (suppressMoveRef.current) return;
+          const bounds = map.getBounds();
+          const north = Math.max(-90, Math.min(90, bounds.getNorth()));
+          const south = Math.max(-90, Math.min(90, bounds.getSouth()));
+          const east = Math.max(-180, Math.min(180, bounds.getEast()));
+          const west = Math.max(-180, Math.min(180, bounds.getWest()));
+          if (north <= south || east <= west) return;
+          onAreaChangeRef.current({ north, south, east, west });
+        });
 
         createdMap = map;
         mapRef.current = map;
@@ -122,17 +151,6 @@ export default function LocalLeadsMap({
       marker.addTo(map);
       markersRef.current.set(lead.id, marker);
     }
-
-    if (located.length > 0) {
-      const bounds = L.latLngBounds(
-        located.map(
-          (lead) => [lead.latitude, lead.longitude] as [number, number],
-        ),
-      );
-      map.fitBounds(bounds, { padding: [32, 32], maxZoom: 14, animate: false });
-    } else {
-      map.setView(INDONESIA_CENTER, 5, { animate: false });
-    }
   }, [leads, mapVersion]);
 
   useEffect(() => {
@@ -147,7 +165,9 @@ export default function LocalLeadsMap({
     }
 
     if (!selectedId) return;
-    const selectedLead = leads.find((lead) => lead.id === selectedId);
+    const selectedLead = leadsRef.current.find(
+      (lead) => lead.id === selectedId,
+    );
     if (
       !selectedLead ||
       selectedLead.latitude === null ||
@@ -155,16 +175,21 @@ export default function LocalLeadsMap({
     ) {
       return;
     }
-    map.setView(
-      [selectedLead.latitude, selectedLead.longitude],
-      Math.max(map.getZoom(), 15),
-      { animate: false },
-    );
+    suppressMoveRef.current = true;
+    try {
+      map.setView(
+        [selectedLead.latitude, selectedLead.longitude],
+        Math.max(map.getZoom(), 15),
+        { animate: false },
+      );
+    } finally {
+      suppressMoveRef.current = false;
+    }
     markersRef.current.get(selectedId)?.openTooltip();
-  }, [leads, mapVersion, selectedId]);
+  }, [focusKey, mapVersion, selectedId]);
 
   return (
-    <div className="relative z-0 h-[380px] w-full overflow-hidden rounded-card border border-line bg-paper sm:h-[460px] xl:h-[540px]">
+    <div className="relative z-0 h-[420px] w-full overflow-hidden rounded-card border border-line bg-paper sm:h-[480px] xl:h-[560px]">
       <div
         ref={containerRef}
         role="region"
@@ -172,7 +197,7 @@ export default function LocalLeadsMap({
         className="h-full w-full"
       />
       {error ? (
-        <div className="absolute inset-0 z-[500] flex items-center justify-center bg-paper/95 px-6 text-center text-sm text-muted">
+        <div className="absolute inset-0 z-[1000] flex items-center justify-center bg-paper/95 px-6 text-center text-sm text-muted">
           {error}
         </div>
       ) : null}

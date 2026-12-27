@@ -5,6 +5,7 @@ import {
   GOOGLE_PLACES_FIELD_MASK,
   GOOGLE_PLACES_TEXT_SEARCH_URL,
   buildGooglePlacesRequestBody,
+  isPointInViewport,
   parseGooglePlacesResponse,
   websiteStatusMatchesFilter,
 } from "@/lib/google-places";
@@ -25,6 +26,10 @@ export type LocalLeadSearchResult = {
   stats: {
     fetchedCount: number;
     matchedCount: number;
+    /** True when the viewport already had saved leads, so Google was skipped. */
+    skipped?: boolean;
+    skipReason?: "already_saved";
+    savedInAreaCount?: number;
   };
 };
 
@@ -69,6 +74,34 @@ export async function searchLocalBusinessLeadsForUser(
   input: LocalLeadSearchInput,
   options: SearchLocalLeadsOptions = {},
 ): Promise<LocalLeadSearchResult> {
+  const store = options.store ?? (await getStore());
+  const viewport = input.bounds;
+
+  // Map-pan discovery first checks saved leads inside the viewport. If matching
+  // leads are already in the database, return them without a Google request.
+  if (viewport) {
+    const existing = await store.listLocalLeads(userId);
+    const savedInArea = existing.filter(
+      (lead) =>
+        isPointInViewport(lead.latitude, lead.longitude, viewport) &&
+        websiteStatusMatchesFilter(lead.websiteStatus, input.websiteFilter) &&
+        (!input.requirePhone || Boolean(lead.phone)),
+    );
+    if (savedInArea.length > 0) {
+      return {
+        leads: existing,
+        matchedPlaceIds: savedInArea.map((lead) => lead.placeId),
+        stats: {
+          fetchedCount: 0,
+          matchedCount: 0,
+          skipped: true,
+          skipReason: "already_saved",
+          savedInAreaCount: savedInArea.length,
+        },
+      };
+    }
+  }
+
   const apiKey = options.apiKey ?? getGoogleMapsApiKey();
   if (!apiKey) {
     throw new ApiError(
@@ -89,7 +122,7 @@ export async function searchLocalBusinessLeadsForUser(
         "X-Goog-FieldMask": GOOGLE_PLACES_FIELD_MASK,
       },
       body: JSON.stringify(
-        buildGooglePlacesRequestBody(input.query, input.location),
+        buildGooglePlacesRequestBody(input.query, input.location, viewport),
       ),
       signal: AbortSignal.timeout(GOOGLE_MAPS_TIMEOUT_MS),
       cache: "no-store",
@@ -142,12 +175,13 @@ export async function searchLocalBusinessLeadsForUser(
   const matched = places
     .filter(
       (place) =>
+        (!viewport ||
+          isPointInViewport(place.latitude, place.longitude, viewport)) &&
         websiteStatusMatchesFilter(place.websiteStatus, input.websiteFilter) &&
         (!input.requirePhone || Boolean(place.phone)),
     )
     .slice(0, limit);
 
-  const store = options.store ?? (await getStore());
   const saved =
     matched.length > 0 ? await store.upsertLocalLeads(userId, matched) : [];
   const leads = await store.listLocalLeads(userId);

@@ -707,6 +707,14 @@ export const LOCAL_LEAD_SOURCE_LABELS: Record<LocalLeadSource, string> = {
   google_places: "Google Places",
 };
 
+/** Geographic viewport used to auto-load local leads around the map. */
+export type LocalLeadViewport = {
+  north: number;
+  south: number;
+  east: number;
+  west: number;
+};
+
 /** Provider-derived business fields persisted for one Google Place. */
 export type LocalLeadUpsertInput = {
   placeId: string;

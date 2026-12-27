@@ -404,6 +404,22 @@ export const leadListQuerySchema = z
 
 export type LeadListQuery = z.output<typeof leadListQuerySchema>;
 
+/** Map viewport (north/south/east/west bounds) for auto-loading nearby leads. */
+export const localLeadViewportSchema = z
+  .object({
+    north: z.number().finite().min(-90).max(90),
+    south: z.number().finite().min(-90).max(90),
+    east: z.number().finite().min(-180).max(180),
+    west: z.number().finite().min(-180).max(180),
+  })
+  .strict()
+  .refine((value) => value.north > value.south, {
+    message: "Map north bound must be greater than south bound.",
+  })
+  .refine((value) => value.east > value.west, {
+    message: "Map east bound must be greater than west bound.",
+  });
+
 /** Google Places local-business search input. Filtering happens server-side. */
 export const localLeadSearchSchema = z
   .object({
@@ -422,6 +438,7 @@ export const localLeadSearchSchema = z
       .transform((value) => value.replace(/\s+/g, " ")),
     websiteFilter: z.enum(LOCAL_WEBSITE_FILTERS).optional().default("all"),
     requirePhone: z.boolean().optional().default(false),
+    bounds: localLeadViewportSchema.optional(),
     limit: z.coerce
       .number()
       .int("Limit must be a whole number.")

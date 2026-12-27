@@ -86,9 +86,11 @@ hardening, and the fail-closed third-party connector adapter).
   Each saved lead keeps its name, category, address, phone, website status,
   Google Maps link, coordinates, rating and review count, business status,
   source, and confidence. A Leaflet map with OpenStreetMap tiles plots saved
-  leads with website-status markers beside a details list with Google Maps,
-  call, and remove actions. Local leads stay separate from Threads leads and
-  never enter reply automation.
+  leads with website-status markers above a details list with Google Maps,
+  call, and remove actions. After a search, panning or zooming the map
+  automatically fetches businesses in the current viewport and skips areas
+  whose matching leads are already saved. Local leads stay separate from
+  Threads leads and never enter reply automation.
 - **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Every
   draft includes the portfolio link `https://alfikriportfolio.vercel.app/`
   exactly once and stays within the 500-character Threads reply limit. Drafts

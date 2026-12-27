@@ -6,6 +6,7 @@
 import type {
   LocalLeadConfidence,
   LocalLeadUpsertInput,
+  LocalLeadViewport,
   LocalWebsiteFilter,
   LocalWebsiteStatus,
 } from "@/lib/domain";
@@ -135,15 +136,57 @@ export function buildPlacesTextQuery(query: string, location?: string): string {
   return `${cleanQuery} in ${cleanLocation}`;
 }
 
+export type GooglePlacesRequestBody = {
+  textQuery: string;
+  pageSize: number;
+  languageCode: string;
+  locationRestriction?: {
+    rectangle: {
+      low: { latitude: number; longitude: number };
+      high: { latitude: number; longitude: number };
+    };
+  };
+  rankPreference?: "DISTANCE";
+};
+
 export function buildGooglePlacesRequestBody(
   query: string,
   location?: string,
-): { textQuery: string; pageSize: number; languageCode: string } {
+  viewport?: LocalLeadViewport,
+): GooglePlacesRequestBody {
+  if (viewport) {
+    return {
+      textQuery: normalizeWhitespace(query),
+      pageSize: GOOGLE_PLACES_PAGE_SIZE,
+      languageCode: "id",
+      locationRestriction: {
+        rectangle: {
+          low: { latitude: viewport.south, longitude: viewport.west },
+          high: { latitude: viewport.north, longitude: viewport.east },
+        },
+      },
+      rankPreference: "DISTANCE",
+    };
+  }
   return {
     textQuery: buildPlacesTextQuery(query, location),
     pageSize: GOOGLE_PLACES_PAGE_SIZE,
     languageCode: "id",
   };
+}
+
+export function isPointInViewport(
+  latitude: number | null,
+  longitude: number | null,
+  viewport: LocalLeadViewport,
+): boolean {
+  if (latitude === null || longitude === null) return false;
+  return (
+    latitude >= viewport.south &&
+    latitude <= viewport.north &&
+    longitude >= viewport.west &&
+    longitude <= viewport.east
+  );
 }
 
 function textFromLocalized(value: unknown): string | null {
