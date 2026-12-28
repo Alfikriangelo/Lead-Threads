@@ -225,7 +225,7 @@ export function buildReplyQualityPromptContext(
     for (const note of notes) lines.push(`- ${note}`);
   }
   lines.push(
-    "Guidance: mirror the exact needs stated in the post, stay specific and conversational, and avoid the rejection reasons above.",
+    "Guidance: write like a real person replying on Threads; keep it casual, mirror the exact needs stated in the post, avoid generic sales-pitch phrasing, and avoid the rejection reasons above.",
     "[REPLY_FEEDBACK_END]",
   );
   return lines.join("\n");
