@@ -14,6 +14,7 @@ import {
 } from "@/components/app/icons";
 import {
   badgeBase,
+  buttonBase,
   buttonPrimary,
   buttonSecondary,
   buttonSmall,
@@ -82,19 +83,32 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
   const leads = result.items;
   const hasAnyLeads =
     allLeads.length > 0 || contactedLocalLeads.length > 0;
+  const requestedView = Array.isArray(params.view)
+    ? params.view[0]
+    : params.view;
+  const explicitView =
+    requestedView === "local" || requestedView === "threads"
+      ? requestedView
+      : null;
+  const view =
+    explicitView ??
+    (allLeads.length === 0 && contactedLocalLeads.length > 0
+      ? "local"
+      : "threads");
+  const isLocalView = view === "local";
   const start = result.total === 0 ? 0 : (result.page - 1) * result.limit + 1;
   const end = Math.min(result.total, (result.page - 1) * result.limit + leads.length);
 
   function pageHref(page: number): string {
     const search = new URLSearchParams();
+    search.set("view", "threads");
     if (query.q) search.set("q", query.q);
     if (query.status) search.set("status", query.status);
     if (query.priority) search.set("priority", query.priority);
     if (query.category) search.set("category", query.category);
     if (query.source) search.set("source", query.source);
     if (page > 1) search.set("page", String(page));
-    const qs = search.toString();
-    return qs ? `/leads?${qs}` : "/leads";
+    return `/leads?${search.toString()}`;
   }
 
   return (
@@ -104,10 +118,10 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
           <p className={eyebrowClass}>Lead management</p>
           <h1 className={`mt-2 ${pageTitleClass}`}>Leads</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-            Threads leads with their AI category, priority, pipeline status,
-            and notes, plus contacted local businesses grouped separately.
-            Open a Threads lead to update status, write notes, and draft a
-            reply.
+            Switch between Threads leads and contacted local businesses with
+            the buttons below. Threads leads show their AI category, priority,
+            pipeline status, and notes; open one to update status, write notes,
+            and draft a reply.
           </p>
         </div>
         <Link href="/search" className={`${buttonPrimary} shrink-0`}>
@@ -141,7 +155,49 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
         </section>
       ) : (
         <>
-          {contactedLocalLeads.length > 0 ? (
+          <nav
+            className="mt-6 flex flex-wrap items-center gap-2"
+            aria-label="Switch lead source view"
+          >
+            <Link
+              href={pageHref(1)}
+              aria-current={!isLocalView ? "page" : undefined}
+              className={`${buttonBase} h-10 border px-4 text-[0.8125rem] ${
+                !isLocalView
+                  ? "border-accent bg-accent text-white"
+                  : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
+              }`}
+            >
+              Threads leads
+              <span
+                className={`font-mono text-[0.6875rem] ${
+                  !isLocalView ? "text-white/80" : "text-muted"
+                }`}
+              >
+                {allLeads.length}
+              </span>
+            </Link>
+            <Link
+              href="/leads?view=local"
+              aria-current={isLocalView ? "page" : undefined}
+              className={`${buttonBase} h-10 border px-4 text-[0.8125rem] ${
+                isLocalView
+                  ? "border-accent bg-accent text-white"
+                  : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
+              }`}
+            >
+              Local business leads
+              <span
+                className={`font-mono text-[0.6875rem] ${
+                  isLocalView ? "text-white/80" : "text-muted"
+                }`}
+              >
+                {contactedLocalLeads.length}
+              </span>
+            </Link>
+          </nav>
+
+          {isLocalView ? (
             <section
               className="mt-6"
               aria-labelledby="local-business-leads-title"
@@ -164,7 +220,8 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                   {contactedLocalLeads.length} contacted
                 </span>
               </div>
-              <ul className="mt-4 space-y-3.5">
+              {contactedLocalLeads.length > 0 ? (
+                <ul className="mt-4 space-y-3.5">
                 {contactedLocalLeads.map((lead) => {
                   const phoneHref = lead.phone
                     ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
@@ -257,10 +314,29 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+              ) : (
+                <div className={`${emptyStateClass} mt-4`}>
+                  <div>
+                    <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
+                      No contacted local leads yet
+                    </h3>
+                    <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
+                      Open Local Leads and mark a saved local business as
+                      contacted to show it in this view.
+                    </p>
+                  </div>
+                  <Link href="/local-leads" className={buttonSecondary}>
+                    Open Local Leads
+                    <IconArrowRight className="h-4 w-4" />
+                  </Link>
+                </div>
+              )}
             </section>
           ) : null}
 
+          {!isLocalView ? (
+            <>
           <div className="mt-6 flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-0">
               <h2 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
@@ -291,7 +367,8 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                 <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
                   Search for posts that describe a website, store, or web app
                   need, then choose Save as lead on the results you want to
-                  pursue. Local business leads stay in their own group above.
+                  pursue. Switch to Local business leads above to see
+                  contacted local businesses.
                 </p>
               </div>
               <Link href="/search" className={buttonSecondary}>
@@ -526,6 +603,8 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
           )}
             </>
           )}
+            </>
+          ) : null}
         </>
       )}
     </div>
