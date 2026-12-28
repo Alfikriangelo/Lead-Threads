@@ -203,9 +203,9 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
 
   return (
     <li className="py-5 first:pt-0 last:pb-0">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <span className="break-all text-sm font-semibold text-ink">
               {authorLabel}
             </span>
@@ -221,70 +221,71 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
             <PriorityBadge priority={insight.analysis.priority} />
             <StatusBadge status={insight.leadStatus} />
           </div>
-          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-            <span>
-              Sent{" "}
-              <time dateTime={insight.sentAt}>
-                {formatDateTime(insight.sentAt)}
-              </time>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>Lead score {insight.analysis.score}/100</span>
-            {insight.remoteReplyId ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="break-all">
-                  Threads reply ID {insight.remoteReplyId}
-                </span>
-              </>
+
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+            <Link
+              href={`/leads/${insight.leadId}`}
+              className={`${buttonSmall} h-8 px-3 text-xs`}
+              aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
+            >
+              Open lead
+              <IconArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            {insight.post.permalink ? (
+              <a
+                href={insight.post.permalink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
+              >
+                Open post
+                <IconExternal className="h-3.5 w-3.5" />
+              </a>
             ) : null}
-          </p>
-
-          <div className="mt-3 rounded-[14px] border border-line bg-paper/60 p-3.5">
-            <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-muted">
-              Post
-            </p>
-            <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
-              {truncate(insight.post.content, 320)}
-            </p>
-            <p className="mt-2 text-xs leading-relaxed text-muted">
-              {insight.analysis.classification}
-              {insight.post.publishedAt
-                ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
-                : ""}
-            </p>
-          </div>
-
-          <div className="mt-2.5 rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5">
-            <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-accent-dark">
-              Reply sent
-            </p>
-            <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
-              {insight.replyContent}
-            </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-          <Link
-            href={`/leads/${insight.leadId}`}
-            className={`${buttonSmall} h-8 px-3 text-xs`}
-            aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
-          >
-            Open lead
-            <IconArrowRight className="h-3.5 w-3.5" />
-          </Link>
-          {insight.post.permalink ? (
-            <a
-              href={insight.post.permalink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
-            >
-              Open post
-              <IconExternal className="h-3.5 w-3.5" />
-            </a>
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+          <span>
+            Sent{" "}
+            <time dateTime={insight.sentAt}>
+              {formatDateTime(insight.sentAt)}
+            </time>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>Lead score {insight.analysis.score}/100</span>
+          {insight.remoteReplyId ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="break-all">
+                Threads reply ID {insight.remoteReplyId}
+              </span>
+            </>
           ) : null}
+        </p>
+
+        <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
+          <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-muted">
+            Post
+          </p>
+          <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+            {truncate(insight.post.content, 320)}
+          </p>
+          <p className="mt-2 text-xs leading-relaxed text-muted">
+            {insight.analysis.classification}
+            {insight.post.publishedAt
+              ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
+              : ""}
+          </p>
+        </div>
+
+        <div className="rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5">
+          <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-accent-dark">
+            Reply sent
+          </p>
+          <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+            {insight.replyContent}
+          </p>
         </div>
       </div>
     </li>
