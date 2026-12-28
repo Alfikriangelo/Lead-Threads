@@ -17,12 +17,17 @@ import {
   websiteStatusMatchesFilter,
 } from "@/lib/google-places";
 import {
+  listContactedLocalLeadsForUser,
   searchLocalBusinessLeadsForUser,
+  updateLocalLeadContactedForUser,
   type SearchLocalLeadsOptions,
 } from "@/lib/services/local-leads";
 import { DemoStore } from "@/lib/store/demo-store";
 import type { LocalLeadUpsertInput } from "@/lib/domain";
-import { localLeadSearchSchema } from "@/lib/validation";
+import {
+  localLeadContactedSchema,
+  localLeadSearchSchema,
+} from "@/lib/validation";
 
 const tempDir = path.join(
   os.tmpdir(),
@@ -379,6 +384,85 @@ describe("local lead persistence and search service", () => {
     assert.equal((await store.listLocalLeadSearchAreas("user-local-a")).length, 0);
     assert.equal((await store.listLocalLeads("user-local-b")).length, 1);
     await store.deleteWorkspaceData("user-local-b");
+  });
+
+  it("tracks contacted local leads, keeps state on upsert, and isolates owners", async () => {
+    const store = new DemoStore();
+    const userId = "user-contacted";
+    const otherUserId = "user-contacted-other";
+    await store.deleteWorkspaceData(userId);
+    await store.deleteWorkspaceData(otherUserId);
+
+    const [created] = await store.upsertLocalLeads(userId, [
+      placeInput("place-contact-a"),
+    ]);
+    assert.equal(created.contacted, false);
+    assert.equal(created.contactedAt, null);
+    assert.equal((await store.listContactedLocalLeads(userId)).length, 0);
+
+    const marked = await updateLocalLeadContactedForUser(
+      userId,
+      created.id,
+      true,
+    );
+    assert.equal(marked.contacted, true);
+    assert.ok(marked.contactedAt);
+    assert.equal(
+      await store.updateLocalLeadContacted(otherUserId, created.id, true),
+      null,
+    );
+    await assert.rejects(
+      () => updateLocalLeadContactedForUser(otherUserId, created.id, true),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.code === "NOT_FOUND" &&
+        error.status === 404,
+    );
+
+    assert.deepEqual(
+      (await listContactedLocalLeadsForUser(userId)).map((lead) => lead.id),
+      [created.id],
+    );
+    assert.equal((await store.listContactedLocalLeads(otherUserId)).length, 0);
+
+    // Re-running Google Places discovery updates provider fields but must
+    // preserve the owner's contacted state.
+    const [upserted] = await store.upsertLocalLeads(userId, [
+      placeInput("place-contact-a", { name: "Renamed place" }),
+    ]);
+    assert.equal(upserted.id, created.id);
+    assert.equal(upserted.name, "Renamed place");
+    assert.equal(upserted.contacted, true);
+    assert.equal(upserted.contactedAt, marked.contactedAt);
+
+    const parsed = localLeadContactedSchema.parse({ contacted: false });
+    assert.equal(parsed.contacted, false);
+    assert.equal(
+      localLeadContactedSchema.safeParse({ contacted: "yes" }).success,
+      false,
+    );
+    assert.equal(localLeadContactedSchema.safeParse({}).success, false);
+    assert.equal(
+      localLeadContactedSchema.safeParse({ contacted: true, extra: 1 })
+        .success,
+      false,
+    );
+
+    const unmarked = await updateLocalLeadContactedForUser(
+      userId,
+      created.id,
+      false,
+    );
+    assert.equal(unmarked.contacted, false);
+    assert.equal(unmarked.contactedAt, null);
+    assert.equal((await store.listContactedLocalLeads(userId)).length, 0);
+    assert.equal((await listContactedLocalLeadsForUser(userId)).length, 0);
+
+    await store.updateLocalLeadContacted(userId, created.id, true);
+    await store.deleteLocalLead(userId, created.id);
+    assert.equal((await store.listContactedLocalLeads(userId)).length, 0);
+    await store.deleteWorkspaceData(userId);
+    await store.deleteWorkspaceData(otherUserId);
   });
 
   it("filters Google results, saves them, and dedupes repeat searches", async () => {

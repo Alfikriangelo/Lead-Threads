@@ -162,15 +162,15 @@ Product pages (all require a signed-in session except auth pages):
 | `/search` | Goal search, optional topic keywords, source queries, filters, results, recent search history, manual import |
 | `/history` | Full search history with pagination and per-entry delete |
 | `/automation` | Hourly automation status, latest run, Run now, auto-sent post insights (hourly vs manual-run filter, post/reply details, lead links), and paginated run history with timestamps and links to matching search results |
-| `/leads` | Saved lead list with filters, source filter, and pagination |
+| `/leads` | Saved Threads lead list with filters, source filter, and pagination, plus a separate Local business leads group for contacted local leads |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
-| `/local-leads` | Google Maps local business discovery, website filters, saved lead details, and Leaflet map |
+| `/local-leads` | Google Maps local business discovery, website and contact-status filters, saved lead details with contacted/uncontacted toggle, and Leaflet map |
 | `/settings` | Profile, data sources, hourly automation, AI status, privacy and deletion, session |
 
 API routes (all JSON routes use the response envelope above):
 
 - `POST /api/search`
-- `GET /api/local-leads`, `POST /api/local-leads/search`, `DELETE /api/local-leads/[id]`
+- `GET /api/local-leads`, `POST /api/local-leads/search`, `PATCH/DELETE /api/local-leads/[id]`
 - `GET /api/search-history`, `GET /api/search-history/[id]`, `DELETE /api/search-history/[id]`
 - `POST /api/search-history/[id]/analyze` (requeue failed or stale post analyses for retry)
 - `POST /api/search-history/[id]/process` (bounded, lease-based analysis batch)
@@ -338,6 +338,8 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261227000003_local_business_leads.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261227000004_local_lead_search_areas.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261228000001_local_lead_contacted.sql
    ```
 
    The first migration creates `profiles`, `connected_accounts`,
@@ -386,8 +388,11 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    adds Threads Community ids to posts and schedules. The eighteenth migration
    adds `local_business_leads` with owner-scoped RLS, a unique
    `(user_id, place_id)` constraint for search upserts, and an updated-at
-   trigger. Preserve all migrations; do not replace them. Existing deployments
-   must apply the third through eighteenth migrations before using search
+   trigger. The nineteenth migration adds `contacted` and `contacted_at` to
+   `local_business_leads` so contacted local businesses can appear in their
+   own group on the Leads page without entering Threads reply automation.
+   Preserve all migrations; do not replace them. Existing deployments
+   must apply the third through nineteenth migrations before using search
    history details, per-post analysis states, goal filtering, reply send
    tracking, cross-search result deduplication, feedback learning, hourly
    automation, Automation run history, auto-sent post insights, and Local

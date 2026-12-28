@@ -482,6 +482,9 @@ function mapLocalLead(row: Row): LocalBusinessLeadRecord {
     confidence: isLocalLeadConfidence(row.confidence)
       ? row.confidence
       : "low",
+    contacted: row.contacted === true,
+    contactedAt:
+      row.contacted === true ? asNullableString(row.contacted_at) : null,
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at) || asString(row.created_at),
   };
@@ -1159,6 +1162,41 @@ export class SupabaseStore implements DataStore {
       .limit(500);
     if (error) fail("Could not load local business leads", error);
     return asRows(data).map(mapLocalLead);
+  }
+
+  async listContactedLocalLeads(
+    userId: string,
+  ): Promise<LocalBusinessLeadRecord[]> {
+    const { data, error } = await this.supabase
+      .from("local_business_leads")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("contacted", true)
+      .order("contacted_at", { ascending: false })
+      .order("updated_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(500);
+    if (error) fail("Could not load contacted local business leads", error);
+    return asRows(data).map(mapLocalLead);
+  }
+
+  async updateLocalLeadContacted(
+    userId: string,
+    leadId: string,
+    contacted: boolean,
+  ): Promise<LocalBusinessLeadRecord | null> {
+    const { data, error } = await this.supabase
+      .from("local_business_leads")
+      .update({
+        contacted,
+        contacted_at: contacted ? new Date().toISOString() : null,
+      })
+      .eq("id", leadId)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+    if (error) fail("Could not update local business lead", error);
+    return data ? mapLocalLead(asRow(data)) : null;
   }
 
   async deleteLocalLead(userId: string, leadId: string): Promise<boolean> {

@@ -383,6 +383,15 @@ export interface DataStore {
     inputs: LocalLeadUpsertInput[],
   ): Promise<LocalBusinessLeadRecord[]>;
   listLocalLeads(userId: string): Promise<LocalBusinessLeadRecord[]>;
+  /** Contacted local leads shown in their own Leads page group. */
+  listContactedLocalLeads(
+    userId: string,
+  ): Promise<LocalBusinessLeadRecord[]>;
+  updateLocalLeadContacted(
+    userId: string,
+    leadId: string,
+    contacted: boolean,
+  ): Promise<LocalBusinessLeadRecord | null>;
   deleteLocalLead(userId: string, leadId: string): Promise<boolean>;
   /** Map areas already fetched from Google Places for this owner. */
   listLocalLeadSearchAreas(

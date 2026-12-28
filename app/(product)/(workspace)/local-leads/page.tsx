@@ -25,8 +25,9 @@ export default async function LocalLeadsPage() {
           Find local businesses such as coffee shops, salons, or clinics on
           Google Maps. Filter for places without a real website, then review
           their phone, address, rating, coordinates, and Google Maps link on
-          the map. These local leads stay separate from Threads leads and
-          never enter reply automation.
+          the map. Mark a saved business as contacted to add it to the Local
+          business leads group on the Leads page; local leads stay separate
+          from Threads leads and never enter Threads reply automation.
         </p>
       </header>
 

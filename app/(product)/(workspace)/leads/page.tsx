@@ -7,10 +7,16 @@ import {
   StatusBadge,
   TestDataBadge,
 } from "@/components/app/Badges";
-import { IconArrowRight, IconTarget } from "@/components/app/icons";
 import {
+  IconArrowRight,
+  IconExternal,
+  IconTarget,
+} from "@/components/app/icons";
+import {
+  badgeBase,
   buttonPrimary,
   buttonSecondary,
+  buttonSmall,
   cardClass,
   cardPad,
   emptyStateClass,
@@ -26,10 +32,12 @@ import {
   DATA_SOURCE_LABELS,
   LEAD_CATEGORIES,
   LEAD_STATUSES,
+  LOCAL_WEBSITE_STATUS_LABELS,
   PRIORITIES,
 } from "@/lib/domain";
 import { formatDate, truncate } from "@/lib/format";
 import { listLeadsForUser } from "@/lib/services/leads";
+import { listContactedLocalLeadsForUser } from "@/lib/services/local-leads";
 import { getStore } from "@/lib/store";
 import {
   leadListQueryFromParams,
@@ -66,11 +74,14 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     query.q || query.status || query.priority || query.category || query.source,
   );
 
-  const [allLeads, result] = await Promise.all([
+  const [allLeads, result, contactedLocalLeads] = await Promise.all([
     store.listLeads(user.id),
     listLeadsForUser(user.id, query),
+    listContactedLocalLeadsForUser(user.id),
   ]);
   const leads = result.items;
+  const hasAnyLeads =
+    allLeads.length > 0 || contactedLocalLeads.length > 0;
   const start = result.total === 0 ? 0 : (result.page - 1) * result.limit + 1;
   const end = Math.min(result.total, (result.page - 1) * result.limit + leads.length);
 
@@ -93,9 +104,10 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
           <p className={eyebrowClass}>Lead management</p>
           <h1 className={`mt-2 ${pageTitleClass}`}>Leads</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-            Every lead you saved, with its AI category, priority, pipeline
-            status, and notes. Open a lead to update status, write notes, and
-            draft a reply.
+            Threads leads with their AI category, priority, pipeline status,
+            and notes, plus contacted local businesses grouped separately.
+            Open a Threads lead to update status, write notes, and draft a
+            reply.
           </p>
         </div>
         <Link href="/search" className={`${buttonPrimary} shrink-0`}>
@@ -104,7 +116,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
         </Link>
       </header>
 
-      {allLeads.length === 0 ? (
+      {!hasAnyLeads ? (
         <section className={`${emptyStateClass} mt-6`} aria-labelledby="leads-empty-title">
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
             <IconTarget className="h-5 w-5" />
@@ -129,8 +141,168 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
         </section>
       ) : (
         <>
+          {contactedLocalLeads.length > 0 ? (
+            <section
+              className="mt-6"
+              aria-labelledby="local-business-leads-title"
+            >
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <h2
+                    id="local-business-leads-title"
+                    className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
+                  >
+                    Local business leads
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-body">
+                    Local businesses you marked as contacted in Local Leads.
+                    They stay in a separate group from Threads leads and never
+                    enter Threads reply automation.
+                  </p>
+                </div>
+                <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
+                  {contactedLocalLeads.length} contacted
+                </span>
+              </div>
+              <ul className="mt-4 space-y-3.5">
+                {contactedLocalLeads.map((lead) => {
+                  const phoneHref = lead.phone
+                    ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+                    : null;
+                  return (
+                    <li key={`local-${lead.id}`}>
+                      <article className={`${cardClass} p-4 sm:p-5`}>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="break-all text-sm font-semibold text-ink">
+                            {lead.name}
+                          </span>
+                          <StatusBadge status="Contacted" />
+                          <span
+                            className={`${badgeBase} border-accent-line bg-accent-soft text-accent-dark`}
+                          >
+                            Local business
+                          </span>
+                          <span className="text-xs text-muted lg:ml-auto">
+                            Contacted {formatDate(lead.contactedAt)}
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <span
+                            className={`${badgeBase} ${
+                              lead.websiteStatus === "NO_WEBSITE"
+                                ? "border-accent-line bg-accent-soft text-accent-dark"
+                                : lead.websiteStatus === "SOCIAL_ONLY"
+                                  ? "border-[#f0d49b] bg-warning-soft text-warning"
+                                  : "border-line bg-paper text-muted"
+                            }`}
+                          >
+                            {LOCAL_WEBSITE_STATUS_LABELS[lead.websiteStatus]}
+                          </span>
+                          {lead.category ? (
+                            <span className="text-xs text-muted">
+                              {lead.category}
+                            </span>
+                          ) : null}
+                          {lead.rating !== null ? (
+                            <span className="text-xs text-muted">
+                              {lead.rating.toFixed(1)} / 5
+                              {lead.reviewCount !== null
+                                ? ` (${lead.reviewCount} reviews)`
+                                : ""}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {lead.address ? (
+                          <p className="mt-3 break-words text-sm leading-relaxed text-body">
+                            {lead.address}
+                          </p>
+                        ) : null}
+
+                        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                          <span>
+                            Phone:{" "}
+                            {phoneHref && lead.phone ? (
+                              <a
+                                href={phoneHref}
+                                className="font-medium text-accent underline-offset-2 hover:underline"
+                              >
+                                {lead.phone}
+                              </a>
+                            ) : (
+                              "No public phone"
+                            )}
+                          </span>
+                          {lead.googleMapsUrl ? (
+                            <a
+                              href={lead.googleMapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-accent underline-offset-2 hover:underline"
+                            >
+                              Google Maps
+                              <IconExternal className="h-3.5 w-3.5" />
+                            </a>
+                          ) : null}
+                        </p>
+
+                        <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                          <Link href="/local-leads" className={buttonSmall}>
+                            Open Local Leads
+                            <IconArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                        </div>
+                      </article>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
+
+          <div className="mt-6 flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
+                Threads leads
+              </h2>
+              <p className="mt-1 max-w-2xl text-sm leading-relaxed text-body">
+                Leads saved from Threads search, manual imports, and sample
+                data.
+              </p>
+            </div>
+            <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
+              {allLeads.length} saved
+            </span>
+          </div>
+
+          {allLeads.length === 0 ? (
+            <section
+              className={`${emptyStateClass} mt-4`}
+              aria-labelledby="threads-leads-empty-title"
+            >
+              <div>
+                <h2
+                  id="threads-leads-empty-title"
+                  className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
+                >
+                  No Threads leads saved yet
+                </h2>
+                <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
+                  Search for posts that describe a website, store, or web app
+                  need, then choose Save as lead on the results you want to
+                  pursue. Local business leads stay in their own group above.
+                </p>
+              </div>
+              <Link href="/search" className={buttonSecondary}>
+                Go to Search
+                <IconArrowRight className="h-4 w-4" />
+              </Link>
+            </section>
+          ) : (
+            <>
           <section
-            className={`${cardClass} ${cardPad} mt-6`}
+            className={`${cardClass} ${cardPad} mt-4`}
             aria-labelledby="lead-filters-title"
           >
             <h2 id="lead-filters-title" className="font-display text-[1.0625rem] font-medium tracking-[-0.015em] text-ink">
@@ -350,6 +522,8 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                   )}
                 </nav>
               ) : null}
+            </>
+          )}
             </>
           )}
         </>

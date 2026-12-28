@@ -1021,6 +1021,8 @@ export class DemoStore implements DataStore {
           ...input,
           id: randomUUID(),
           userId,
+          contacted: false,
+          contactedAt: null,
           createdAt: timestamp,
           updatedAt: timestamp,
         };
@@ -1043,6 +1045,40 @@ export class DemoStore implements DataStore {
         )
         .map((item) => ({ ...item })),
     );
+  }
+
+  async listContactedLocalLeads(
+    userId: string,
+  ): Promise<LocalBusinessLeadRecord[]> {
+    return withDemoDb((db) =>
+      db.localLeads
+        .filter((item) => item.userId === userId && item.contacted)
+        .sort(
+          (a, b) =>
+            (b.contactedAt ?? b.updatedAt).localeCompare(
+              a.contactedAt ?? a.updatedAt,
+            ) || b.id.localeCompare(a.id),
+        )
+        .map((item) => ({ ...item })),
+    );
+  }
+
+  async updateLocalLeadContacted(
+    userId: string,
+    leadId: string,
+    contacted: boolean,
+  ): Promise<LocalBusinessLeadRecord | null> {
+    return withDemoDb((db) => {
+      const lead = db.localLeads.find(
+        (item) => item.id === leadId && item.userId === userId,
+      );
+      if (!lead) return null;
+      const timestamp = now();
+      lead.contacted = contacted;
+      lead.contactedAt = contacted ? timestamp : null;
+      lead.updatedAt = timestamp;
+      return { ...lead };
+    });
   }
 
   async deleteLocalLead(userId: string, leadId: string): Promise<boolean> {

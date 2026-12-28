@@ -233,6 +233,30 @@ export async function listLocalLeadsForUser(
   return store.listLocalLeads(userId);
 }
 
+export async function listContactedLocalLeadsForUser(
+  userId: string,
+): Promise<LocalBusinessLeadRecord[]> {
+  const store = await getStore();
+  return store.listContactedLocalLeads(userId);
+}
+
+export async function updateLocalLeadContactedForUser(
+  userId: string,
+  leadId: string,
+  contacted: boolean,
+): Promise<LocalBusinessLeadRecord> {
+  const store = await getStore();
+  const updated = await store.updateLocalLeadContacted(
+    userId,
+    leadId,
+    contacted,
+  );
+  if (!updated) {
+    throw new ApiError("NOT_FOUND", "Local lead not found.", 404);
+  }
+  return updated;
+}
+
 export async function deleteLocalLeadForUser(
   userId: string,
   leadId: string,

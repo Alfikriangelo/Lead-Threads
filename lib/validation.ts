@@ -482,6 +482,17 @@ export const localLeadSearchSchema = z
 
 export type LocalLeadSearchInput = z.output<typeof localLeadSearchSchema>;
 
+/** Marks a saved local business lead as contacted or not contacted. */
+export const localLeadContactedSchema = z
+  .object({
+    contacted: z.boolean(),
+  })
+  .strict();
+
+export type LocalLeadContactedInput = z.output<
+  typeof localLeadContactedSchema
+>;
+
 export const importSchema = z.object({
   content: z
     .string()

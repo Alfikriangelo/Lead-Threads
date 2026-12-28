@@ -63,6 +63,14 @@ const SAVED_LEADS_PAGE_SIZE = 6;
 
 type SavedListFilter = "all" | LocalWebsiteStatus;
 
+type SavedContactFilter = "all" | "contacted" | "uncontacted";
+
+const SAVED_CONTACT_FILTERS: { value: SavedContactFilter; label: string }[] = [
+  { value: "all", label: "All contacts" },
+  { value: "contacted", label: "Contacted" },
+  { value: "uncontacted", label: "Not contacted" },
+];
+
 type PaginationItem = number | "ellipsis-start" | "ellipsis-end";
 
 const STATUS_AVATAR_CLASSES: Record<LocalWebsiteStatus, string> = {
@@ -226,6 +234,7 @@ export default function LocalLeadsExplorer({
   const [pending, setPending] = useState(false);
   const [areaPending, setAreaPending] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [contactPendingId, setContactPendingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -236,6 +245,8 @@ export default function LocalLeadsExplorer({
   const [focusKey, setFocusKey] = useState(0);
   const [areaStatus, setAreaStatus] = useState<AreaStatus | null>(null);
   const [listFilter, setListFilter] = useState<SavedListFilter>("all");
+  const [contactFilter, setContactFilter] =
+    useState<SavedContactFilter>("all");
   const [listQuery, setListQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const listSectionRef = useRef<HTMLElement | null>(null);
@@ -460,6 +471,35 @@ export default function LocalLeadsExplorer({
     );
   }
 
+  async function onToggleContacted(lead: LocalBusinessLeadRecord) {
+    if (contactPendingId || deletingId) return;
+    setError(null);
+    setNotice(null);
+    const nextContacted = !lead.contacted;
+    setContactPendingId(lead.id);
+    const result = await apiRequest<{ lead: LocalBusinessLeadRecord }>(
+      `/api/local-leads/${lead.id}`,
+      {
+        method: "PATCH",
+        json: { contacted: nextContacted },
+      },
+    );
+    setContactPendingId(null);
+    if (!result.ok) {
+      setError(result.error.message);
+      return;
+    }
+    const updated = result.data.lead;
+    setLeads((current) =>
+      current.map((item) => (item.id === updated.id ? updated : item)),
+    );
+    setNotice(
+      nextContacted
+        ? `${updated.name} marked as contacted. It now appears in the Local business leads group on the Leads page.`
+        : `${updated.name} marked as not contacted and removed from the Leads local group.`,
+    );
+  }
+
   async function onDelete(lead: LocalBusinessLeadRecord) {
     if (deletingId || areaPending) return;
     const confirmed = window.confirm(
@@ -498,11 +538,21 @@ export default function LocalLeadsExplorer({
     },
     { all: 0, NO_WEBSITE: 0, SOCIAL_ONLY: 0, HAS_WEBSITE: 0 },
   );
+  const contactCounts = leads.reduce<Record<SavedContactFilter, number>>(
+    (counts, lead) => {
+      counts.all += 1;
+      counts[lead.contacted ? "contacted" : "uncontacted"] += 1;
+      return counts;
+    },
+    { all: 0, contacted: 0, uncontacted: 0 },
+  );
   const normalizedListQuery = listQuery.trim().toLowerCase();
   const filteredLeads = leads.filter((lead) => {
     if (listFilter !== "all" && lead.websiteStatus !== listFilter) {
       return false;
     }
+    if (contactFilter === "contacted" && !lead.contacted) return false;
+    if (contactFilter === "uncontacted" && lead.contacted) return false;
     if (!normalizedListQuery) return true;
     return [lead.name, lead.category ?? "", lead.address ?? "", lead.phone ?? ""]
       .join(" ")
@@ -519,7 +569,10 @@ export default function LocalLeadsExplorer({
     pageStart,
     pageStart + SAVED_LEADS_PAGE_SIZE,
   );
-  const hasListFilters = listFilter !== "all" || normalizedListQuery.length > 0;
+  const hasListFilters =
+    listFilter !== "all" ||
+    contactFilter !== "all" ||
+    normalizedListQuery.length > 0;
 
   function goToPage(page: number) {
     const nextPage = Math.min(Math.max(1, page), totalPages);
@@ -532,6 +585,7 @@ export default function LocalLeadsExplorer({
 
   function clearListFilters() {
     setListFilter("all");
+    setContactFilter("all");
     setListQuery("");
     setCurrentPage(1);
   }
@@ -819,6 +873,40 @@ export default function LocalLeadsExplorer({
                     );
                   })}
                 </div>
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  role="group"
+                  aria-label="Filter saved leads by contact status"
+                >
+                  {SAVED_CONTACT_FILTERS.map((option) => {
+                    const active = contactFilter === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => {
+                          setContactFilter(option.value);
+                          setCurrentPage(1);
+                        }}
+                        aria-pressed={active}
+                        className={`${buttonBase} h-8 border px-3 text-xs ${
+                          active
+                            ? "border-accent bg-accent text-white"
+                            : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
+                        }`}
+                      >
+                        {option.label}
+                        <span
+                          className={`font-mono text-[0.6875rem] ${
+                            active ? "text-white/80" : "text-muted"
+                          }`}
+                        >
+                          {contactCounts[option.value]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="saved-leads-filter" className="sr-only">
                     Filter saved leads by name, category, address, or phone
@@ -981,6 +1069,18 @@ export default function LocalLeadsExplorer({
                           </div>
 
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`${badgeBase} ${
+                                lead.contacted
+                                  ? "border-[#bfe3d2] bg-positive-soft text-positive"
+                                  : "border-line bg-paper text-muted"
+                              }`}
+                            >
+                              {lead.contacted ? (
+                                <IconCheck className="h-3.5 w-3.5" />
+                              ) : null}
+                              {lead.contacted ? "Contacted" : "Not contacted"}
+                            </span>
                             <ConfidenceBadge confidence={lead.confidence} />
                             {isMatched ? (
                               <span
@@ -1082,6 +1182,27 @@ export default function LocalLeadsExplorer({
                                 Call
                               </a>
                             ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void onToggleContacted(lead)}
+                              disabled={
+                                contactPendingId === lead.id ||
+                                deletingId === lead.id
+                              }
+                              aria-pressed={lead.contacted}
+                              className={`${buttonSmall} ${
+                                lead.contacted
+                                  ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
+                                  : ""
+                              }`}
+                            >
+                              <IconCheck className="h-3.5 w-3.5" />
+                              {contactPendingId === lead.id
+                                ? "Saving..."
+                                : lead.contacted
+                                  ? "Mark not contacted"
+                                  : "Mark contacted"}
+                            </button>
                             <button
                               type="button"
                               onClick={() => void onDelete(lead)}

@@ -457,6 +457,9 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
         confidence: isLocalLeadConfidence(item.confidence)
           ? item.confidence
           : "low",
+        contacted: item.contacted === true,
+        contactedAt:
+          item.contacted === true ? nullable(item.contactedAt) : null,
         createdAt: text(item.createdAt),
         updatedAt: text(item.updatedAt) || text(item.createdAt),
       };

@@ -633,7 +633,8 @@ export type LeadDetail = LeadListItem & {
 /**
  * Local business discovery leads come from Google Places and live in their own
  * table. They never enter Threads post/reply automation because they have no
- * Threads post to reply to.
+ * Threads post to reply to. Contacted local leads appear in a separate group on
+ * the Leads page, apart from Threads leads.
  */
 export const LOCAL_WEBSITE_STATUSES = [
   "NO_WEBSITE",
@@ -737,6 +738,8 @@ export type LocalLeadUpsertInput = {
 export type LocalBusinessLeadRecord = LocalLeadUpsertInput & {
   id: string;
   userId: string;
+  contacted: boolean;
+  contactedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
