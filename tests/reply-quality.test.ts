@@ -9,6 +9,7 @@ import {
   computeReplyQualityMetrics,
   getReplyQualityMetricsForUser,
   getReplyQualityPromptContextForUser,
+  hasReplyQualityFeedbackSince,
 } from "@/lib/services/reply-quality";
 import type { DataStore } from "@/lib/store/types";
 import { replyOutcomeSchema } from "@/lib/validation";
@@ -290,10 +291,57 @@ describe("reply quality prompt context", () => {
         "Most common rejection reasons: Too generic (5); Off topic / not relevant (4); Too salesy or pushy (3); Wrong language (2).",
       ),
     );
+    assert.ok(
+      context.includes(
+        "How to avoid them: name the exact features or needs stated in the post instead of a generic pitch; only pitch when the post is a genuine request this service can solve",
+      ),
+    );
     // Only the top four reasons are echoed into the prompt.
     assert.equal(context.includes("Incorrect details about the post"), false);
     assert.equal(context.includes("Other ("), false);
     assert.equal(context.includes("Recent rejection notes:"), false);
+  });
+
+  it("detects evaluated feedback newer than a saved draft", () => {
+    const draftCreatedAt = "2026-12-27T06:10:35.000Z";
+    assert.equal(
+      hasReplyQualityFeedbackSince(
+        [
+          outcome({
+            evaluation: "pending",
+            updatedAt: "2026-12-28T02:10:00.000Z",
+          }),
+        ],
+        draftCreatedAt,
+      ),
+      false,
+    );
+    assert.equal(
+      hasReplyQualityFeedbackSince(
+        [
+          outcome({
+            evaluation: "good",
+            updatedAt: "2026-12-27T06:09:00.000Z",
+          }),
+        ],
+        draftCreatedAt,
+      ),
+      false,
+    );
+    assert.equal(
+      hasReplyQualityFeedbackSince(
+        [
+          outcome({
+            evaluation: "bad",
+            rejectionReason: "off_topic",
+            createdAt: "2026-12-27T06:00:00.000Z",
+            updatedAt: "2026-12-28T02:10:00.000Z",
+          }),
+        ],
+        draftCreatedAt,
+      ),
+      true,
+    );
   });
 
   it("sanitizes, dedupes, truncates, and caps rejection notes inside untrusted markers", () => {

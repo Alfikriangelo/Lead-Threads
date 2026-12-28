@@ -952,6 +952,63 @@ describe("manual retry auto-reply service", () => {
     assert.equal(errors[0].metadata.permanent, false);
   });
 
+  it("regenerates an unsent draft when reply quality feedback is newer than the draft", async () => {
+    const store = new DemoStore();
+    const seeded = await seedLead(store);
+    assert.ok(seeded.reply);
+    await store.updateReply(
+      seeded.userId,
+      seeded.reply.id,
+      "STALE DRAFT written before the latest feedback.",
+    );
+    const other = await seedLead(store, {
+      userId: seeded.userId,
+      withSchedule: false,
+      withHistory: false,
+      withConnection: false,
+    });
+    assert.ok(other.reply);
+    await store.upsertReplyOutcome({
+      userId: seeded.userId,
+      replyId: other.reply.id,
+      leadId: other.lead.id,
+      sentAt: new Date().toISOString(),
+      evaluation: "bad",
+      rejectionReason: "off_topic",
+      rejectionNotes: "Only pitch when the post is a genuine buyer request.",
+    });
+    const { calls } = installPublishFetch();
+    const detail = await store.getLeadDetail(seeded.userId, seeded.lead.id);
+    assert.ok(detail);
+
+    const outcome = await sendAutomatedReplyForScheduledItem({
+      store,
+      userId: seeded.userId,
+      history: seeded.history!,
+      item: {
+        post: detail.post,
+        analysis: detail.analysis,
+        leadId: detail.id,
+      },
+      schedule: seeded.schedule,
+      trigger: "hourly",
+      now: () => seeded.now,
+      deadlineAt: seeded.now.getTime() + 30_000,
+    });
+    assert.equal(outcome.kind, "sent");
+    assert.ok(calls.length >= 2);
+
+    const after = await store.getLeadDetail(seeded.userId, seeded.lead.id);
+    assert.ok(after);
+    const sent = after.replies.find((reply) => Boolean(reply.sentAt));
+    assert.ok(sent);
+    assert.equal(
+      sent.generatedContent.includes("STALE DRAFT written before"),
+      false,
+    );
+    assert.equal(after.replies.length, 2);
+  });
+
   it("raises a recurring auto-reply alert after three recent errors and resolves it on a clean send", async () => {
     const store = new DemoStore();
     const userId = `recurring-${randomUUID()}`;

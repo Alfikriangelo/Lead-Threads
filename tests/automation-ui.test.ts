@@ -192,7 +192,7 @@ describe("automation monitoring UI contract", () => {
     );
     assert.match(
       src,
-      /import \{ isRetryableAutomationJob \} from "@\/lib\/automation-jobs"/,
+      /import \{\s*isRetryableAutomationJob,\s*prioritizeAutomationJobsForDisplay,\s*\} from "@\/lib\/automation-jobs"/,
     );
     assert.match(src, /getWorkspaceHealthForUser\(user\.id, \{ store \}\)\.catch\(\(\) => null\)/);
     assert.match(src, /\.listSearchHistory\(user\.id, 100, 0\)/);
@@ -203,6 +203,22 @@ describe("automation monitoring UI contract", () => {
     assert.match(src, /\.countAutomationEvents\(user\.id, eventFilterOptions\)/);
     assert.match(src, /\.listAutomationAlerts\(user\.id, \{ limit: 20 \}\)/);
     assert.match(src, /\.listAutomationJobs\(user\.id, \{ limit: 50 \}\)/);
+    assert.match(
+      src,
+      /store\.listAutomationJobs\(user\.id, \{\s*status: "dead_letter",\s*limit: 200,?\s*\}\)/,
+    );
+    assert.match(
+      src,
+      /store\.listAutomationJobs\(user\.id, \{ status: "pending", limit: 200 \}\)/,
+    );
+    assert.match(
+      src,
+      /store\.listAutomationJobs\(user\.id, \{ status: "running", limit: 200 \}\)/,
+    );
+    assert.match(
+      src,
+      /const automationJobsForDisplay = prioritizeAutomationJobsForDisplay\(\s*\[\.\.\.automationJobs, \.\.\.retryableAutomationJobs\],\s*\{ nowMs: now\.getTime\(\), limit: 12 \},\s*\)/,
+    );
     assert.match(src, /\.listReplyOutcomes\(user\.id, \{ limit: 200 \}\)/);
     assert.match(src, /\.countAutomationJobs\(user\.id, "pending"\)/);
     assert.match(src, /\.countAutomationJobs\(user\.id, "running"\)/);
@@ -258,7 +274,7 @@ describe("automation monitoring UI contract", () => {
 
     // Durable jobs with retry for dead-lettered or stuck analysis/discovery work
     assert.match(src, /Durable job queue/);
-    assert.match(src, /automationJobs\.slice\(0, 12\)\.map\(\(job\) =>/);
+    assert.match(src, /automationJobsForDisplay\.map\(\(job\) =>/);
     assert.match(src, /\{JOB_TYPE_LABELS\[job\.type\]\}/);
     assert.match(src, /\{JOB_STATUS_LABELS\[job\.status\]\}/);
     assert.match(src, /Attempt \{job\.attempts\}\/\{job\.maxAttempts\}/);

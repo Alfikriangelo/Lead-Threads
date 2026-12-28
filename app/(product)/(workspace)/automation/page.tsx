@@ -7,7 +7,10 @@ import {
 } from "@/components/app/Badges";
 import AutomationJobRetryButton from "@/components/app/AutomationJobRetryButton";
 import RunScheduleButton from "@/components/app/RunScheduleButton";
-import { isRetryableAutomationJob } from "@/lib/automation-jobs";
+import {
+  isRetryableAutomationJob,
+  prioritizeAutomationJobsForDisplay,
+} from "@/lib/automation-jobs";
 import {
   IconAlert,
   IconArrowRight,
@@ -392,6 +395,7 @@ export default async function AutomationPage({
   };
   const sentLimit = 10;
   const sentOffset = (sentPage - 1) * sentLimit;
+  const now = new Date();
 
   const [
     schedule,
@@ -407,6 +411,7 @@ export default async function AutomationPage({
     filteredEventTotal,
     activeAlerts,
     automationJobs,
+    retryableAutomationJobs,
     pendingJobs,
     runningJobs,
     deadLetterJobs,
@@ -439,6 +444,16 @@ export default async function AutomationPage({
     store
       .listAutomationJobs(user.id, { limit: 50 })
       .catch(() => []),
+    Promise.all([
+      store.listAutomationJobs(user.id, {
+        status: "dead_letter",
+        limit: 200,
+      }),
+      store.listAutomationJobs(user.id, { status: "pending", limit: 200 }),
+      store.listAutomationJobs(user.id, { status: "running", limit: 200 }),
+    ])
+      .then((groups) => groups.flat())
+      .catch(() => []),
     store.countAutomationJobs(user.id, "pending").catch(() => 0),
     store.countAutomationJobs(user.id, "running").catch(() => 0),
     store.countAutomationJobs(user.id, "dead_letter").catch(() => 0),
@@ -446,6 +461,10 @@ export default async function AutomationPage({
       .listReplyOutcomes(user.id, { limit: 200 })
       .catch(() => []),
   ]);
+  const automationJobsForDisplay = prioritizeAutomationJobsForDisplay(
+    [...automationJobs, ...retryableAutomationJobs],
+    { nowMs: now.getTime(), limit: 12 },
+  );
   const replyQuality = computeReplyQualityMetrics(replyOutcomes);
   const hasMore = offset + runs.length < totalRuns;
   const totalPages = Math.max(1, Math.ceil(totalRuns / limit));
@@ -523,7 +542,6 @@ export default async function AutomationPage({
     { value: "manual", label: "Manual Run now", count: manualSentTotal },
   ];
 
-  const now = new Date();
   const upcomingRun = nextScheduledRun(now);
   const lastRunMs = schedule?.lastRunAt ? Date.parse(schedule.lastRunAt) : NaN;
   const updatedMs = schedule ? Date.parse(schedule.updatedAt) : NaN;
@@ -958,7 +976,7 @@ export default async function AutomationPage({
           </p>
         ) : (
           <ul className="mt-4 divide-y divide-line">
-            {automationJobs.slice(0, 12).map((job) => (
+            {automationJobsForDisplay.map((job) => (
               <li
                 key={job.id}
                 className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between"

@@ -20,6 +20,7 @@ import {
   resolveAutomationAlertSafe,
   safeErrorText,
 } from "./automation-observability";
+import { isReplyDraftStaleForFeedback } from "./reply-quality";
 import {
   generateDraftReplyForLead,
   getReplySendReadinessForUser,
@@ -416,13 +417,20 @@ export async function sendAutomatedReplyForScheduledItem(input: {
   };
 
   try {
-    const draft =
-      detail.replies.find((reply) => !reply.sentAt) ??
-      (await generateDraftReplyForLead(userId, lead.id, {
+    let draft = detail.replies.find((reply) => !reply.sentAt);
+    if (
+      draft &&
+      (await isReplyDraftStaleForFeedback(store, userId, draft.createdAt))
+    ) {
+      draft = undefined;
+    }
+    if (!draft) {
+      draft = await generateDraftReplyForLead(userId, lead.id, {
         store,
         now,
         deadlineAt,
-      }));
+      });
+    }
     if (now().getTime() >= deadlineAt) {
       await releaseReplyClaim();
       await retryReplyJob();

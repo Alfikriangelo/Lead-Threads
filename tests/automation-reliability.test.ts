@@ -4,7 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { AutomationMetadata } from "@/lib/domain";
-import { isRetryableAutomationJob } from "@/lib/automation-jobs";
+import {
+  isRetryableAutomationJob,
+  prioritizeAutomationJobsForDisplay,
+} from "@/lib/automation-jobs";
 import {
   sanitizeAutomationMetadata,
   sanitizeAutomationText,
@@ -746,6 +749,78 @@ describe("durable automation jobs", () => {
       ),
       true,
     );
+
+    const displayJobs = [
+      ...Array.from({ length: 20 }, (_, index) => ({
+        id: `done-${index}`,
+        type: "analysis" as const,
+        status: "completed" as const,
+        availableAt: nowIso,
+        leaseExpiresAt: null,
+        updatedAt: nowIso,
+      })),
+      {
+        id: "dead-older",
+        type: "reply" as const,
+        status: "dead_letter" as const,
+        availableAt: oldIso,
+        leaseExpiresAt: null,
+        updatedAt: "2029-12-31T01:00:00.000Z",
+      },
+      {
+        id: "dead-newer",
+        type: "reply" as const,
+        status: "dead_letter" as const,
+        availableAt: oldIso,
+        leaseExpiresAt: null,
+        updatedAt: "2029-12-31T02:00:00.000Z",
+      },
+      {
+        id: "stuck-analysis",
+        type: "analysis" as const,
+        status: "running" as const,
+        availableAt: oldIso,
+        leaseExpiresAt: "2029-12-31T23:59:00.000Z",
+        updatedAt: "2029-12-31T00:30:00.000Z",
+      },
+      {
+        id: "dead-older",
+        type: "reply" as const,
+        status: "dead_letter" as const,
+        availableAt: oldIso,
+        leaseExpiresAt: null,
+        updatedAt: "2029-12-31T01:00:00.000Z",
+      },
+    ];
+    const visible = prioritizeAutomationJobsForDisplay(displayJobs, {
+      nowMs: Date.parse(nowIso),
+      limit: 12,
+    });
+    assert.deepEqual(
+      visible.slice(0, 3).map((job) => job.id),
+      ["dead-newer", "dead-older", "stuck-analysis"],
+    );
+    assert.equal(
+      visible.filter((job) => job.id === "dead-older").length,
+      1,
+    );
+    assert.equal(visible.length, 12);
+    assert.ok(visible.slice(3).every((job) => job.status === "completed"));
+
+    const manyRetryable = Array.from({ length: 14 }, (_, index) => ({
+      id: `dead-${index}`,
+      type: "reply" as const,
+      status: "dead_letter" as const,
+      availableAt: oldIso,
+      leaseExpiresAt: null,
+      updatedAt: oldIso,
+    }));
+    const visibleMany = prioritizeAutomationJobsForDisplay(
+      [...manyRetryable, ...displayJobs.slice(0, 20)],
+      { nowMs: Date.parse(nowIso), limit: 12 },
+    );
+    assert.equal(visibleMany.length, 14);
+    assert.ok(visibleMany.every((job) => job.status === "dead_letter"));
   });
 
   it("immediately dead-letters a job when failAutomationJob is told the error is permanent", async () => {

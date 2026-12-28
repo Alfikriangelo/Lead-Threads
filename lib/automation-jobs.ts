@@ -50,3 +50,40 @@ export function isRetryableAutomationJob(
   if (job.status !== "pending" && job.status !== "running") return false;
   return isOrphanedAutomationJob(job, { nowMs });
 }
+
+/**
+ * Builds the visible durable-job list for the Automation page. Retryable jobs
+ * always come first and are never dropped by the display cap, so an old
+ * dead-lettered job stays visible (and its Retry button reachable) even after
+ * many newer jobs complete. `limit` only caps how many recent non-retryable
+ * jobs are appended after the retryable ones.
+ */
+export function prioritizeAutomationJobsForDisplay<
+  T extends Pick<
+    AutomationJobRecord,
+    "id" | "type" | "status" | "availableAt" | "leaseExpiresAt" | "updatedAt"
+  >,
+>(
+  jobs: readonly T[],
+  options: { nowMs?: number; limit?: number } = {},
+): T[] {
+  const nowMs = options.nowMs ?? Date.now();
+  const limit = Math.max(0, Math.floor(options.limit ?? 12));
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const job of jobs) {
+    if (seen.has(job.id)) continue;
+    seen.add(job.id);
+    unique.push(job);
+  }
+  const retryable = unique
+    .filter((job) => isRetryableAutomationJob(job, nowMs))
+    .sort((a, b) => {
+      const aMs = Date.parse(a.updatedAt);
+      const bMs = Date.parse(b.updatedAt);
+      return (Number.isFinite(bMs) ? bMs : 0) - (Number.isFinite(aMs) ? aMs : 0);
+    });
+  const recent = unique.filter((job) => !isRetryableAutomationJob(job, nowMs));
+  const remainingSlots = Math.max(0, limit - retryable.length);
+  return [...retryable, ...recent.slice(0, remainingSlots)];
+}

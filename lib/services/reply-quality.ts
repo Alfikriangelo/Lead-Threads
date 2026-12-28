@@ -130,6 +130,52 @@ const MAX_PROMPT_NOTES = 4;
 const MAX_PROMPT_NOTE_CHARS = 180;
 const MAX_PROMPT_REASONS = 4;
 
+const REJECTION_REASON_PROMPT_GUIDANCE: Record<ReplyRejectionReason, string> = {
+  off_topic:
+    "only pitch when the post is a genuine request this service can solve, and answer the post's actual need",
+  too_generic:
+    "name the exact features or needs stated in the post instead of a generic pitch",
+  too_salesy: "keep the tone conversational and helpful, not pushy",
+  wrong_language: "write in the post's language",
+  wrong_details: "use only details stated in the post and never invent facts",
+  other: "follow the rejection notes closely",
+};
+
+/**
+ * True when any evaluated reply outcome was recorded or changed after the
+ * draft was generated, meaning the prompt guidance derived from reply
+ * feedback has changed since that draft was written.
+ */
+export function hasReplyQualityFeedbackSince(
+  outcomes: readonly ReplyOutcomeRecord[],
+  draftCreatedAt: string,
+): boolean {
+  const draftMs = Date.parse(draftCreatedAt);
+  if (!Number.isFinite(draftMs)) return true;
+  return outcomes.some((outcome) => {
+    if (outcome.evaluation === "pending") return false;
+    const feedbackMs = Date.parse(outcome.updatedAt || outcome.createdAt);
+    return Number.isFinite(feedbackMs) && feedbackMs > draftMs;
+  });
+}
+
+/**
+ * Reuses a saved draft only while no evaluated feedback is newer than it.
+ * Otherwise the draft would be sent with stale reply guidance that predates
+ * the user's latest corrections.
+ */
+export async function isReplyDraftStaleForFeedback(
+  store: DataStore,
+  userId: string,
+  draftCreatedAt: string,
+): Promise<boolean> {
+  const outcomes = await store
+    .listReplyOutcomes(userId, { limit: 200 })
+    .catch(() => null);
+  if (!outcomes) return false;
+  return hasReplyQualityFeedbackSince(outcomes, draftCreatedAt);
+}
+
 /**
  * Builds compact, untrusted prompt guidance from real sent-reply outcomes so
  * future drafts avoid known rejection patterns. Returns null until at least
@@ -146,11 +192,16 @@ export function buildReplyQualityPromptContext(
     "[REPLY_FEEDBACK_START]",
     `Evaluated sent replies: ${metrics.evaluated} (${metrics.good} good, ${metrics.bad} rejected).`,
   ];
-  if (metrics.topRejectionReasons.length > 0) {
+  const topReasons = metrics.topRejectionReasons.slice(0, MAX_PROMPT_REASONS);
+  if (topReasons.length > 0) {
     lines.push(
-      `Most common rejection reasons: ${metrics.topRejectionReasons
-        .slice(0, MAX_PROMPT_REASONS)
+      `Most common rejection reasons: ${topReasons
         .map((item) => `${item.label} (${item.count})`)
+        .join("; ")}.`,
+    );
+    lines.push(
+      `How to avoid them: ${topReasons
+        .map((item) => REJECTION_REASON_PROMPT_GUIDANCE[item.reason])
         .join("; ")}.`,
     );
   }
