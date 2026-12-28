@@ -954,7 +954,7 @@ environment-dependent and require credentials and the latest migrations.
   collapsible mobile table of contents, visible focus styles, and print styles.
 - Product pages have a skip link, semantic landmarks, labeled form controls,
   visible focus styles, live status/alert regions, and a responsive sidebar that
-  becomes mobile top and bottom navigation.
+  becomes a mobile top bar with a slide-out navigation menu.
 
 ## Pre-publication checklist
 

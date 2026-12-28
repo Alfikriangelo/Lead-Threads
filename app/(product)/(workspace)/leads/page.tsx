@@ -283,7 +283,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                           </span>
                           <StatusBadge status={lead.status} />
                           <PriorityBadge priority={analysis.priority} />
-                          <span className="ml-auto inline-flex items-center rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark">
+                          <span className="inline-flex items-center rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark lg:ml-auto">
                             Score {analysis.score}/100
                           </span>
                         </div>

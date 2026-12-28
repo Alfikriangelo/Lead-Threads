@@ -1122,7 +1122,7 @@ export default async function AutomationPage({
                   </span>
                   <time
                     dateTime={event.createdAt}
-                    className="ml-auto text-[0.6875rem] text-muted"
+                    className="w-full text-[0.6875rem] text-muted sm:ml-auto sm:w-auto"
                   >
                     {formatDateTime(event.createdAt)}
                   </time>

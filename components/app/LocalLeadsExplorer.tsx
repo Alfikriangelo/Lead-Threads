@@ -1086,7 +1086,7 @@ export default function LocalLeadsExplorer({
                               type="button"
                               onClick={() => void onDelete(lead)}
                               disabled={deletingId === lead.id}
-                              className={`${buttonSmall} ml-auto text-danger hover:border-danger hover:bg-danger-soft`}
+                              className={`${buttonSmall} text-danger hover:border-danger hover:bg-danger-soft sm:ml-auto`}
                             >
                               <IconTrash className="h-3.5 w-3.5" />
                               {deletingId === lead.id

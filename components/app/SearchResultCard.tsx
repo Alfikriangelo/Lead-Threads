@@ -84,12 +84,12 @@ export default function SearchResultCard({
           <>
             <CategoryBadge category={analysis.classification} />
             <PriorityBadge priority={analysis.priority} />
-            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark lg:ml-auto">
               Score {analysis.score}/100
             </span>
           </>
         ) : analysisStatus === "pending" || analysisStatus === "running" ? (
-          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark lg:ml-auto">
             <IconRefresh className="h-3 w-3 animate-spin" />
             {analysisStatus === "running"
               ? "Analyzing..."
@@ -98,12 +98,12 @@ export default function SearchResultCard({
                 : "Queued for AI"}
           </span>
         ) : analysisStatus === "failed" ? (
-          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-[#f2c6c1] bg-danger-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-danger">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f2c6c1] bg-danger-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-danger lg:ml-auto">
             <IconAlert className="h-3 w-3" />
             Analysis failed
           </span>
         ) : (
-          <span className="ml-auto inline-flex items-center rounded-full border border-line bg-paper px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-muted">
+          <span className="inline-flex items-center rounded-full border border-line bg-paper px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-muted lg:ml-auto">
             Not analyzed
           </span>
         )}

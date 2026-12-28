@@ -1,5 +1,4 @@
 import {
-  WorkspaceMobileBottomNav,
   WorkspaceMobileTopBar,
   WorkspaceSidebar,
 } from "@/components/app/WorkspaceNav";
@@ -26,11 +25,10 @@ export default async function WorkspaceLayout({
         <main
           id="workspace-main"
           tabIndex={-1}
-          className="flex-1 px-4 pb-[calc(7rem_+_env(safe-area-inset-bottom))] pt-6 outline-none sm:px-6 sm:pt-8 lg:px-10 lg:pb-12 lg:pt-10"
+          className="flex-1 px-4 pb-[calc(2.5rem_+_env(safe-area-inset-bottom))] pt-6 outline-none sm:px-6 sm:pt-8 lg:px-10 lg:pb-12 lg:pt-10"
         >
           <div className="mx-auto w-full max-w-[1120px]">{children}</div>
         </main>
-        <WorkspaceMobileBottomNav />
       </div>
     </div>
   );
