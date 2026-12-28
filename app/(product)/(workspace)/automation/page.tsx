@@ -265,7 +265,7 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-col sm:items-stretch">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <Link
             href={`/leads/${insight.leadId}`}
             className={`${buttonSmall} h-8 px-3 text-xs`}
@@ -566,15 +566,17 @@ export default async function AutomationPage({
             results, and notes.
           </p>
         </div>
-        <div className="flex flex-col items-stretch gap-2 sm:items-end">
-          {schedule ? <RunScheduleButton /> : null}
-          <Link
-            href="/settings#hourly-automation"
-            className={`${schedule ? buttonSecondary : buttonPrimary} shrink-0`}
-          >
-            {schedule ? "Edit schedule" : "Set up automation"}
-            <IconArrowRight className="h-4 w-4" />
-          </Link>
+        <div className="flex flex-col gap-2 sm:items-end">
+          <div className="flex flex-wrap items-start gap-2 sm:justify-end">
+            {schedule ? <RunScheduleButton /> : null}
+            <Link
+              href="/settings#hourly-automation"
+              className={`${schedule ? buttonSecondary : buttonPrimary} shrink-0`}
+            >
+              {schedule ? "Edit schedule" : "Set up automation"}
+              <IconArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
           {schedule ? (
             <p className="max-w-xs text-xs leading-relaxed text-muted sm:text-right">
               Run now uses your saved goal, keywords, filters, and auto-send
