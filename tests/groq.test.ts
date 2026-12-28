@@ -862,6 +862,56 @@ describe("Groq reply drafting", () => {
     assert.match(prompt, /preferred style/i);
   });
 
+  it("writes English replies for English posts and retries a wrong-language draft", async () => {
+    let calls = 0;
+    let systemPrompt = "";
+    const prompts: string[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ content: string }>;
+      };
+      systemPrompt = body.messages[0].content;
+      prompts.push(body.messages[body.messages.length - 1].content);
+      if (calls === 1) {
+        return chatResponse(
+          JSON.stringify({
+            reply:
+              "Halo kak! Kebetulan saya bisa bantu develop website untuk bakery kakak.",
+          }),
+        );
+      }
+      return chatResponse(
+        JSON.stringify({
+          reply:
+            "Hi! I can help develop a website for your bakery with wedding cake consultation booking and pastry pre-orders for store pickup. I can put together a free demo first based on your needs, so feel free to DM me to chat 😊\nPortfolio: https://alfikriportfolio.vercel.app/",
+        }),
+      );
+    };
+    const reply = await generateReplyWithGroq(
+      {
+        content:
+          "I need a website for my bakery with wedding cake consultation booking and pastry pre-orders for store pickup. Any developer or agency?",
+        authorIdentifier: "needkingdom",
+        category: "Website Development Needed",
+        intent: "Needs a new website built",
+      },
+      "key",
+      "model",
+      { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+    );
+    assert.equal(calls, 2);
+    assert.match(reply, /^Hi! I can help develop a website/);
+    assert.ok(!/Halo|Kebetulan|saya|kakak/i.test(reply));
+    assert.ok(reply.endsWith("Portfolio: https://alfikriportfolio.vercel.app/"));
+    assert.match(systemPrompt, /Write the ENTIRE reply in natural, friendly casual English only/);
+    assert.ok(
+      prompts[0].includes("Detected post language: English."),
+      "user prompt should state the detected post language",
+    );
+    assert.match(prompts[1], /was not written entirely in English/);
+  });
+
   it("normalizes and deduplicates the portfolio link in generated replies", async () => {
     const fetchImpl: typeof fetch = async () =>
       chatResponse(

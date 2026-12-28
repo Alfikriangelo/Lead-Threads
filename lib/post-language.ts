@@ -449,12 +449,11 @@ const ENGLISH_MARKERS = new Set([
   "thanks",
 ]);
 
-/**
- * Detects whether a post is predominantly Indonesian or English. Short or
- * neutral posts without strong markers are reported as "other" so a specific
- * language filter does not guess.
- */
-export function detectPostLanguage(text: string): DetectedPostLanguage {
+/** Counts strong Indonesian and English function-word markers in a text. */
+export function countPostLanguageMarkers(text: string): {
+  indonesian: number;
+  english: number;
+} {
   const tokens = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   let indonesian = 0;
   let english = 0;
@@ -465,6 +464,16 @@ export function detectPostLanguage(text: string): DetectedPostLanguage {
     if (INDONESIAN_MARKERS.has(token)) indonesian += 1;
     if (ENGLISH_MARKERS.has(token)) english += 1;
   }
+  return { indonesian, english };
+}
+
+/**
+ * Detects whether a post is predominantly Indonesian or English. Short or
+ * neutral posts without strong markers are reported as "other" so a specific
+ * language filter does not guess.
+ */
+export function detectPostLanguage(text: string): DetectedPostLanguage {
+  const { indonesian, english } = countPostLanguageMarkers(text);
   if (indonesian === 0 && english === 0) return "other";
   if (indonesian > english) return "id";
   if (english > indonesian) return "en";

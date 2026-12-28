@@ -5,7 +5,7 @@ import {
   type PostIntent,
 } from "@/lib/domain";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
-import { ensurePortfolioLink } from "./reply-text";
+import { ensurePortfolioLink, replyLanguageForPost } from "./reply-text";
 import type { AiAnalysis } from "./schema";
 
 export type AnalyzeInput = {
@@ -1054,11 +1054,8 @@ const CASH_PAYMENT = /\b(?:cash|tunai|uang\s*tunai)\b/i;
 const EXTERNAL_PAYMENT_INTEGRATION =
   /\b(?:qris|payment\s*gateway|midtrans|xendit|e-?wallet|integrasi\s*pembayaran)\b/i;
 
-const INDONESIAN_TEXT_MARKER =
-  /\b(yang|dan|untuk|dengan|saya|aku|kami|kita|butuh|membutuhkan|ingin|mau|pengen|tidak|gak|nggak|enggak|belum|bisa|ada|di|ke|dari|ini|itu|jasa|bisnis|usaha|toko|harga|biaya|pembuatan|bikin|buat|rekomendasi|cari|mencari|lowongan|loker|kirim|dong|kak|min|nya)\b/i;
-
 function looksIndonesian(text: string): boolean {
-  return INDONESIAN_TEXT_MARKER.test(text);
+  return replyLanguageForPost(text) === "id";
 }
 
 function appProductLabel(

@@ -12,7 +12,10 @@ import {
   generateHeuristicReply,
   type AnalyzeInput,
 } from "./heuristic";
-import { ensurePortfolioLink } from "./reply-text";
+import {
+  ensurePortfolioLink,
+  replyMatchesPostLanguage,
+} from "./reply-text";
 import {
   AI_PROMPT_VERSION,
   normalizeAiAnalysis,
@@ -67,10 +70,27 @@ function finalizeAnalysis(
   content: string,
   learningPreferences: LearnedPreferences | null,
 ): AiAnalysis {
-  return applyContentAwareGuards(
+  const guarded = applyContentAwareGuards(
     calibrateAnalysisWithLearning(analysis, content, learningPreferences),
     content,
   );
+  if (
+    guarded.isRelevant &&
+    guarded.suggestedReply &&
+    !replyMatchesPostLanguage(content, guarded.suggestedReply)
+  ) {
+    return {
+      ...guarded,
+      suggestedReply: ensurePortfolioLink(
+        generateHeuristicReply({
+          category: guarded.classification,
+          input: { content },
+        }),
+        THREADS_REPLY_MAX_CHARS,
+      ),
+    };
+  }
+  return guarded;
 }
 
 /**
@@ -228,6 +248,14 @@ export async function generateReply(input: {
         },
       },
     );
+    if (!replyMatchesPostLanguage(input.content, reply)) {
+      // Deterministic guarantee: never return a draft in the wrong language,
+      // even if the provider ignored the language instruction twice.
+      return {
+        content: heuristicReply(),
+        modelProvider: "demo-heuristic",
+      };
+    }
     return {
       content: ensurePortfolioLink(reply, THREADS_REPLY_MAX_CHARS),
       modelProvider:

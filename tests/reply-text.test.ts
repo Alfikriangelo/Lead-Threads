@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { generateHeuristicReply } from "@/lib/ai/heuristic";
-import { ensurePortfolioLink, hasPortfolioLink } from "@/lib/ai/reply-text";
+import {
+  ensurePortfolioLink,
+  hasPortfolioLink,
+  replyLanguageForPost,
+  replyMatchesPostLanguage,
+} from "@/lib/ai/reply-text";
 import { normalizeAiAnalysis, rawAiAnalysisSchema } from "@/lib/ai/schema";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import {
@@ -111,6 +116,60 @@ describe("natural heuristic reply drafts", () => {
     assert.ok(english.includes("DM me"));
     assert.ok(english.endsWith(`Portfolio: ${PORTFOLIO_URL}`));
     assert.ok(english.length <= THREADS_REPLY_MAX_CHARS);
+  });
+
+  it("answers English buyer posts in English even when they mention store pickup or booking", () => {
+    const content =
+      "I need a website for my bakery with wedding cake consultation booking and pastry pre-orders for store pickup. Any developer or agency?";
+    assert.equal(replyLanguageForPost(content), "en");
+    const reply = generateHeuristicReply({
+      category: "Website Development Needed",
+      input: { content, authorIdentifier: "needkingdom" },
+    });
+    assert.match(reply, /^Hi @needkingdom! I can help develop/);
+    assert.ok(!/Halo|Kebetulan|saya|kakak|bisa bantu/i.test(reply));
+    assert.ok(reply.includes("free demo"));
+    assert.ok(reply.endsWith(`\nPortfolio: ${PORTFOLIO_URL}`));
+  });
+
+  it("detects replies written in the wrong language for the post", () => {
+    const englishPost =
+      "I need a website for my bakery with wedding cake consultation booking and pastry pre-orders for store pickup. Any developer or agency?";
+    const indonesianPost =
+      "Butuh jasa pembuatan website untuk toko kue rumahan, ada rekomendasi?";
+
+    assert.equal(
+      replyMatchesPostLanguage(
+        englishPost,
+        `Hi! I can help develop a website for your bakery with booking and pre-orders.\nI can put together a free demo first. Feel free to DM me 😊\nPortfolio: ${PORTFOLIO_URL}`,
+      ),
+      true,
+    );
+    assert.equal(
+      replyMatchesPostLanguage(
+        englishPost,
+        `Halo kak! Kebetulan saya bisa bantu develop website untuk bakery kakak.\nSaya bisa bantu buatkan free demo dulu.\nPortfolio: ${PORTFOLIO_URL}`,
+      ),
+      false,
+    );
+    assert.equal(
+      replyMatchesPostLanguage(englishPost, "Halo kak! I can help build your website."),
+      false,
+    );
+    assert.equal(
+      replyMatchesPostLanguage(
+        indonesianPost,
+        `Halo kak! Kebetulan saya bisa bantu develop website untuk toko kue kakak.\nSaya bisa bantu buatkan free demo dulu 😊\nPortfolio: ${PORTFOLIO_URL}`,
+      ),
+      true,
+    );
+    assert.equal(
+      replyMatchesPostLanguage(
+        indonesianPost,
+        `Hi! I can help develop a website for your bakery business. I can put together a free demo first.\nPortfolio: ${PORTFOLIO_URL}`,
+      ),
+      false,
+    );
   });
 
   it("tailors business-app replies to stated features without stock labels for POS or booking", () => {

@@ -1,7 +1,67 @@
+import {
+  countPostLanguageMarkers,
+  detectPostLanguage,
+} from "@/lib/post-language";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
+
+export type ReplyLanguage = "id" | "en";
 
 const PORTFOLIO_LINK_PATTERN =
   /https?:\/\/(?:www\.)?alfikriportfolio\.vercel\.app\/?/i;
+
+// Broader Indonesian cues used only when the marker detector cannot decide
+// (short or neutral posts). Kept conservative so neutral tech posts default to
+// English rather than an Indonesian reply.
+const INDONESIAN_FALLBACK_CUE =
+  /\b(yang|dan|untuk|dengan|saya|aku|kami|kita|butuh|membutuhkan|ingin|mau|pengen|tidak|gak|nggak|enggak|belum|bisa|ada|di|ke|dari|ini|itu|jasa|bisnis|usaha|toko|harga|biaya|pembuatan|bikin|buat|rekomendasi|cari|mencari|lowongan|loker|kirim|dong|kak|min|nya)\b/i;
+
+const INDONESIAN_REPLY_CUE =
+  /\b(?:halo|hai|kak|kakak|kebetulan|saya|aku|kami|bisa|bantu|bikinin|bikinkan|buatkan|buatin|sesuai|kebutuhan|tertarik|boleh|ngobrol|santai|untuk|dengan|yang|dan|atau|cuma|saja|dulu)\b/i;
+
+const ENGLISH_REPLY_CUE =
+  /\b(?:hi|hello|hey|i can help|i'd be happy|i would be happy|happy to help|feel free to dm|let me know|reach out|your business|sounds good|glad to help)\b/i;
+
+/**
+ * Resolves the language a reply must be written in, mirroring the post.
+ * English and Indonesian posts map directly; short neutral posts fall back to
+ * English unless they contain clear Indonesian cues.
+ */
+export function replyLanguageForPost(content: string): ReplyLanguage {
+  const detected = detectPostLanguage(content);
+  if (detected === "id") return "id";
+  if (detected === "en") return "en";
+  return INDONESIAN_FALLBACK_CUE.test(content) ? "id" : "en";
+}
+
+function stripReplyBoilerplate(text: string): string {
+  return text
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/@[a-z0-9._]+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Checks that a generated reply is written in the post's language. Posts in
+ * English must never receive an Indonesian draft (and vice versa), even if the
+ * model copied the wrong reference example.
+ */
+export function replyMatchesPostLanguage(
+  content: string,
+  reply: string,
+): boolean {
+  const target = replyLanguageForPost(content);
+  const cleanReply = stripReplyBoilerplate(reply);
+  const { indonesian, english } = countPostLanguageMarkers(cleanReply);
+  if (target === "en") {
+    if (INDONESIAN_REPLY_CUE.test(cleanReply)) return false;
+    if (indonesian > 0 && indonesian >= english) return false;
+    return true;
+  }
+  if (ENGLISH_REPLY_CUE.test(cleanReply)) return false;
+  if (english > 0 && english >= indonesian) return false;
+  return true;
+}
 
 function normalizeText(value: string): string {
   return value
