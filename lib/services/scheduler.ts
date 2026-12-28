@@ -13,6 +13,7 @@ import {
   type ThreadsCommunityId,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
+import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getQuickSearchDateRange } from "@/lib/search-date-range";
 import { getAdminStore } from "@/lib/store";
@@ -403,6 +404,7 @@ async function ensureRelevantLeads(
         continue;
       }
       if (!item.analysis?.isRelevant) continue;
+      if (detectNonBuyerGuard(item.post.content)) continue;
       if (!matchesScheduleGoalStrictly(history, item)) continue;
       if (knownLeadPostIds.has(item.post.id)) continue;
       try {
@@ -442,6 +444,7 @@ async function findPendingAutomationReplyScope(input: {
     if (!lead.analysis.isRelevant) continue;
     if (lead.analysis.score < AUTO_REPLY_MIN_SCORE) continue;
     if (!isInScheduleFreshnessWindow(lead.post.publishedAt, now)) continue;
+    if (detectNonBuyerGuard(lead.post.content)) continue;
     if (!isThreadsReplyTarget(lead.post)) continue;
     candidatePostIds.push(lead.postId);
   }
@@ -541,6 +544,7 @@ async function sendScheduledReplies(
         continue;
       }
       if (!item.analysis?.isRelevant) continue;
+      if (detectNonBuyerGuard(item.post.content)) continue;
       if (!matchesScheduleGoalStrictly(history, item)) continue;
       // Auto-send is reserved for High priority leads (score 75+). Lower-scoring
       // relevant posts still become leads for manual review and follow-up.

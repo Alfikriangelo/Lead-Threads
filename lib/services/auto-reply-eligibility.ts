@@ -1,5 +1,6 @@
 import "server-only";
 import { ApiError } from "@/lib/api";
+import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
 import {
   AUTO_REPLY_MIN_SCORE,
   type AutomationReplyClaim,
@@ -102,7 +103,10 @@ async function evaluateLeadAutoReplyEligibility(
           analysis: lead.analysis,
           leadId: lead.id,
         };
-        if (matchesScheduleGoalStrictly(history, candidate)) {
+        if (
+          matchesScheduleGoalStrictly(history, candidate) &&
+          !detectNonBuyerGuard(lead.post.content)
+        ) {
           matchingHistory = history;
           goalMatched = true;
           break;

@@ -1975,7 +1975,7 @@ function matchesCriteriaText(
       analysis.intent,
       analysis.explanation,
       analysis.businessContext ?? "",
-      analysis.requirements.join(" "),
+      ...(Array.isArray(analysis.requirements) ? analysis.requirements : []),
       ...(analysis.topics ?? []),
     ]
       .join(" ")

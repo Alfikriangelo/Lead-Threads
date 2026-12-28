@@ -1647,6 +1647,30 @@ describe("heuristic pre-filter", () => {
           "LOOKING FOR A LOGO DESIGNER for my new brand. DM your portfolio and rates.",
         intent: "discussion",
       },
+      {
+        content:
+          "We could use your help. As part of our updated website, we’re building two new features: an Undo Trump tracker and a Justice Tracker.\n\nFor the Justice Tracker, we’re putting together a public record of everyone shot by federal immigration agents since January 2025. We want to make sure we’re not missing anyone.\n\nHere’s our working list, which includes ICE, Border Patrol and related federal law enforcement shootings.",
+        intent: "discussion",
+      },
+      {
+        content:
+          "Opus 5.6 nggak ada obat. Gue minta bikinin personal website, minta isinya project vibe codingan gue, jadinya begini.\n\nSekarang udah online di febiyan.com (tapi link keluarnya gue disable dulu).",
+        intent: "discussion",
+      },
+      {
+        content: "Butuh website portofolio kaya gini? Cek link di bio 😉",
+        intent: "offering_service",
+      },
+      {
+        content:
+          "Warga, tolong bantu jelaskan ke macanler (mama cantik satu toddler) dengan bahasa yang sangat mudah dipahami.\nSaya buat app tracker di gemini, nah kan bentuknya jadi HTML ya, gimana caranya buar jadi URL / website yang bisa di akses (minimal 1 orang aja krn buatnya cuma untuk suami dan saya).",
+        intent: "discussion",
+      },
+      {
+        content:
+          "I’m looking for a volunteer developer for our academy’s website. The main thing is that the website should be as user-friendly as possible, without using AI, and it doesn’t need to be beautiful.\n\nAs a reward, you’ll receive a letter of recommendation from the president of our international research academy Stemgrid!",
+        intent: "discussion",
+      },
     ];
 
     for (const { content, intent } of nonBuyerPosts) {
@@ -1691,6 +1715,8 @@ describe("heuristic pre-filter", () => {
       "I'm looking for a web developer to build a company profile site. DM me your portfolio.",
       "We're looking for a web designer for our clinic website. Please share your portfolio.",
       "I want to start my online store and need a website. Any recommendations?",
+      "Butuh website untuk relawan kami agar bisa koordinasi donasi.",
+      "I need a website for my nonprofit organization to accept donations.",
     ];
     for (const content of genuine) {
       assert.equal(detectNonBuyerGuard(content), null, content);

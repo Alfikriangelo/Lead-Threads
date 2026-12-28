@@ -256,6 +256,146 @@ function installPublishFetch(onCall?: (url: string) => void): {
 }
 
 describe("lead auto-reply eligibility checklist", () => {
+  it("blocks non-buyer posts even when a stored analysis still rates them high", async () => {
+    const store = new DemoStore();
+    const offenders = [
+      "Butuh website portofolio kaya gini? Cek link di bio 😉",
+      "Opus 5.6 nggak ada obat. Gue minta bikinin personal website, minta isinya project vibe codingan gue, jadinya begini. Sekarang udah online di febiyan.com.",
+      "We could use your help. As part of our updated website, we’re building two new features: an Undo Trump tracker and a Justice Tracker.",
+      "I’m looking for a volunteer developer for our academy’s website.",
+    ];
+    for (const content of offenders) {
+      const seeded = await seedLead(store, {
+        content,
+        score: 92,
+        analysisOverrides: { priority: "High" },
+      });
+      const eligibility = await getLeadAutoReplyEligibility(
+        seeded.userId,
+        seeded.lead.id,
+        { store, now: () => seeded.now },
+      );
+      assert.equal(eligibility.eligible, false, content);
+      assert.equal(
+        checkById(eligibility, "goal_match").passed,
+        false,
+        `non-buyer must fail goal_match: ${content}`,
+      );
+
+      const outcome = await sendAutomatedReplyForScheduledItem({
+        store,
+        userId: seeded.userId,
+        history: seeded.history!,
+        item: {
+          post: seeded.post,
+          analysis: seeded.analysis,
+          leadId: seeded.lead.id,
+        },
+        schedule: seeded.schedule,
+        trigger: "hourly",
+        now: () => seeded.now,
+        deadlineAt: seeded.now.getTime() + 30_000,
+      });
+      assert.equal(outcome.kind, "skipped", content);
+      const detail = await store.getLeadDetail(seeded.userId, seeded.lead.id);
+      assert.equal(
+        detail?.replies.filter((reply) => Boolean(reply.sentAt)).length,
+        0,
+        content,
+      );
+    }
+  });
+
+  it("does not save a non-buyer post as a scheduled lead", async () => {
+    const store = new DemoStore();
+    const userId = `guard-${randomUUID()}`;
+    const post = await store.upsertPost({
+      userId,
+      source: "threads",
+      externalPostId: nextExternalPostId(),
+      authorIdentifier: "swdigitall",
+      content: "Butuh website portofolio kaya gini? Cek link di bio 😉",
+      permalink: null,
+      publishedAt: "2026-12-24T02:00:00.000Z",
+      retrievedAt: "2026-12-25T09:00:00.000Z",
+    });
+    const analysis = await store.upsertAnalysis({
+      userId,
+      postId: post.id,
+      isRelevant: true,
+      classification: "Website Development Needed",
+      intent: "Needs a new website",
+      businessContext: "A local bakery",
+      requirements: ["Portfolio page"],
+      intentScore: 90,
+      relevanceScore: 90,
+      specificityScore: 85,
+      opportunityScore: 90,
+      score: 92,
+      priority: "High",
+      explanation: "The author asks for a website.",
+      suggestedReply: "Halo, siap bantu buat website-nya.",
+      modelProvider: "groq:test-model",
+      modelName: "test-model",
+      promptVersion: "v9-test",
+    });
+    const schedule = {
+      userId,
+      enabled: true,
+      goal: "butuh website",
+      keywords: ["website"],
+      source: "threads" as const,
+      language: "all" as const,
+      limit: 3,
+      autoReply: true,
+      maxRepliesPerRun: 2,
+      lastRunAt: null,
+      lastRunStatus: null,
+      lastRunError: null,
+      lastFetchedCount: 0,
+      lastRepliedCount: 0,
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    };
+    const history = await store.createSearchHistory({
+      userId,
+      dataSource: "threads",
+      keyword: schedule.goal,
+      parameters: {
+        schedule: true,
+        goal: schedule.goal,
+        keywords: schedule.keywords,
+      },
+      status: "completed",
+      resultCount: 1,
+      errorMessage: null,
+    });
+    await store.setSearchHistoryResults(userId, history.id, [
+      { postId: post.id, analysisStatus: "completed" },
+    ]);
+
+    await handleScheduledAnalysisItem({
+      store,
+      userId,
+      item: { post, analysis, leadId: null },
+      context: {
+        history,
+        schedule,
+        trigger: "hourly",
+        allowDisabledSchedule: true,
+        now: () => NOW,
+        deadlineAt: NOW.getTime() + 30_000,
+        state: createAutomationSendState(2),
+      },
+    });
+
+    assert.equal(await store.findLeadByPost(userId, post.id), null);
+    assert.equal(
+      (await store.listAutomationJobs(userId, { type: "analysis" })).length,
+      0,
+    );
+  });
+
   it("reports ten passing checks for a compliant scheduled lead", async () => {
     const store = new DemoStore();
     const seeded = await seedLead(store);

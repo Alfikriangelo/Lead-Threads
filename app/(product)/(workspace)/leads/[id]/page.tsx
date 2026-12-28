@@ -52,6 +52,9 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
   if (!lead) notFound();
 
   const { post, analysis } = lead;
+  const requirements = Array.isArray(analysis.requirements)
+    ? analysis.requirements
+    : [];
   const [replySendReadiness, autoReplyEligibility, replyOutcomes] =
     await Promise.all([
       getReplySendReadinessForUser(user.id, post),
@@ -177,7 +180,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               </div>
             </div>
 
-            {analysis.businessContext || analysis.requirements.length > 0 ? (
+            {analysis.businessContext || requirements.length > 0 ? (
               <div className="mt-5 grid gap-4 rounded-[14px] border border-line bg-paper/60 p-4 sm:grid-cols-2">
                 <div className="min-w-0">
                   <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">
@@ -191,9 +194,9 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">
                     Requirements
                   </h3>
-                  {analysis.requirements.length > 0 ? (
+                  {requirements.length > 0 ? (
                     <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[0.8125rem] leading-relaxed text-body">
-                      {analysis.requirements.map((requirement, index) => (
+                      {requirements.map((requirement, index) => (
                         <li key={`${index}-${requirement}`} className="break-words">
                           {requirement}
                         </li>

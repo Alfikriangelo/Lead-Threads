@@ -42,6 +42,9 @@ export default function SearchResultCard({
 }) {
   const router = useRouter();
   const { post, analysis } = item;
+  const requirements = Array.isArray(analysis?.requirements)
+    ? analysis.requirements
+    : [];
   const analysisStatus =
     item.analysisStatus ??
     (analysis ? "completed" : item.analysisError ? "failed" : "pending");
@@ -144,9 +147,9 @@ export default function SearchResultCard({
                   Business context: {analysis.businessContext}
                 </p>
               ) : null}
-              {analysis.requirements.length > 0 ? (
+              {requirements.length > 0 ? (
                 <p className="mt-1 break-words text-xs leading-relaxed text-muted">
-                  Requirements: {analysis.requirements.join(", ")}
+                  Requirements: {requirements.join(", ")}
                 </p>
               ) : null}
               <div className="mt-2 flex flex-wrap items-center gap-1.5">

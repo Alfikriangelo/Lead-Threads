@@ -446,6 +446,10 @@ const ASKING_FOR_PROVIDER_PATTERN =
  * positive feedback.
  */
 const SELLER_OFFERING_GUARD_PATTERNS: readonly RegExp[] = [
+  // "Butuh website portofolio kaya gini? Cek link di bio" / bio-link promos
+  /\b(?:cek|check|klik|click|kunjungi|visit|lihat)\b[^.!?\n]{0,25}\b(?:di|in)\s+(?:bio|profil|profile)\b/i,
+  /\blink\s+(?:ada\s+)?(?:di|in)\s+(?:bio|profil|profile)\b/i,
+  /\b(?:butuh|mau|ingin|need|want|looking for)\b[^.!?\n]{0,80}\?\s*(?:cek|check|klik|click|kunjungi|visit|lihat|link|tautan)\b[^.!?\n]{0,30}\b(?:bio|profil|profile|link|tautan|website|portofolio)\b/i,
   // "Anyone need a landing page? Just DM me!" / "Need a landing page? DM me"
   /\b(?:need|needs|want|wants|looking for)\b[^.!?\n]{0,80}\?\s*(?:just\s+|pls\s+|please\s+)?(?:dm|message|text|inbox|chat|contact|wa|whatsapp|hubungi)\s+(?:me|us|now|for|aja)\b/i,
   // "If you need a business website, DM me"
@@ -513,6 +517,16 @@ const SELLER_OFFERING_GUARD_PATTERNS: readonly RegExp[] = [
 const JASA_OFFERING_PATTERN =
   /\b(?:jasa|layanan)\s+(?:pembuatan\s+)?(?:website|web|landing page|desain|aplikasi|toko online)\b/i;
 
+/**
+ * Volunteer / unpaid-help requests (including "looking for a volunteer
+ * developer" and "relawan") are community solicitations, not paid buyers.
+ */
+const VOLUNTEER_CAUSE_GUARD_PATTERNS: readonly RegExp[] = [
+  /\b(?:looking for|need|needs|seeking|butuh|cari|mencari|minta)\s+(?:a\s+|an\s+|some\s+|seorang\s+|beberapa\s+)?(?:volunteer|volunteers|relawan|sukarelawan)\b/i,
+  /\b(?:volunteer|volunteers|relawan|sukarelawan)\s+(?:developer|designer|web developer|web designer|programmer|engineer|team|help|website builder)\b/i,
+  /\b(?:unpaid|pro\s+bono)\s+(?:developer|designer|web|website|work|role|project)\b/i,
+];
+
 const BUYER_INQUIRY_CUE =
   /\b(?:butuh|membutuhkan|perlu|cari|mencari|dicari|rekomendasi|rekomendasiin|saran|ada(?: gak| ga|kah)? yang|adakah|ingin|mau|pengen|pingin|tolong|bisa bantu)\b/i;
 
@@ -561,6 +575,19 @@ const NON_BUYER_DISCUSSION_GUARD_PATTERNS: readonly RegExp[] = [
   /\b(?:i|we)\s+(?:just\s+)?(?:vibecoded|built|made|launched|shipped|created)\b[^.!?\n]{0,80}\b(?:web ?apps?|websites?|web ?sites?|apps?|sites?)\b/i,
   /\b(?:aku|gue|saya)\?\s+(?:bikin|buat)\b/i,
   /\b(?:bikin|buat|membuat)\s+(?:web|website|aplikasi|web ?app)\b[^.!?\n]{0,80}\b(?:pake|pakai|dengan)\s+(?:ai|chatgpt|claude|kotlin|flutter|react|next\.?js|laravel)\b/i,
+  // Already-built showcases: "Gue minta bikinin personal website ... jadinya
+  // begini. Sekarang udah online di febiyan.com"
+  /\b(?:gue|aku|saya)\s+(?:minta\s+)?(?:dibikinin|dibuatkan|bikinin|buatin)\b[^.!?\n]{0,120}\b(?:jadinya|hasilnya|sekarang|udah|sudah)\b/i,
+  /\b(?:jadinya|hasilnya|hasil akhirnya)\s+(?:begin[il]|kaya\s+gini|kayak\s+gini|seperti\s+ini|gini)\b/i,
+  /\b(?:sekarang|kini)\s+(?:udah|sudah)\s+(?:online|live|launching|tayang|terpublish)\s+(?:di|at)\b/i,
+  /\b(?:baru\s+)?(?:nyadar|sadar)\b[^.!?\n]{0,40}\b(?:claude|chatgpt|gemini|ai|cursor|lovable|v0|bolt)\b[^.!?\n]{0,60}\b(?:bisa|bikin|buat|membuat)\b/i,
+  // Nonprofit / advocacy / cause requests for community help or public-data
+  // trackers rather than a paid buyer request.
+  /\bwe could use your help\b/i,
+  /\b(?:public record|tracker)\b[^.!?\n]{0,100}\b(?:immigration|federal agents?|justice|trump|police|shot|killed)\b/i,
+  // DIY how-to / publishing questions: "gimana caranya buat jadi URL / website"
+  /\b(?:gimana|bagaimana)\s+caranya\b[^.!?\n]{0,100}\b(?:jadi|menjadi|deploy|hosting|publish|online|url|domain|akses|website)\b/i,
+  /\bhow\s+(?:do i|to|can i)\b[^.!?\n]{0,80}\b(?:turn|convert|make|publish|deploy|host|put)\b[^.!?\n]{0,80}\b(?:url|website|web|online|domain|hosting)\b/i,
   // Asking for opinions: "Menurut kalian mending subscribe ChatGPT atau Claude?"
   /\bmenurut (?:kalian|kamu|anda|lu|gue|kita)\b/i,
   // Advice/article hooks: "Here's when a website starts paying for itself"
@@ -612,6 +639,16 @@ export function detectNonBuyerGuard(content: string): NonBuyerGuard | null {
   const firstPersonBuyerNeed =
     FIRST_PERSON_BUYER_NEED.test(text) && !strongOffering;
   const askingForProvider = ASKING_FOR_PROVIDER_PATTERN.test(text);
+
+  if (VOLUNTEER_CAUSE_GUARD_PATTERNS.some((pattern) => pattern.test(text))) {
+    return {
+      kind: "discussion",
+      classification: "Not Relevant",
+      reason: "asks for volunteers or unpaid help rather than a paid buyer request",
+      explanation:
+        "Not a buyer lead: the author is looking for volunteers or unpaid help instead of hiring or buying a service.",
+    };
+  }
 
   if (JOB_SEEKER_PATTERN.test(text) && !firstPersonBuyerNeed) {
     return {

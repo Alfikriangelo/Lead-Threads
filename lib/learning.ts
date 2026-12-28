@@ -833,7 +833,7 @@ export function calibrateAnalysisWithLearning<T extends CalibratableAnalysis>(
       analysis.businessContext ??
       `Similar to a post you marked relevant (${classification.toLowerCase()}).`,
     requirements:
-      analysis.requirements.length > 0
+      Array.isArray(analysis.requirements) && analysis.requirements.length > 0
         ? analysis.requirements
         : example.requirements.slice(0, 4),
     topics:

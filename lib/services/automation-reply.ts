@@ -1,5 +1,6 @@
 import "server-only";
 import { AiError } from "@/lib/ai";
+import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
 import { ConnectorError } from "@/lib/connectors/types";
 import {
   AUTO_REPLY_MIN_SCORE,
@@ -282,6 +283,7 @@ export async function sendAutomatedReplyForScheduledItem(input: {
     return { kind: "skipped" };
   }
   if (!item.analysis?.isRelevant) return { kind: "skipped" };
+  if (detectNonBuyerGuard(item.post.content)) return { kind: "skipped" };
   if (!matchesScheduleGoalStrictly(history, item)) return { kind: "skipped" };
   // Auto-send is reserved for High priority leads (score 75+). Lower-scoring
   // relevant posts still become leads for manual review and follow-up.
@@ -612,6 +614,7 @@ export async function handleScheduledAnalysisItem(input: {
     return;
   }
   if (!item.analysis?.isRelevant) return;
+  if (detectNonBuyerGuard(item.post.content)) return;
   if (!matchesScheduleGoalStrictly(history, item)) return;
 
   // Durable analysis dispatch job: tracks bounded attempts/retries for the
