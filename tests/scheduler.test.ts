@@ -245,7 +245,7 @@ describe("hourly search scheduler", () => {
           reply.generatedContent.split(PORTFOLIO_URL).length - 1,
           1,
         );
-        assert.match(reply.generatedContent, /demo gratis/i);
+        assert.match(reply.generatedContent, /free demo/i);
       }
     }
     assert.equal(contacted, 2);

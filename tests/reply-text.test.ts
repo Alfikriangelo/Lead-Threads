@@ -77,7 +77,7 @@ describe("portfolio link normalization", () => {
 });
 
 describe("natural heuristic reply drafts", () => {
-  it("drafts persuasive Indonesian and English replies with free demo offer and portfolio link", () => {
+  it("drafts Indonesian and English replies in the preferred style with free demo offer and portfolio link", () => {
     const indonesian = generateHeuristicReply({
       category: "Website Development Needed",
       input: {
@@ -85,10 +85,18 @@ describe("natural heuristic reply drafts", () => {
         authorIdentifier: "dapur.melati",
       },
     });
-    assert.match(indonesian, /^Halo @dapur\.melati, Saya suka bantu/);
-    assert.ok(indonesian.includes("demo gratis"));
-    assert.ok(indonesian.includes("kesepakatan"));
-    assert.ok(indonesian.endsWith(PORTFOLIO_URL));
+    assert.match(
+      indonesian,
+      /^Halo kak @dapur\.melati! Kebetulan saya bisa bantu develop website/,
+    );
+    assert.ok(
+      indonesian.includes(
+        "Saya bisa bantu buatkan free demo dulu sesuai kebutuhan bisnis kakak.",
+      ),
+    );
+    assert.ok(indonesian.includes("boleh DM ya kak"));
+    assert.ok(indonesian.includes("😊"));
+    assert.ok(indonesian.endsWith(`Portfolio: ${PORTFOLIO_URL}`));
     assert.ok(indonesian.length <= THREADS_REPLY_MAX_CHARS);
 
     const english = generateHeuristicReply({
@@ -98,10 +106,10 @@ describe("natural heuristic reply drafts", () => {
         authorIdentifier: "shopowner",
       },
     });
-    assert.match(english, /^Hi @shopowner, I can help redesign/);
+    assert.match(english, /^Hi @shopowner! I can help redesign/);
     assert.ok(english.includes("free demo"));
-    assert.ok(english.includes("deal"));
-    assert.ok(english.endsWith(PORTFOLIO_URL));
+    assert.ok(english.includes("DM me"));
+    assert.ok(english.endsWith(`Portfolio: ${PORTFOLIO_URL}`));
     assert.ok(english.length <= THREADS_REPLY_MAX_CHARS);
   });
 
@@ -116,7 +124,7 @@ describe("natural heuristic reply drafts", () => {
     });
     assert.match(
       inventory,
-      /^Halo kak @toko\.abc! Saya bisa bantu buat aplikasi inventory custom sesuai kebutuhan: /,
+      /^Halo kak @toko\.abc! Kebetulan saya bisa bantu develop aplikasi inventory custom dengan fitur /,
     );
     for (const feature of [
       "stok masuk/keluar",
@@ -130,6 +138,7 @@ describe("natural heuristic reply drafts", () => {
       assert.ok(inventory.includes(feature), `expected ${feature}`);
     }
     assert.equal(inventory.split(PORTFOLIO_URL).length - 1, 1);
+    assert.ok(inventory.endsWith(`Portfolio: ${PORTFOLIO_URL}`));
     assert.ok(inventory.length <= THREADS_REPLY_MAX_CHARS);
 
     const pos = generateHeuristicReply({
@@ -154,6 +163,33 @@ describe("natural heuristic reply drafts", () => {
     assert.ok(booking.includes("sistem booking custom"));
     assert.ok(booking.includes("pembayaran/QRIS"));
     assert.ok(!/inventory|stok/i.test(booking));
+  });
+
+  it("mirrors the F&B POS QRIS/cash example style for matching posts", () => {
+    const reply = generateHeuristicReply({
+      category: "Web Application Needed",
+      input: {
+        content:
+          "Butuh aplikasi POS untuk cafe F&B saya, metode pembayaran QRIS dan cash dipisah, integrasi QRIS eksternal juga bisa.",
+      },
+    });
+    assert.match(
+      reply,
+      /^Halo kak! Kebetulan saya bisa bantu develop aplikasi POS khusus F&B dengan metode pembayaran terpisah antara QRIS dan cash\./,
+    );
+    assert.ok(
+      reply.includes(
+        "Untuk QRIS eksternal juga bisa kita diskusikan integrasinya, jadi transaksi tetap tercatat otomatis di sistem.",
+      ),
+    );
+    assert.ok(
+      reply.includes(
+        "Saya bisa bantu buatkan free demo dulu sesuai kebutuhan bisnis kakak. Kalau tertarik, boleh DM ya kak, kita ngobrol santai dulu 😊",
+      ),
+    );
+    assert.ok(reply.endsWith(`\nPortfolio: ${PORTFOLIO_URL}`));
+    assert.equal(reply.split(PORTFOLIO_URL).length - 1, 1);
+    assert.ok(reply.length <= THREADS_REPLY_MAX_CHARS);
   });
 });
 

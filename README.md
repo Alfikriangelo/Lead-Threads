@@ -95,13 +95,17 @@ hardening, and the fail-closed third-party connector adapter).
   leads list can be filtered by website status or searched by name, category,
   address, and phone, and shows six leads per page with full pagination. Local
   leads stay separate from Threads leads and never enter reply automation.
-- **Reply drafts.** Generate, edit, save, and copy AI reply suggestions. Every
-  draft includes the portfolio link `https://alfikriportfolio.vercel.app/`
-  exactly once and stays within the 500-character Threads reply limit. Drafts
-  are not sent automatically by default. When the optional Meta Threads API
-  integration is enabled and a Threads account is connected with
-  `threads_content_publish`, you can explicitly confirm Send to publish a
-  reply from that account, or turn on auto-send in the hourly scheduler.
+- **Reply drafts.** Generate, edit, save, and copy AI reply suggestions.
+  Drafts follow the preferred Threads reply style: a warm greeting tailored to
+  the post, a concrete offer based only on the author's stated needs, a
+  free demo offer based on their business needs, a casual DM invitation, and a
+  final `Portfolio: https://alfikriportfolio.vercel.app/` line. Every draft
+  includes the portfolio link exactly once and stays within the 500-character
+  Threads reply limit. Drafts are not sent automatically by default. When the
+  optional Meta Threads API integration is enabled and a Threads account is
+  connected with `threads_content_publish`, you can explicitly confirm Send to
+  publish a reply from that account, or turn on auto-send in the hourly
+  scheduler.
 - **Feedback learning.** Relevant and Not relevant feedback updates the
   user's learned preference profile on the hourly schedule, gated by a
   feedback fingerprint. Settings shows the active profile counts and last
@@ -162,7 +166,7 @@ Product pages (all require a signed-in session except auth pages):
 | `/search` | Goal search, optional topic keywords, source queries, filters, results, recent search history, manual import |
 | `/history` | Full search history with pagination and per-entry delete |
 | `/automation` | Hourly automation status, latest run, Run now, auto-sent post insights (hourly vs manual-run filter, post/reply details, lead links), and paginated run history with timestamps and links to matching search results |
-| `/leads` | Saved Threads lead list with filters, source filter, and pagination, plus a separate Local business leads group for contacted local leads |
+| `/leads` | Switchable Threads leads and Local business leads views; Threads leads include filters, source filter, and pagination, while Local business leads shows contacted local leads |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
 | `/local-leads` | Google Maps local business discovery, website and contact-status filters, saved lead details with contacted/uncontacted toggle, and Leaflet map |
 | `/settings` | Profile, data sources, hourly automation, AI status, privacy and deletion, session |

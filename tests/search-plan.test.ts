@@ -653,7 +653,7 @@ describe("heuristic universal intent signals", () => {
     assert.equal(analysis.postIntent, "needs_service");
     assert.ok(analysis.isRelevant);
     assert.ok(analysis.topics.includes("website"));
-    assert.match(analysis.suggestedReply ?? "", /^Halo @dapur\.melati,/);
+    assert.match(analysis.suggestedReply ?? "", /^Halo kak @dapur\.melati!/);
     assert.ok(analysis.requirements.some((item) => /juta/i.test(item)));
 
     const store = analyzeHeuristic({
@@ -735,9 +735,8 @@ describe("heuristic universal intent signals", () => {
       "batch PO",
       "multi-user",
       "multi-harga",
-      "HP & laptop",
-      "Budget fleksibel",
-      "konsultasi & demo gratis",
+      "free demo",
+      "Portfolio:",
     ]) {
       assert.ok(reply.includes(phrase), `expected reply to include ${phrase}`);
     }
@@ -751,7 +750,7 @@ describe("heuristic universal intent signals", () => {
     assert.equal(short.classification, "Web Application Needed");
     assert.match(
       short.suggestedReply ?? "",
-      /^Halo kak @warung\.abc! Saya bisa bantu buat aplikasi inventory custom/,
+      /^Halo kak @warung\.abc! Kebetulan saya bisa bantu develop aplikasi inventory custom/,
     );
     assert.ok((short.suggestedReply ?? "").length <= THREADS_REPLY_MAX_CHARS);
   });

@@ -1006,37 +1006,53 @@ export function prefilterNonRelevant(input: AnalyzeInput): AiAnalysis | null {
 
 const REPLY_TEMPLATES: Record<LeadCategory, string> = {
   "Website Development Needed":
-    "I'd love to build your website. Let me start with a free demo so you can see the quality before we talk about a deal. What pages do you need first?",
+    "I can help develop a website that fits your business needs, from the design to the features you need.",
   "Website Redesign Needed":
-    "I can help redesign your site. Let me show you a free demo first so you can see the difference before we talk about a deal. Share the current link?",
+    "I can help redesign your website so it looks cleaner and is easier to update.",
   "E-commerce Website Needed":
-    "I can build your online store. Let me start with a free demo so you can see the quality before we talk about a deal. What are you selling?",
+    "I can help develop an online store that fits your business needs.",
   "Web Application Needed":
-    "I can build your web app. Let me start with a free demo so you can see the quality before we talk about a deal. Which workflow matters most?",
+    "I can help develop a custom web app that fits your business workflow.",
   "Looking for Web Developer":
-    "I'd love to help with your project. Let me start with a free demo so you can see the quality before we talk about a deal. What's the scope?",
+    "I can help develop your website or web app based on what your project needs.",
   "General Business Discussion":
-    "I build websites and web apps. Let me start with a free demo so you can see the quality before we talk about a deal. What are you working on?",
+    "I can help develop a website or web app that fits your needs.",
   "Not Relevant":
-    "I build websites and web apps. Let me start with a free demo so you can see the quality before we talk about a deal. Reach out anytime.",
+    "I can help develop a website or web app that fits your needs.",
 };
 
 const REPLY_TEMPLATES_ID: Record<LeadCategory, string> = {
   "Website Development Needed":
-    "Saya suka bantu buat website barunya. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Halaman apa yang dibutuhkan?",
+    "Kebetulan saya bisa bantu develop website yang sesuai kebutuhan bisnis kakak.",
   "Website Redesign Needed":
-    "Saya bisa bantu redesign website-nya. Mari saya tunjukkan demo gratis dulu supaya Anda lihat perbedaannya sebelum kita bicara kesepakatan. Boleh share link-nya?",
+    "Kebetulan saya bisa bantu redesign website kakak supaya tampilannya lebih rapi dan mudah diupdate.",
   "E-commerce Website Needed":
-    "Saya bisa bikin toko online-nya. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Jual apa?",
+    "Kebetulan saya bisa bantu develop website toko online yang sesuai kebutuhan bisnis kakak.",
   "Web Application Needed":
-    "Saya bisa bangun web app-nya. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Fitur apa yang paling penting?",
+    "Kebetulan saya bisa bantu develop aplikasi web custom sesuai alur bisnis kakak.",
   "Looking for Web Developer":
-    "Saya senang bantu proyek ini. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Scope-nya seperti apa?",
+    "Kebetulan saya bisa bantu develop website atau aplikasi web sesuai kebutuhan proyek kakak.",
   "General Business Discussion":
-    "Saya bikin website dan web app. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Lagi ngerjain apa?",
+    "Kebetulan saya bisa bantu develop website atau aplikasi web sesuai kebutuhan kakak.",
   "Not Relevant":
-    "Saya bikin website dan web app. Mari saya kasih demo gratis dulu supaya Anda lihat kualitasnya sebelum kita bicara kesepakatan. Chat kapan saja ya.",
+    "Kebetulan saya bisa bantu develop website atau aplikasi web sesuai kebutuhan kakak.",
 };
+
+const DEMO_OFFER_ID =
+  "Saya bisa bantu buatkan free demo dulu sesuai kebutuhan bisnis kakak. Kalau tertarik, boleh DM ya kak, kita ngobrol santai dulu 😊";
+const DEMO_OFFER_EN =
+  "I can put together a free demo first based on your business needs. If you're interested, feel free to DM me so we can chat casually 😊";
+
+const F_AND_B_BUSINESS =
+  /\b(?:f&b|fnb|food\s*(?:&|and)\s*beverage|makanan\s*(?:&|dan)?\s*minuman|kuliner|restoran|restaurant|cafe|kafe|kedai|warung|rumah\s*makan|coffee\s*shop|bakery|toko\s*kue|katering|catering|food\s*truck|booth)\b/i;
+
+const POS_BUSINESS =
+  /\b(?:kasir|point\s*of\s*sale|pos|mesin\s*kasir|aplikasi\s*kasir|sistem\s*kasir)\b/i;
+
+const QRIS_PAYMENT = /\bqris\b/i;
+const CASH_PAYMENT = /\b(?:cash|tunai|uang\s*tunai)\b/i;
+const EXTERNAL_PAYMENT_INTEGRATION =
+  /\b(?:qris|payment\s*gateway|midtrans|xendit|e-?wallet|integrasi\s*pembayaran)\b/i;
 
 const INDONESIAN_TEXT_MARKER =
   /\b(yang|dan|untuk|dengan|saya|aku|kami|kita|butuh|membutuhkan|ingin|mau|pengen|tidak|gak|nggak|enggak|belum|bisa|ada|di|ke|dari|ini|itu|jasa|bisnis|usaha|toko|harga|biaya|pembuatan|bikin|buat|rekomendasi|cari|mencari|lowongan|loker|kirim|dong|kak|min|nya)\b/i;
@@ -1063,11 +1079,21 @@ function appProductLabel(
   if (hasEcommerce && !explicitInventoryApp) {
     return indonesian ? "website toko online custom" : "custom online store";
   }
-  if (explicitInventoryApp || (INVENTORY_APP.test(text) && hasStockWords)) {
+  if (explicitInventoryApp) {
     return indonesian ? "aplikasi inventory custom" : "custom inventory app";
   }
-  if (/\b(?:kasir|point\s*of\s*sale|pos)\b/i.test(text)) {
-    return indonesian ? "aplikasi kasir/POS custom" : "custom POS app";
+  if (POS_BUSINESS.test(text)) {
+    if (indonesian) {
+      return F_AND_B_BUSINESS.test(text)
+        ? "aplikasi POS khusus F&B"
+        : "aplikasi kasir/POS custom";
+    }
+    return F_AND_B_BUSINESS.test(text)
+      ? "F&B POS app"
+      : "custom POS app";
+  }
+  if (INVENTORY_APP.test(text) && hasStockWords) {
+    return indonesian ? "aplikasi inventory custom" : "custom inventory app";
   }
   if (/\b(?:booking|reservasi|reservation|appointment|jadwal)\b/i.test(text)) {
     return indonesian ? "sistem booking custom" : "custom booking system";
@@ -1101,10 +1127,20 @@ function buildCustomBusinessAppReply(input: {
   const features = detectBusinessAppFeatures(input.content);
   const indonesian = looksIndonesian(input.content);
   const product = appProductLabel(input.content, indonesian, input.category);
-  const featureList = features
-    .slice(0, 9)
-    .map((feature) => (indonesian ? feature.idLabel : feature.enLabel))
-    .join(", ");
+  const isPosProduct =
+    POS_BUSINESS.test(input.content) && /\bpos\b/i.test(product);
+  const hasQris = QRIS_PAYMENT.test(input.content);
+  const hasCash = CASH_PAYMENT.test(input.content);
+  const separateQrisCash = Boolean(
+    features.some((feature) => feature.key === "payment") && hasQris && hasCash,
+  );
+  const externalIntegration = EXTERNAL_PAYMENT_INTEGRATION.test(input.content);
+  const excluded = new Set<string>();
+  if (separateQrisCash) excluded.add("payment");
+  if (isPosProduct) excluded.add("pos");
+  const remainingFeatures = features
+    .filter((feature) => !excluded.has(feature.key))
+    .map((feature) => (indonesian ? feature.idLabel : feature.enLabel));
   const greeting = indonesian
     ? input.handle
       ? `Halo kak @${input.handle}!`
@@ -1112,14 +1148,61 @@ function buildCustomBusinessAppReply(input: {
     : input.handle
       ? `Hi @${input.handle}!`
       : "Hi there!";
-  const body = indonesian
-    ? featureList
-      ? `${greeting} Saya bisa bantu buat ${product} sesuai kebutuhan: ${featureList}. Bisa diakses dari HP & laptop via browser. Budget fleksibel, yuk konsultasi & demo gratis dulu! Portofolio saya: ${PORTFOLIO_URL}`
-      : `${greeting} Saya bisa bantu buat ${product} sesuai kebutuhan bisnis Anda, fiturnya bisa kita sesuaikan bareng. Bisa diakses dari HP & laptop via browser. Budget fleksibel, yuk konsultasi & demo gratis dulu! Portofolio saya: ${PORTFOLIO_URL}`
-    : featureList
-      ? `${greeting} I can build a ${product} with the features you need: ${featureList}. It works on phone & laptop via browser. Flexible budget, happy to start with a free consultation and demo first! My work: ${PORTFOLIO_URL}`
-      : `${greeting} I can build a ${product} tailored to your business, and we can shape the features together. It works on phone & laptop via browser. Flexible budget, happy to start with a free consultation and demo first! My work: ${PORTFOLIO_URL}`;
-  return ensurePortfolioLink(body, THREADS_REPLY_MAX_CHARS);
+  const paymentClause = separateQrisCash
+    ? indonesian
+      ? " dengan metode pembayaran terpisah antara QRIS dan cash"
+      : " with separate QRIS and cash payment tracking"
+    : "";
+  const integrationSentence = externalIntegration
+    ? indonesian
+      ? "Untuk QRIS eksternal juga bisa kita diskusikan integrasinya, jadi transaksi tetap tercatat otomatis di sistem."
+      : "For external QRIS, we can also discuss the integration so transactions are still recorded automatically in the system."
+    : null;
+  const demoOffer = indonesian ? DEMO_OFFER_ID : DEMO_OFFER_EN;
+  const article =
+    !indonesian &&
+    (/^[aeiou]/i.test(product) || /^f&b/i.test(product))
+      ? "an"
+      : "a";
+
+  const build = (featureCount: number, includeIntegration: boolean): string => {
+    const featureList = remainingFeatures
+      .slice(0, featureCount)
+      .join(", ");
+    const featureClause = featureList
+      ? indonesian
+        ? separateQrisCash
+          ? `, serta fitur ${featureList}`
+          : ` dengan fitur ${featureList}`
+        : separateQrisCash
+          ? `, plus ${featureList}`
+          : ` with ${featureList}`
+      : "";
+    const lead = indonesian
+      ? `${greeting} Kebetulan saya bisa bantu develop ${product}${paymentClause}${featureClause}.`
+      : `${greeting} I can help develop ${article} ${product}${paymentClause}${featureClause}.`;
+    const firstParagraph =
+      includeIntegration && integrationSentence
+        ? `${lead} ${integrationSentence}`
+        : lead;
+    return `${firstParagraph}\n${demoOffer}\nPortfolio: ${PORTFOLIO_URL}`;
+  };
+
+  // Try the complete tailored reply first, then drop optional features (and
+  // finally the integration note) so the important pitch and link always fit.
+  for (let count = remainingFeatures.length; count >= 0; count--) {
+    const candidate = build(count, externalIntegration);
+    if (candidate.length <= THREADS_REPLY_MAX_CHARS) {
+      return ensurePortfolioLink(candidate, THREADS_REPLY_MAX_CHARS);
+    }
+  }
+  for (let count = remainingFeatures.length; count >= 0; count--) {
+    const candidate = build(count, false);
+    if (candidate.length <= THREADS_REPLY_MAX_CHARS) {
+      return ensurePortfolioLink(candidate, THREADS_REPLY_MAX_CHARS);
+    }
+  }
+  return ensurePortfolioLink(build(0, false), THREADS_REPLY_MAX_CHARS);
 }
 
 export function generateHeuristicReply(input: {
@@ -1137,17 +1220,13 @@ export function generateHeuristicReply(input: {
   });
   if (customAppReply) return customAppReply;
   const useIndonesian = looksIndonesian(input.input.content);
-  const greeting = handle
-    ? `${useIndonesian ? "Halo" : "Hi"} @${handle},`
-    : useIndonesian
-      ? "Halo,"
-      : "Hi there,";
+  const greeting = useIndonesian
+    ? `Halo kak${handle ? ` @${handle}` : ""}!`
+    : `Hi${handle ? ` @${handle}` : ""}!`;
   const body = (
     useIndonesian ? REPLY_TEMPLATES_ID : REPLY_TEMPLATES
   )[input.category];
-  const portfolioLine = useIndonesian
-    ? `Portofolio saya: ${PORTFOLIO_URL}`
-    : `Some of my work: ${PORTFOLIO_URL}`;
-  const full = `${greeting} ${body}\n\n${portfolioLine}`;
+  const demoOffer = useIndonesian ? DEMO_OFFER_ID : DEMO_OFFER_EN;
+  const full = `${greeting} ${body}\n${demoOffer}\nPortfolio: ${PORTFOLIO_URL}`;
   return ensurePortfolioLink(full, THREADS_REPLY_MAX_CHARS);
 }

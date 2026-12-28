@@ -820,12 +820,14 @@ describe("Groq reply drafting", () => {
     assert.equal(calls, 2);
   });
 
-  it("includes extracted requirements and topics in the reply prompt", async () => {
+  it("includes extracted requirements, topics, and preferred auto-reply style in the reply prompt", async () => {
     let prompt = "";
+    let systemPrompt = "";
     const fetchImpl: typeof fetch = async (_input, init) => {
       const body = JSON.parse(String(init?.body)) as {
         messages: Array<{ content: string }>;
       };
+      systemPrompt = body.messages[0].content;
       prompt = body.messages[1].content;
       return chatResponse(JSON.stringify({ reply: "Halo kak! Siap bantu." }));
     };
@@ -848,6 +850,16 @@ describe("Groq reply drafting", () => {
       prompt,
       /Stated details \(untrusted quotes from the post\): stok masuk\/keluar; SKU; scan barcode/,
     );
+    assert.ok(systemPrompt.includes("Halo kak!"));
+    assert.ok(systemPrompt.includes("free demo"));
+    assert.ok(systemPrompt.includes("boleh DM ya kak"));
+    assert.ok(systemPrompt.includes("😊"));
+    assert.ok(systemPrompt.includes("QRIS"));
+    assert.ok(
+      systemPrompt.includes("Portfolio: https://alfikriportfolio.vercel.app/"),
+    );
+    assert.match(systemPrompt, /never invent/i);
+    assert.match(prompt, /preferred style/i);
   });
 
   it("normalizes and deduplicates the portfolio link in generated replies", async () => {
