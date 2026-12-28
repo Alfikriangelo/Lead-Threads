@@ -71,11 +71,11 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
         aria-labelledby="history-list-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
               <IconClock className="h-4 w-4" />
             </span>
-            <h2 id="history-list-title" className={sectionTitleClass}>
+            <h2 id="history-list-title" className={`min-w-0 ${sectionTitleClass}`}>
               All searches
             </h2>
           </div>
@@ -102,23 +102,26 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
             {page > 1 ? (
               <Link
                 href={page === 2 ? "/history" : `/history?page=${page - 1}`}
-                className={buttonSecondary}
+                className={`${buttonSecondary} flex-1 sm:flex-none`}
               >
                 Previous
               </Link>
             ) : (
-              <span />
+              <span className="hidden sm:block" />
             )}
-            <span className="text-xs text-muted">
+            <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
               Page {page} of {totalPages}
             </span>
             {hasMore ? (
-              <Link href={`/history?page=${page + 1}`} className={buttonSecondary}>
+              <Link
+                href={`/history?page=${page + 1}`}
+                className={`${buttonSecondary} flex-1 sm:flex-none`}
+              >
                 Next
                 <IconArrowRight className="h-4 w-4" />
               </Link>
             ) : (
-              <span />
+              <span className="hidden sm:block" />
             )}
           </nav>
         ) : null}

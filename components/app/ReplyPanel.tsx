@@ -291,14 +291,14 @@ function ReplyDraftCard({
         className={`${textareaClass} mt-2.5 bg-surface`}
       />
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <p className="text-xs text-muted">
           {content.trim().length}/{MAX_REPLY} characters
         </p>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <button
             type="button"
-            className={buttonSmall}
+            className={`${buttonSmall} flex-1 justify-center sm:flex-none`}
             onClick={() => void save()}
             disabled={saving || !dirty || sent}
           >
@@ -306,7 +306,7 @@ function ReplyDraftCard({
           </button>
           <button
             type="button"
-            className={buttonSmall}
+            className={`${buttonSmall} flex-1 justify-center sm:flex-none`}
             onClick={() => void copy()}
           >
             {copied === "ok" ? (
@@ -318,7 +318,7 @@ function ReplyDraftCard({
           </button>
           <button
             type="button"
-            className={buttonSmallPrimary}
+            className={`${buttonSmallPrimary} flex-1 justify-center sm:flex-none`}
             onClick={() => void send()}
             disabled={sending || sent || !sendReadiness.ready}
             title={!sendReadiness.ready ? sendReadiness.reason ?? undefined : undefined}

@@ -326,27 +326,27 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                   {result.page > 1 ? (
                     <Link
                       href={pageHref(result.page - 1)}
-                      className={buttonSecondary}
+                      className={`${buttonSecondary} flex-1 sm:flex-none`}
                     >
                       Previous
                     </Link>
                   ) : (
-                    <span />
+                    <span className="hidden sm:block" />
                   )}
-                  <span className="text-xs text-muted">
+                  <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
                     Page {result.page} of{" "}
                     {Math.max(1, Math.ceil(result.total / result.limit))}
                   </span>
                   {result.hasMore ? (
                     <Link
                       href={pageHref(result.page + 1)}
-                      className={buttonSecondary}
+                      className={`${buttonSecondary} flex-1 sm:flex-none`}
                     >
                       Next
                       <IconArrowRight className="h-4 w-4" />
                     </Link>
                   ) : (
-                    <span />
+                    <span className="hidden sm:block" />
                   )}
                 </nav>
               ) : null}

@@ -189,7 +189,7 @@ export default function LocalLeadsMap({
   }, [focusKey, mapVersion, selectedId]);
 
   return (
-    <div className="relative z-0 h-[420px] w-full overflow-hidden rounded-card border border-line bg-paper sm:h-[480px] xl:h-[560px]">
+    <div className="relative z-0 h-[300px] w-full overflow-hidden rounded-card border border-line bg-paper sm:h-[420px] lg:h-[480px] xl:h-[560px]">
       <div
         ref={containerRef}
         role="region"

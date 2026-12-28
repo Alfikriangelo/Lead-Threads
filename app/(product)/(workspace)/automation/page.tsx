@@ -265,7 +265,7 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-stretch">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-col sm:items-stretch">
           <Link
             href={`/leads/${insight.leadId}`}
             className={`${buttonSmall} h-8 px-3 text-xs`}
@@ -798,8 +798,8 @@ export default async function AutomationPage({
           aria-labelledby="automation-alerts-title"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-danger-soft text-danger">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger">
                 <IconAlert className="h-4 w-4" />
               </span>
               <h2 id="automation-alerts-title" className={sectionTitleClass}>
@@ -847,11 +847,11 @@ export default async function AutomationPage({
           aria-labelledby="automation-health-title"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
                 <IconShield className="h-4 w-4" />
               </span>
-              <div>
+              <div className="min-w-0">
                 <h2 id="automation-health-title" className={sectionTitleClass}>
                   Workspace health
                 </h2>
@@ -948,11 +948,11 @@ export default async function AutomationPage({
         aria-labelledby="automation-jobs-title"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+          <div className="flex min-w-0 items-start gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
               <IconRefresh className="h-4 w-4" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 id="automation-jobs-title" className={sectionTitleClass}>
                 Durable job queue
               </h2>
@@ -1021,8 +1021,8 @@ export default async function AutomationPage({
         aria-labelledby="automation-events-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
               <IconClock className="h-4 w-4" />
             </span>
             <h2 id="automation-events-title" className={sectionTitleClass}>
@@ -1083,7 +1083,7 @@ export default async function AutomationPage({
             id="event-kind-filter"
             name="eventKind"
             defaultValue={eventKind}
-            className="h-9 rounded-full border border-line bg-surface px-3 text-xs text-ink"
+            className="h-9 max-w-full rounded-full border border-line bg-surface px-3 text-xs text-ink"
           >
             {EVENT_KIND_FILTERS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -1141,11 +1141,11 @@ export default async function AutomationPage({
         aria-labelledby="automation-quality-title"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+          <div className="flex min-w-0 items-start gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
               <IconThumbUp className="h-4 w-4" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 id="automation-quality-title" className={sectionTitleClass}>
                 Reply quality feedback
               </h2>
@@ -1218,8 +1218,8 @@ export default async function AutomationPage({
         aria-labelledby="automation-sent-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
               <IconSend className="h-4 w-4" />
             </span>
             <h2 id="automation-sent-title" className={sectionTitleClass}>
@@ -1350,14 +1350,14 @@ export default async function AutomationPage({
                   sentTrigger,
                   sentPage: sentPage - 1,
                 })}
-                className={buttonSecondary}
+                className={`${buttonSecondary} flex-1 sm:flex-none`}
               >
                 Previous posts
               </Link>
             ) : (
-              <span />
+              <span className="hidden sm:block" />
             )}
-            <span className="text-xs text-muted">
+            <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
               Page {sentPage} of {sentTotalPages}
             </span>
             {sentHasMore ? (
@@ -1367,13 +1367,13 @@ export default async function AutomationPage({
                   sentTrigger,
                   sentPage: sentPage + 1,
                 })}
-                className={buttonSecondary}
+                className={`${buttonSecondary} flex-1 sm:flex-none`}
               >
                 Next posts
                 <IconArrowRight className="h-4 w-4" />
               </Link>
             ) : (
-              <span />
+              <span className="hidden sm:block" />
             )}
           </nav>
         ) : null}
@@ -1384,8 +1384,8 @@ export default async function AutomationPage({
         aria-labelledby="automation-history-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-soft text-accent">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
               <IconClock className="h-4 w-4" />
             </span>
             <h2 id="automation-history-title" className={sectionTitleClass}>
@@ -1424,7 +1424,7 @@ export default async function AutomationPage({
               const view = runView(run);
               return (
                 <li key={run.id} className="py-4 first:pt-0 last:pb-0">
-                  <div className="flex flex-wrap items-start gap-2">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-ink">
@@ -1474,7 +1474,7 @@ export default async function AutomationPage({
                     {run.searchHistoryId ? (
                       <Link
                         href={`/history/${run.searchHistoryId}`}
-                        className={`${buttonSmall} h-8 shrink-0 px-3 text-xs`}
+                        className={`${buttonSmall} h-8 self-start px-3 text-xs sm:shrink-0`}
                         aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
                       >
                         View results
@@ -1499,14 +1499,14 @@ export default async function AutomationPage({
                   sentTrigger,
                   sentPage,
                 })}
-                className={buttonSecondary}
+                className={`${buttonSecondary} flex-1 sm:flex-none`}
               >
                 Previous
               </Link>
             ) : (
-              <span />
+              <span className="hidden sm:block" />
             )}
-            <span className="text-xs text-muted">
+            <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
               Page {page} of {totalPages}
             </span>
             {hasMore ? (
@@ -1516,13 +1516,13 @@ export default async function AutomationPage({
                   sentTrigger,
                   sentPage,
                 })}
-                className={buttonSecondary}
+                className={`${buttonSecondary} flex-1 sm:flex-none`}
               >
                 Next
                 <IconArrowRight className="h-4 w-4" />
               </Link>
             ) : (
-              <span />
+              <span className="hidden sm:block" />
             )}
           </nav>
         ) : null}

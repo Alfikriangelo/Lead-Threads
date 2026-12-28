@@ -115,7 +115,7 @@ export default function ReplyOutcomeFeedback({
           onClick={() =>
             void save({ evaluation: "good", rejectionReason: null, rejectionNotes: null })
           }
-          className={`${buttonSmall} ${
+          className={`${buttonSmall} flex-1 justify-center sm:flex-none ${
             evaluation === "good"
               ? "border-positive bg-positive-soft text-positive"
               : ""
@@ -129,7 +129,7 @@ export default function ReplyOutcomeFeedback({
           aria-pressed={evaluation === "bad"}
           disabled={pending}
           onClick={() => setShowBadForm((open) => !open || evaluation !== "bad")}
-          className={`${buttonSmall} ${
+          className={`${buttonSmall} flex-1 justify-center sm:flex-none ${
             evaluation === "bad"
               ? "border-[#f2c6c1] bg-danger-soft text-danger"
               : ""

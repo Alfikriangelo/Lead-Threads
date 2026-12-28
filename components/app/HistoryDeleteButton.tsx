@@ -37,7 +37,7 @@ export default function HistoryDeleteButton({
   }
 
   return (
-    <div className="text-right">
+    <div className="text-left sm:text-right">
       <button
         type="button"
         className={`${buttonSmall} h-8 px-3 text-xs`}
@@ -49,7 +49,7 @@ export default function HistoryDeleteButton({
         {pending ? "Deleting..." : "Delete"}
       </button>
       {error ? (
-        <p role="alert" className="mt-1.5 flex items-center justify-end gap-1.5 text-xs text-danger">
+        <p role="alert" className="mt-1.5 flex items-center justify-start gap-1.5 text-xs text-danger sm:justify-end">
           <IconAlert className="h-3.5 w-3.5 shrink-0" />
           <span>{error}</span>
         </p>

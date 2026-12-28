@@ -475,7 +475,11 @@ export default function SettingsScheduleForm({
         </div>
       ) : null}
 
-      <button type="submit" className={buttonSmallPrimary} disabled={saving}>
+      <button
+        type="submit"
+        className={`${buttonSmallPrimary} w-full sm:w-auto`}
+        disabled={saving}
+      >
         {saving ? "Saving..." : "Save hourly automation"}
       </button>
     </form>

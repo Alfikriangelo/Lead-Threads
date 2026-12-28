@@ -679,7 +679,7 @@ export default function LocalLeadsExplorer({
               </label>
               <button
                 type="submit"
-                className={buttonPrimary}
+                className={`${buttonPrimary} w-full justify-center sm:w-auto`}
                 disabled={!configured || pending}
               >
                 <IconSearch className="h-4 w-4" />
@@ -833,7 +833,7 @@ export default function LocalLeadsExplorer({
                     }}
                     placeholder="Filter by name, category, address, or phone..."
                     autoComplete="off"
-                    className={`${inputClass} max-w-md`}
+                    className={`${inputClass} min-w-0 flex-1 basis-full sm:basis-56 sm:max-w-md`}
                   />
                   {hasListFilters ? (
                     <button
@@ -844,7 +844,7 @@ export default function LocalLeadsExplorer({
                       Clear filters
                     </button>
                   ) : null}
-                  <span className="text-xs text-muted sm:ml-auto">
+                  <span className="w-full text-xs text-muted sm:ml-auto sm:w-auto">
                     {filteredLeads.length} of {leads.length} shown
                   </span>
                 </div>

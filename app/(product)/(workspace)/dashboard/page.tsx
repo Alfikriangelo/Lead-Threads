@@ -411,12 +411,12 @@ export default async function DashboardPage() {
                         <p className="text-sm font-medium text-ink">
                           {source.label}
                         </p>
+                        <ConnectorStateBadge state={source.state} />
                       </div>
                       <p className="mt-0.5 text-xs leading-relaxed text-body">
                         {source.message}
                       </p>
                     </div>
-                    <ConnectorStateBadge state={source.state} />
                   </li>
                 );
               })}

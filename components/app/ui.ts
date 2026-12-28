@@ -1,9 +1,9 @@
 /** Shared Tailwind class recipes for the product UI. */
 
 export const cardClass =
-  "rounded-card border border-line bg-surface shadow-card";
+  "min-w-0 rounded-card border border-line bg-surface shadow-card";
 
-export const cardPad = "p-5 sm:p-6";
+export const cardPad = "p-4 sm:p-6";
 
 export const eyebrowClass =
   "font-mono text-[0.6875rem] font-medium uppercase tracking-[0.16em] text-accent";

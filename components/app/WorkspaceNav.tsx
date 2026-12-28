@@ -27,7 +27,12 @@ type NavItem = {
 };
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", icon: IconDashboard },
+  {
+    href: "/dashboard",
+    label: "Dashboard",
+    shortLabel: "Home",
+    icon: IconDashboard,
+  },
   { href: "/search", label: "Search", icon: IconSearch },
   {
     href: "/history",
@@ -175,16 +180,18 @@ export function WorkspaceMobileBottomNav() {
           const active = isActivePath(pathname, item.href);
           const Icon = item.icon;
           return (
-            <li key={item.href}>
+            <li key={item.href} className="min-w-0">
               <Link
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-14 flex-col items-center justify-center gap-1 px-0.5 py-2 text-[0.625rem] font-medium transition-colors ${
+                className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0 py-1.5 text-[0.5625rem] font-medium leading-none transition-colors sm:gap-1 sm:px-0.5 sm:py-2 sm:text-[0.625rem] ${
                   active ? "text-accent" : "text-muted hover:text-ink"
                 }`}
               >
-                <Icon className="h-5 w-5" />
-                {item.shortLabel ?? item.label}
+                <Icon className="h-[18px] w-[18px] shrink-0 sm:h-5 sm:w-5" />
+                <span className="max-w-full truncate">
+                  {item.shortLabel ?? item.label}
+                </span>
               </Link>
             </li>
           );

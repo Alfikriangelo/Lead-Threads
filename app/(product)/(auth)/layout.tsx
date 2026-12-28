@@ -6,17 +6,17 @@ export default function AuthLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="flex items-center justify-between gap-4 px-5 py-5 sm:px-8">
+      <header className="flex items-center justify-between gap-3 px-4 py-4 sm:gap-4 sm:px-8 sm:py-5">
         <Link
           href="/"
-          className="inline-flex items-center gap-2.5 font-display text-[1.02rem] font-medium leading-none tracking-[-0.015em] text-ink"
+          className="inline-flex min-w-0 items-center gap-2 font-display text-sm font-medium leading-none tracking-[-0.015em] text-ink sm:gap-2.5 sm:text-[1.02rem]"
         >
-          <BrandMark className="h-6 w-6 [--mark-accent:#4a3bd0]" />
-          <span>Threads Lead Finder</span>
+          <BrandMark className="h-5 w-5 shrink-0 [--mark-accent:#4a3bd0] sm:h-6 sm:w-6" />
+          <span className="truncate">Threads Lead Finder</span>
         </Link>
         <Link
           href="/"
-          className="inline-flex h-9 items-center rounded-full border border-line-strong bg-surface/70 px-3.5 text-[0.8125rem] font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft"
+          className="inline-flex h-9 shrink-0 items-center rounded-full border border-line-strong bg-surface/70 px-3 text-xs font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft sm:px-3.5 sm:text-[0.8125rem]"
         >
           Back to home
         </Link>

@@ -31,7 +31,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
       : undefined;
 
   return (
-    <div className="w-full max-w-[460px] rounded-card border border-line bg-surface p-6 shadow-pop sm:p-8">
+    <div className="w-full max-w-[460px] rounded-card border border-line bg-surface p-5 shadow-pop sm:p-8">
       <p className={eyebrowClass}>Workspace access</p>
       <h1 className="mt-2 font-display text-[2rem] font-medium leading-tight tracking-[-0.03em] text-ink">
         Welcome back

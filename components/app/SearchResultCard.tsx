@@ -219,7 +219,7 @@ export default function SearchResultCard({
         </div>
       ) : null}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         {analysis ? (
           <AnalysisFeedback
             analysisId={analysis.id}
@@ -228,20 +228,23 @@ export default function SearchResultCard({
         ) : (
           <span />
         )}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {post.permalink ? (
             <a
               href={post.permalink}
               target="_blank"
               rel="noopener noreferrer"
-              className={buttonSmall}
+              className={`${buttonSmall} flex-1 justify-center sm:flex-none`}
             >
               Open post
               <IconExternal className="h-3.5 w-3.5" />
             </a>
           ) : null}
           {leadId ? (
-            <Link href={`/leads/${leadId}`} className={buttonSmall}>
+            <Link
+              href={`/leads/${leadId}`}
+              className={`${buttonSmall} flex-1 justify-center sm:flex-none`}
+            >
               <IconCheck className="h-3.5 w-3.5 text-positive" />
               Saved to leads
               <IconArrowRight className="h-3.5 w-3.5" />
@@ -249,7 +252,7 @@ export default function SearchResultCard({
           ) : canSave ? (
             <button
               type="button"
-              className={buttonSmallPrimary}
+              className={`${buttonSmallPrimary} flex-1 justify-center sm:flex-none`}
               onClick={() => void saveLead()}
               disabled={saving}
             >

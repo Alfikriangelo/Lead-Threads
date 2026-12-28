@@ -70,7 +70,7 @@ export default function SearchHistoryList({
         const completedAt = item.completedAt ?? item.createdAt;
         return (
           <li key={item.id} className="py-3.5 first:pt-0 last:pb-0">
-            <div className="flex flex-wrap items-start gap-2">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Link
@@ -110,7 +110,7 @@ export default function SearchHistoryList({
                   </p>
                 ) : null}
               </div>
-              <div className="ml-auto flex shrink-0 items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 sm:ml-auto sm:shrink-0">
                 <Link
                   href={`/history/${item.id}`}
                   className={`${buttonSmall} h-8 px-3 text-xs`}
