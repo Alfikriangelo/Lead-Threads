@@ -17,6 +17,7 @@ import type { DataStore } from "@/lib/store/types";
 import {
   recordAutomationEventSafe,
   raiseAutomationAlertSafe,
+  resolveAutomationAlertSafe,
   safeErrorText,
 } from "./automation-observability";
 import {
@@ -35,6 +36,49 @@ const GLOBAL_REPLY_ERROR_CODES = new Set<ConnectorError["code"]>([
   "not_configured",
   "disabled",
 ]);
+
+const RECURRING_REPLY_ERROR_WINDOW_MS = 60 * 60_000;
+const RECURRING_REPLY_ERROR_THRESHOLD = 3;
+
+async function countRecentAutoReplyErrors(
+  store: DataStore,
+  userId: string,
+): Promise<number> {
+  try {
+    const events = await store.listAutomationEvents(userId, {
+      kind: "auto_reply_error",
+      limit: 50,
+    });
+    const cutoff = Date.now() - RECURRING_REPLY_ERROR_WINDOW_MS;
+    return events.filter((event) => {
+      const createdMs = Date.parse(event.createdAt);
+      return Number.isFinite(createdMs) && createdMs >= cutoff;
+    }).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function maybeRaiseRecurringReplyErrorAlert(
+  store: DataStore,
+  userId: string,
+  input: { leadId: string; postId: string; message: string },
+): Promise<void> {
+  const count = await countRecentAutoReplyErrors(store, userId);
+  if (count < RECURRING_REPLY_ERROR_THRESHOLD) return;
+  await raiseAutomationAlertSafe(store, userId, {
+    alertKey: "auto_reply_recurring_error",
+    severity: "warning",
+    title: "Auto-reply failures are recurring",
+    message: `${count} replies failed in the last hour. Latest: ${input.message}`,
+    metadata: {
+      count,
+      windowMinutes: 60,
+      leadId: input.leadId,
+      postId: input.postId,
+    },
+  });
+}
 
 export type AutomationSendState = {
   maxReplies: number;
@@ -315,10 +359,16 @@ export async function sendAutomatedReplyForScheduledItem(input: {
       // Best effort.
     }
   };
-  const failReplyJob = async (message: string): Promise<void> => {
+  const failReplyJob = async (
+    message: string,
+    deadLetter = false,
+  ): Promise<void> => {
     if (!replyJobId) return;
     try {
-      await store.failAutomationJob(userId, replyJobId, { error: message });
+      await store.failAutomationJob(userId, replyJobId, {
+        error: message,
+        deadLetter,
+      });
     } catch {
       // Best effort.
     }
@@ -425,6 +475,13 @@ export async function sendAutomatedReplyForScheduledItem(input: {
         score: detail.analysis.score,
       },
     });
+    if ((await countRecentAutoReplyErrors(store, userId)) === 0) {
+      await resolveAutomationAlertSafe(
+        store,
+        userId,
+        "auto_reply_recurring_error",
+      );
+    }
     return { kind: "sent" };
   } catch (error) {
     if (isAlreadyCommentedReplyError(error)) {
@@ -462,16 +519,28 @@ export async function sendAutomatedReplyForScheduledItem(input: {
       error,
       "Could not send an automated reply.",
     );
+    const permanent =
+      error instanceof ConnectorError && error.permanent === true;
     await releaseReplyClaim();
-    await failReplyJob(message);
+    // Permanent errors (invalid permalink, 404 post) cannot succeed on retry,
+    // so the reply job dead-letters immediately. Transient errors keep bounded
+    // retry/backoff ownership on the reply job.
+    await failReplyJob(message, permanent);
     const globalError =
       error instanceof ConnectorError &&
-      GLOBAL_REPLY_ERROR_CODES.has(error.code);
+      GLOBAL_REPLY_ERROR_CODES.has(error.code) &&
+      !permanent;
     await recordAutomationEventSafe(store, userId, {
       kind: globalError ? "auto_reply_global_error" : "auto_reply_error",
       level: "error",
       message,
-      metadata: { postId: item.post.id, leadId: lead.id, trigger },
+      metadata: {
+        postId: item.post.id,
+        leadId: lead.id,
+        trigger,
+        permanent,
+        ...(error instanceof ConnectorError ? { code: error.code } : {}),
+      },
     });
     if (globalError) {
       await raiseAutomationAlertSafe(store, userId, {
@@ -483,6 +552,11 @@ export async function sendAutomatedReplyForScheduledItem(input: {
       });
       return { kind: "global_error", message };
     }
+    await maybeRaiseRecurringReplyErrorAlert(store, userId, {
+      leadId: lead.id,
+      postId: item.post.id,
+      message,
+    });
     return { kind: "error", message };
   }
 }
@@ -621,9 +695,8 @@ export async function handleScheduledAnalysisItem(input: {
     deadlineAt: context.deadlineAt,
   });
   recordAutomationOutcome(state, outcome);
-  if (outcome.kind === "error" || outcome.kind === "global_error") {
-    await failAnalysisJob(outcome.message);
-  } else {
-    await completeAnalysisJob();
-  }
+  // The reply job (when auto-send is enabled) owns reply retries and
+  // dead-lettering. The analysis job only covers saving the lead, so it
+  // completes even when the reply attempt fails permanently or transiently.
+  await completeAnalysisJob();
 }

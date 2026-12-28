@@ -794,6 +794,24 @@ describe("hourly search scheduler", () => {
     const updatedSchedule = await store.getSearchSchedule(userId);
     assert.equal(updatedSchedule?.lastRunStatus, "partial");
     assert.equal(updatedSchedule?.lastRunAt, "2026-12-25T13:59:00.000Z");
+
+    // Analysis-only deferrals are info-level, concise, and include real
+    // completed/total progress plus a backlog ETA instead of the long notes.
+    const runEvents = await store.listAutomationEvents(userId, {
+      kind: "scheduled_search_run",
+      limit: 10,
+    });
+    assert.equal(runEvents.length, 1);
+    assert.equal(runEvents[0].level, "info");
+    assert.match(
+      runEvents[0].message,
+      /^Background analysis continues \(0\/1 analyzed, about <1m remaining\)\.$/,
+    );
+    assert.equal(runEvents[0].metadata.analysisOnlyDeferral, true);
+    assert.equal(runEvents[0].metadata.completed, 0);
+    assert.equal(runEvents[0].metadata.total, 1);
+    assert.equal(runEvents[0].metadata.backlogRemaining, 1);
+    assert.equal(runEvents[0].metadata.backlogEtaMs, 6_000);
   });
 
   it("records a manual run separately from the hourly sweep and keeps its timestamps", async () => {
@@ -1112,6 +1130,11 @@ describe("hourly search scheduler", () => {
     assert.equal(runs[0].analysisPending, false);
     assert.equal(runs[0].status, "success");
     assert.equal(runs[0].errorMessage, null);
+    const reconciledSchedule = await store.getSearchSchedule(userId);
+    assert.equal(reconciledSchedule?.lastRunStatus, "success");
+    assert.equal(reconciledSchedule?.lastRunError, null);
+    assert.equal(reconciledSchedule?.lastRepliedCount, 1);
+    assert.equal(reconciledSchedule?.lastRunAt, finishedAt);
 
     // Another minute tick does not double-count or duplicate the reply.
     const second = await runScheduledAnalysisQueue({
@@ -1551,5 +1574,296 @@ describe("hourly search scheduler", () => {
       detail.replies.filter((reply) => Boolean(reply.sentAt)).length,
       1,
     );
+  });
+
+  it("queue worker recovers and executes a stale pending analysis job", async () => {
+    const store = new DemoStore();
+    const userId = `sched-recover-${crypto.randomUUID()}`;
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, {
+        goal: "",
+        keywords: ["website"],
+        limit: 1,
+        autoReply: false,
+        lastRunAt: new Date(nowMs - 3_600_000).toISOString(),
+      }),
+    );
+    const post = await store.upsertPost({
+      userId,
+      source: "threads",
+      externalPostId: `recover-${nowMs}`,
+      authorIdentifier: "buyer",
+      content:
+        "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta.",
+      permalink: null,
+      publishedAt: new Date(nowMs - 30_000).toISOString(),
+      retrievedAt: nowDate.toISOString(),
+    });
+    await store.upsertAnalysis({
+      userId,
+      postId: post.id,
+      isRelevant: true,
+      classification: "Website Development Needed",
+      intent: "Needs a new website",
+      businessContext: "A local bakery",
+      requirements: ["Menu page"],
+      intentScore: 80,
+      relevanceScore: 85,
+      specificityScore: 70,
+      opportunityScore: 80,
+      score: 82,
+      priority: "High",
+      explanation: "The author asks for a website.",
+      suggestedReply: "Halo, siap bantu buat website-nya.",
+      modelProvider: "groq:test-model",
+      modelName: "test-model",
+      promptVersion: "v9-test",
+    });
+    const history = await store.createSearchHistory({
+      userId,
+      dataSource: "threads",
+      keyword: "website",
+      parameters: {
+        keywords: ["website"],
+        limit: 1,
+        analyze: true,
+        schedule: true,
+      },
+      status: "completed",
+      resultCount: 1,
+      errorMessage: null,
+      errorCode: null,
+      completedAt: new Date(nowMs - 30_000).toISOString(),
+    });
+    await store.setSearchHistoryResults(userId, history.id, [
+      { postId: post.id, analysisStatus: "completed" },
+    ]);
+    const job = await store.enqueueAutomationJob({
+      userId,
+      type: "analysis",
+      dedupeKey: `analysis:${history.id}:${post.id}`,
+      maxAttempts: 3,
+      availableAt: new Date(nowMs - 10 * 60_000).toISOString(),
+      payload: { historyId: history.id, postId: post.id },
+    });
+
+    const first = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => nowDate,
+      budgetMs: 30_000,
+    });
+    assert.equal(first.totalProcessed, 0);
+    assert.equal(first.totalReplied, 0);
+
+    const jobs = await store.listAutomationJobs(userId, { type: "analysis" });
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].id, job.id);
+    assert.equal(jobs[0].status, "completed");
+    const leads = await store.listLeads(userId);
+    assert.equal(leads.length, 1);
+    assert.equal(leads[0].postId, post.id);
+
+    const recoveryEvents = await store.listAutomationEvents(userId, {
+      kind: "automation_job_recovered",
+      limit: 10,
+    });
+    assert.equal(recoveryEvents.length, 1);
+    assert.equal(recoveryEvents[0].level, "info");
+    assert.equal(recoveryEvents[0].metadata.requeued, 1);
+    assert.equal(recoveryEvents[0].metadata.analysisExecuted, 1);
+    assert.equal(recoveryEvents[0].metadata.trigger, "hourly");
+
+    // The queue tick surfaces stuck jobs before it recovers them; the next
+    // clean tick resolves the alert.
+    const activeAfterRecovery = await store.listAutomationAlerts(userId);
+    assert.ok(
+      activeAfterRecovery.some(
+        (alert) => alert.alertKey === "automation_jobs_stale_pending",
+      ),
+    );
+    const second = await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs + 60_000),
+      budgetMs: 30_000,
+    });
+    assert.equal(second.totalProcessed, 0);
+    const activeAfterCleanTick = await store.listAutomationAlerts(userId);
+    assert.equal(
+      activeAfterCleanTick.some(
+        (alert) => alert.alertKey === "automation_jobs_stale_pending",
+      ),
+      false,
+    );
+    const recoveryEventsAfter = await store.listAutomationEvents(userId, {
+      kind: "automation_job_recovered",
+      limit: 10,
+    });
+    assert.equal(recoveryEventsAfter.length, 1);
+  });
+
+  it("queue worker raises and resolves dead-letter job alerts after retry", async () => {
+    const store = new DemoStore();
+    const userId = `sched-dead-alert-${crypto.randomUUID()}`;
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, { autoReply: false }),
+    );
+    const job = await store.enqueueAutomationJob({
+      userId,
+      type: "reply",
+      dedupeKey: `reply:dead:${nowMs}`,
+      maxAttempts: 1,
+      availableAt: new Date(nowMs - 60_000).toISOString(),
+      payload: { leadId: "lead-1" },
+    });
+    await store.claimAutomationJob({
+      userId,
+      types: ["reply"],
+      jobId: job.id,
+      nowIso: new Date(nowMs - 30_000).toISOString(),
+      leaseExpiresAt: new Date(nowMs - 10_000).toISOString(),
+    });
+    await store.failAutomationJob(userId, job.id, {
+      error: "Permanent failure",
+      nowIso: new Date(nowMs - 5_000).toISOString(),
+      deadLetter: true,
+    });
+
+    await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => nowDate,
+      budgetMs: 30_000,
+    });
+    const raised = await store.listAutomationAlerts(userId);
+    const alert = raised.find(
+      (item) => item.alertKey === "automation_jobs_dead_letter",
+    );
+    assert.ok(alert);
+    assert.equal(alert.severity, "warning");
+    assert.equal(alert.metadata.count, 1);
+
+    const retried = await store.retryAutomationJob(
+      userId,
+      job.id,
+      nowDate.toISOString(),
+    );
+    assert.equal(retried?.status, "pending");
+    await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => new Date(nowMs + 60_000),
+      budgetMs: 30_000,
+    });
+    const active = await store.listAutomationAlerts(userId);
+    assert.equal(
+      active.some(
+        (item) => item.alertKey === "automation_jobs_dead_letter",
+      ),
+      false,
+    );
+    const resolved = await store.listAutomationAlerts(userId, {
+      includeResolved: true,
+    });
+    assert.ok(
+      resolved.find(
+        (item) => item.alertKey === "automation_jobs_dead_letter",
+      )?.resolvedAt,
+    );
+  });
+
+  it("reconciles stale schedule summaries without overwriting newer runs", async () => {
+    const store = new DemoStore();
+    const nowMs = Date.now();
+    const runFinishedAt = new Date(nowMs - 120_000).toISOString();
+    const createCompletedHistoryAndRun = async (
+      userId: string,
+      runId: string,
+    ) => {
+      const history = await store.createSearchHistory({
+        userId,
+        dataSource: "threads",
+        keyword: "website",
+        parameters: {
+          keywords: ["website"],
+          limit: 1,
+          analyze: true,
+          schedule: true,
+        },
+        status: "completed",
+        resultCount: 0,
+        errorMessage: null,
+        errorCode: null,
+        completedAt: runFinishedAt,
+      });
+      await store.setSearchHistoryResults(userId, history.id, []);
+      await store.createSearchScheduleRun({
+        id: runId,
+        userId,
+        trigger: "hourly",
+        status: "success",
+        goal: "",
+        keywords: ["website"],
+        source: "threads",
+        autoReply: false,
+        startedAt: new Date(Date.parse(runFinishedAt) - 30_000).toISOString(),
+        finishedAt: runFinishedAt,
+        fetchedCount: 0,
+        leadsSavedCount: 0,
+        repliedCount: 0,
+        analysisPending: false,
+        searchHistoryId: history.id,
+        errorMessage: null,
+      });
+      return history;
+    };
+
+    const staleUserId = `sched-summary-stale-${crypto.randomUUID()}`;
+    const staleSchedule = await store.saveSearchSchedule(
+      scheduleFor(staleUserId, {
+        autoReply: false,
+        lastRunAt: runFinishedAt,
+        lastRunStatus: "partial",
+        lastRunError:
+          "Some analyses are still queued and will continue automatically in the background.",
+        lastRepliedCount: 0,
+      }),
+    );
+    await createCompletedHistoryAndRun(staleUserId, "run-stale-summary");
+
+    const newerUserId = `sched-summary-newer-${crypto.randomUUID()}`;
+    const newerLastRunAt = new Date(nowMs - 30_000).toISOString();
+    const newerSchedule = await store.saveSearchSchedule(
+      scheduleFor(newerUserId, {
+        autoReply: false,
+        lastRunAt: newerLastRunAt,
+        lastRunStatus: "failed",
+        lastRunError: "Newer manual failure",
+        lastRepliedCount: 2,
+      }),
+    );
+    await createCompletedHistoryAndRun(newerUserId, "run-newer-summary");
+
+    await runScheduledAnalysisQueue({
+      store,
+      schedules: [staleSchedule, newerSchedule],
+      now: () => new Date(nowMs),
+      budgetMs: 30_000,
+    });
+
+    const healed = await store.getSearchSchedule(staleUserId);
+    assert.equal(healed?.lastRunStatus, "success");
+    assert.equal(healed?.lastRunError, null);
+    assert.equal(healed?.lastRunAt, runFinishedAt);
+    const preserved = await store.getSearchSchedule(newerUserId);
+    assert.equal(preserved?.lastRunStatus, "failed");
+    assert.equal(preserved?.lastRunError, "Newer manual failure");
+    assert.equal(preserved?.lastRunAt, newerLastRunAt);
+    assert.equal(preserved?.lastRepliedCount, 2);
   });
 });

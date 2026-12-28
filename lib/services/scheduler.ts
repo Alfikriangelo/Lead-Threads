@@ -30,6 +30,8 @@ import {
   type AutomationSendState,
 } from "./automation-reply";
 import { saveLeadForUser } from "./leads";
+import { isOrphanedAutomationJob } from "@/lib/automation-jobs";
+import { recoverOrphanedAutomationJobsForUser } from "./automation-job-recovery";
 import {
   raiseAutomationAlertSafe,
   recordAutomationEventSafe,
@@ -39,6 +41,13 @@ import {
   reconcilePendingScheduleRunsForUser,
   reconcileScheduleRunsForHistory,
 } from "./automation-run-reconcile";
+import {
+  estimateAnalysisBacklogEtaMs,
+  formatBacklogEta,
+  PENDING_ANALYSIS_NOTES,
+  summarizeAnalysisProgress,
+  type AnalysisProgressSnapshot,
+} from "./automation-run-status";
 import { processSearchAnalysisBatch, runSearch } from "./search";
 
 /** Stay safely inside the route's 60 second max duration. */
@@ -193,6 +202,59 @@ function isActiveHistory(history: SearchHistoryRecord): boolean {
     history.status === "queued" ||
     history.status === "running"
   );
+}
+
+function isAnalysisDeferralNote(message: string): boolean {
+  return PENDING_ANALYSIS_NOTES.some((note) => message.includes(note));
+}
+
+async function alertForQueueHealth(input: {
+  store: DataStore;
+  userId: string;
+  now: Date;
+}): Promise<void> {
+  const { store, userId, now } = input;
+  try {
+    const jobs = await store.listAutomationJobs(userId, { limit: 200 });
+    const deadLetter = jobs.filter((job) => job.status === "dead_letter").length;
+    const stalePending = jobs.filter(
+      (job) =>
+        (job.status === "pending" || job.status === "running") &&
+        isOrphanedAutomationJob(job, { nowMs: now.getTime() }),
+    ).length;
+    if (deadLetter > 0) {
+      await raiseAutomationAlertSafe(store, userId, {
+        alertKey: "automation_jobs_dead_letter",
+        severity: "warning",
+        title: "Automation jobs need a retry",
+        message: `${deadLetter} automation ${deadLetter === 1 ? "job is" : "jobs are"} dead-lettered. Retry them from the Automation page after fixing the cause.`,
+        metadata: { count: deadLetter },
+      });
+    } else {
+      await resolveAutomationAlertSafe(
+        store,
+        userId,
+        "automation_jobs_dead_letter",
+      );
+    }
+    if (stalePending > 0) {
+      await raiseAutomationAlertSafe(store, userId, {
+        alertKey: "automation_jobs_stale_pending",
+        severity: "warning",
+        title: "Automation jobs are stuck",
+        message: `${stalePending} automation ${stalePending === 1 ? "job has" : "jobs have"} been stuck pending or past its lease for more than 5 minutes.`,
+        metadata: { count: stalePending },
+      });
+    } else {
+      await resolveAutomationAlertSafe(
+        store,
+        userId,
+        "automation_jobs_stale_pending",
+      );
+    }
+  } catch {
+    // Best-effort alerting; never break the queue tick.
+  }
 }
 
 async function listScheduledHistories(
@@ -590,6 +652,14 @@ async function runOneSchedule(
   };
 
   try {
+    await recoverOrphanedAutomationJobsForUser({
+      store: ctx.store,
+      userId,
+      now: ctx.now,
+      deadlineAt: analysisDeadlineMs,
+      trigger: ctx.trigger,
+      state: automationState,
+    });
     let histories = await listScheduledHistories(ctx.store, userId);
     const active = histories.find(isActiveHistory);
 
@@ -730,6 +800,25 @@ async function runOneSchedule(
     const status: SearchScheduleRunStatus =
       errors.length > 0 ? "partial" : "success";
     const errorMessage = joinErrors(errors);
+    const analysisOnlyDeferral =
+      status === "partial" && errors.every(isAnalysisDeferralNote);
+    let analysisProgress: AnalysisProgressSnapshot | null = null;
+    if (searchHistoryId) {
+      try {
+        analysisProgress = summarizeAnalysisProgress(
+          await ctx.store.getSearchHistoryResults(userId, searchHistoryId),
+        );
+      } catch {
+        analysisProgress = null;
+      }
+    }
+    const backlogRemaining = analysisProgress
+      ? Math.max(0, analysisProgress.total - analysisProgress.completed)
+      : 0;
+    const backlogEtaMs =
+      analysisPending && backlogRemaining > 0
+        ? estimateAnalysisBacklogEtaMs(backlogRemaining)
+        : null;
     const finishedAt = ctx.now();
     await ctx.store.updateSearchScheduleRun(userId, {
       lastRunAt: finishedAt.toISOString(),
@@ -752,10 +841,20 @@ async function runOneSchedule(
     await finishDiscoveryJob(null);
     await recordAutomationEventSafe(ctx.store, userId, {
       kind: "scheduled_search_run",
-      level: status === "partial" ? "warning" : "info",
-      message: errorMessage
-        ? `Automation run finished with notes: ${errorMessage}`
-        : "Hourly automation run completed.",
+      level: analysisOnlyDeferral
+        ? "info"
+        : status === "partial"
+          ? "warning"
+          : "info",
+      message: analysisOnlyDeferral
+        ? `Background analysis continues (${analysisProgress?.completed ?? 0}/${analysisProgress?.total ?? 0} analyzed${
+            backlogEtaMs !== null
+              ? `, about ${formatBacklogEta(backlogEtaMs)} remaining`
+              : ""
+          }).`
+        : errorMessage
+          ? `Automation run finished with notes: ${errorMessage}`
+          : "Hourly automation run completed.",
       metadata: {
         trigger: ctx.trigger,
         status,
@@ -763,6 +862,16 @@ async function runOneSchedule(
         leadsSavedCount,
         repliedCount,
         analysisPending,
+        analysisOnlyDeferral,
+        ...(analysisProgress
+          ? {
+              completed: analysisProgress.completed,
+              total: analysisProgress.total,
+            }
+          : {}),
+        ...(backlogEtaMs !== null
+          ? { backlogRemaining, backlogEtaMs }
+          : {}),
       },
     });
     await resolveAutomationAlertSafe(
@@ -1010,6 +1119,21 @@ export async function runScheduledAnalysisQueue(
       }
     }
 
+    // Surface stuck/dead-lettered work before recovery clears stale pending
+    // rows so the operator can see that the queue needed intervention.
+    await alertForQueueHealth({ store, userId: schedule.userId, now: now() });
+    try {
+      await recoverOrphanedAutomationJobsForUser({
+        store,
+        userId: schedule.userId,
+        now,
+        deadlineAt: analysisDeadlineMs,
+        trigger: "hourly",
+      });
+    } catch {
+      // Recovery is best effort; normal queue processing still continues.
+    }
+
     let histories: SearchHistoryRecord[];
     try {
       histories = await listScheduledHistories(store, schedule.userId);
@@ -1127,6 +1251,7 @@ export async function runScheduledAnalysisQueue(
           errors: [],
         });
         if (batch.done && batch.processed > 0) {
+          const progress = summarizeAnalysisProgress(batch.items);
           await recordAutomationEventSafe(store, schedule.userId, {
             kind: "scheduled_analysis_completed",
             level: batch.history.status === "partial" ? "warning" : "info",
@@ -1140,6 +1265,11 @@ export async function runScheduledAnalysisQueue(
               historyId: history.id,
               processed: batch.processed,
               status: batch.history.status,
+              completed: progress.completed,
+              total: progress.total,
+              ...(batch.backlogEtaMs !== null
+                ? { backlogEtaMs: batch.backlogEtaMs }
+                : {}),
             },
           });
         }

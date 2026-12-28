@@ -246,10 +246,30 @@ export function extractThreadsMediaIdFromHtml(
   return null;
 }
 
+const THREADS_PAGE_HEADERS: Record<string, string> = {
+  Accept:
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9",
+  "Cache-Control": "no-cache",
+  Pragma: "no-cache",
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-User": "?1",
+  "Upgrade-Insecure-Requests": "1",
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+};
+
+const DEFAULT_THREADS_MEDIA_ID_ATTEMPTS = 3;
+const DEFAULT_THREADS_MEDIA_ID_RETRY_DELAY_MS = 400;
+
 /**
  * Resolves the ID to use as `reply_to_id` for a stored post. Meta Threads API
  * posts already carry a Graph API media ID; ckclepel and home-feed posts carry
  * the Threads web `pk`/code and must be mapped through their public permalink.
+ * Transient network, 429/5xx, and missing-ID responses are retried with spaced
+ * attempts and browser-like headers (never an Authorization header).
  */
 export async function resolveThreadsReplyTargetId(
   input: {
@@ -257,7 +277,13 @@ export async function resolveThreadsReplyTargetId(
     externalPostId: string;
     permalink: string | null;
   },
-  deps: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  deps: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    attempts?: number;
+    retryDelayMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): Promise<string> {
   if (!requiresThreadsPermalinkResolution(input.source)) {
     return input.externalPostId;
@@ -268,64 +294,111 @@ export async function resolveThreadsReplyTargetId(
     throw new ConnectorError(
       "provider_error",
       "This Threads post is missing a valid public permalink, so its Threads media ID could not be resolved. Copy the reply and post it yourself.",
+      { permanent: true },
     );
   }
 
   const fetchImpl = deps.fetchImpl ?? fetch;
   const timeoutMs = deps.timeoutMs ?? 15_000;
-  let response: Response;
-  try {
-    response = await fetchImpl(target.url, {
-      method: "GET",
-      headers: {
-        Accept: "text/html,application/xhtml+xml",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error) {
-    const name = error instanceof Error ? error.name : "";
-    if (name === "TimeoutError" || name === "AbortError") {
-      throw new ConnectorError(
-        "timeout",
-        "Threads took too long to verify this post. Please try again.",
-      );
-    }
-    throw new ConnectorError(
-      "provider_error",
-      "Could not reach Threads to verify this post. Please try again.",
-    );
-  }
-  if (!response.ok) {
-    if (response.status === 429) {
-      throw new ConnectorError(
-        "rate_limited",
-        "Threads rate limit reached. Wait a few minutes before sending again.",
-      );
-    }
-    throw new ConnectorError(
-      "provider_error",
-      `Threads could not verify this post (HTTP ${response.status}). Please try again.`,
-    );
-  }
+  const attempts = Math.max(
+    1,
+    Math.floor(deps.attempts ?? DEFAULT_THREADS_MEDIA_ID_ATTEMPTS),
+  );
+  const retryDelayMs = Math.max(
+    0,
+    Math.floor(deps.retryDelayMs ?? DEFAULT_THREADS_MEDIA_ID_RETRY_DELAY_MS),
+  );
+  const sleep =
+    deps.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const overallDeadlineMs = Date.now() + Math.max(1, timeoutMs);
 
-  let html: string;
-  try {
-    html = await response.text();
-  } catch {
-    throw new ConnectorError(
-      "provider_error",
-      "Threads could not verify this post. Please try again.",
-    );
-  }
-  const mediaId = extractThreadsMediaIdFromHtml(html, target.shortcode);
-  if (!mediaId) {
-    throw new ConnectorError(
+  const waitBeforeRetry = async (attemptIndex: number): Promise<boolean> => {
+    const remainingMs = overallDeadlineMs - Date.now();
+    if (remainingMs <= 0) return false;
+    const delayMs = Math.min(remainingMs, retryDelayMs * (attemptIndex + 1));
+    if (delayMs > 0) await sleep(delayMs);
+    return overallDeadlineMs - Date.now() > 0;
+  };
+
+  let lastError: ConnectorError | null = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const remainingMs = overallDeadlineMs - Date.now();
+    if (remainingMs <= 0) break;
+    const attemptTimeoutMs = Math.max(1, Math.min(8_000, remainingMs));
+    let response: Response;
+    try {
+      response = await fetchImpl(target.url, {
+        method: "GET",
+        headers: THREADS_PAGE_HEADERS,
+        cache: "no-store",
+        redirect: "follow",
+        signal: AbortSignal.timeout(attemptTimeoutMs),
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      lastError =
+        name === "TimeoutError" || name === "AbortError"
+          ? new ConnectorError(
+              "timeout",
+              "Threads took too long to verify this post. Please try again.",
+            )
+          : new ConnectorError(
+              "provider_error",
+              "Could not reach Threads to verify this post. Please try again.",
+            );
+      if (attempt < attempts - 1 && (await waitBeforeRetry(attempt))) continue;
+      throw lastError;
+    }
+
+    if (!response.ok) {
+      const status = response.status;
+      const transient = status === 429 || status === 408 || status >= 500;
+      lastError =
+        status === 429
+          ? new ConnectorError(
+              "rate_limited",
+              "Threads rate limit reached. Wait a few minutes before sending again.",
+            )
+          : new ConnectorError(
+              "provider_error",
+              `Threads could not verify this post (HTTP ${status}). Please try again.`,
+              { permanent: !transient },
+            );
+      if (transient && attempt < attempts - 1 && (await waitBeforeRetry(attempt))) {
+        continue;
+      }
+      throw lastError;
+    }
+
+    let html: string;
+    try {
+      html = await response.text();
+    } catch {
+      lastError = new ConnectorError(
+        "provider_error",
+        "Threads could not verify this post. Please try again.",
+      );
+      if (attempt < attempts - 1 && (await waitBeforeRetry(attempt))) continue;
+      throw lastError;
+    }
+    const mediaId = extractThreadsMediaIdFromHtml(html, target.shortcode);
+    if (mediaId) return mediaId;
+    lastError = new ConnectorError(
       "provider_error",
       "Threads did not return a media ID for this post. Copy the reply and post it yourself.",
     );
+    if (attempt < attempts - 1 && (await waitBeforeRetry(attempt))) continue;
+    throw lastError;
   }
-  return mediaId;
+
+  throw (
+    lastError ??
+    new ConnectorError(
+      "timeout",
+      "Threads took too long to verify this post. Please try again.",
+    )
+  );
 }
 
 async function searchOneKeyword(

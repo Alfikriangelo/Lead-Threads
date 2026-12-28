@@ -7,6 +7,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { ApiError } from "@/lib/api";
 import { encryptSecret } from "@/lib/crypto";
 import type {
+  DataSource,
   LeadDetail,
   SearchHistoryRecord,
   SearchPlan,
@@ -17,7 +18,11 @@ import {
   retryAutomatedReplyForLead,
   type LeadAutoReplyEligibility,
 } from "@/lib/services/auto-reply-eligibility";
-import { sendAutomatedReplyForScheduledItem } from "@/lib/services/automation-reply";
+import {
+  createAutomationSendState,
+  handleScheduledAnalysisItem,
+  sendAutomatedReplyForScheduledItem,
+} from "@/lib/services/automation-reply";
 import { DemoStore } from "@/lib/store/demo-store";
 import type { UpsertAnalysisInput } from "@/lib/store/types";
 
@@ -94,6 +99,9 @@ async function seedLead(
   store: DemoStore,
   options: {
     now?: Date;
+    userId?: string;
+    source?: DataSource;
+    permalink?: string | null;
     publishedAt?: string | null;
     content?: string;
     score?: number;
@@ -108,7 +116,7 @@ async function seedLead(
   } = {},
 ) {
   const now = options.now ?? NOW;
-  const userId = `elig-${randomUUID()}`;
+  const userId = options.userId ?? `elig-${randomUUID()}`;
   const externalPostId = nextExternalPostId();
   const publishedAt =
     options.publishedAt === undefined
@@ -116,12 +124,12 @@ async function seedLead(
       : options.publishedAt;
   const post = await store.upsertPost({
     userId,
-    source: "threads",
+    source: options.source ?? "threads",
     externalPostId,
     authorIdentifier: "buyer",
     content:
       options.content ?? "Butuh jasa pembuatan website untuk toko kue saya.",
-    permalink: null,
+    permalink: options.permalink ?? null,
     publishedAt,
     retrievedAt: "2026-12-25T09:00:00.000Z",
   });
@@ -829,5 +837,214 @@ describe("manual retry auto-reply service", () => {
     assert.equal(jobs[0].attempts, 1);
     assert.equal(jobs[0].leaseExpiresAt, null);
     assert.equal(jobs[0].lastError?.includes("abcdefgh12345"), false);
+  });
+
+  it("completes the analysis job and dead-letters the reply job on a permanent failure", async () => {
+    const store = new DemoStore();
+    const seeded = await seedLead(store, {
+      source: "ckelepel_threads",
+      permalink: "https://www.threads.com/@buyer/post/DhUIr2iFmP0",
+    });
+    globalThis.fetch = (async () =>
+      jsonResponse({ error: { message: "not found" } }, 404)) as typeof fetch;
+    const detail = await store.getLeadDetail(seeded.userId, seeded.lead.id);
+    assert.ok(detail);
+
+    await handleScheduledAnalysisItem({
+      store,
+      userId: seeded.userId,
+      item: {
+        post: detail.post,
+        analysis: detail.analysis,
+        leadId: detail.id,
+      },
+      context: {
+        history: seeded.history!,
+        schedule: seeded.schedule,
+        trigger: "hourly",
+        allowDisabledSchedule: false,
+        now: () => seeded.now,
+        deadlineAt: seeded.now.getTime() + 30_000,
+        state: createAutomationSendState(2),
+      },
+    });
+
+    const analysisJobs = await store.listAutomationJobs(seeded.userId, {
+      type: "analysis",
+    });
+    assert.equal(analysisJobs.length, 1);
+    assert.equal(analysisJobs[0].status, "completed");
+    const replyJobs = await store.listAutomationJobs(seeded.userId, {
+      type: "reply",
+    });
+    assert.equal(replyJobs.length, 1);
+    assert.equal(replyJobs[0].status, "dead_letter");
+    assert.equal(replyJobs[0].attempts, 1);
+    assert.match(replyJobs[0].lastError ?? "", /HTTP 404/);
+
+    const after = await store.getLeadDetail(seeded.userId, seeded.lead.id);
+    assert.equal(after?.status, "New");
+    assert.equal(
+      after?.replies.filter((reply) => Boolean(reply.sentAt)).length,
+      0,
+    );
+    assert.equal(
+      await store.getAutomationReplyClaim(seeded.userId, seeded.post.id),
+      null,
+    );
+    const errors = await store.listAutomationEvents(seeded.userId, {
+      kind: "auto_reply_error",
+    });
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].metadata.permanent, true);
+    assert.equal((await store.listAutomationAlerts(seeded.userId)).length, 0);
+  });
+
+  it("keeps the reply job retryable for transient failures while completing analysis", async () => {
+    const store = new DemoStore();
+    const seeded = await seedLead(store);
+    globalThis.fetch = (async (input) => {
+      if (String(input).includes("/conversation?")) {
+        return jsonResponse({ data: [] });
+      }
+      return jsonResponse({ error: { message: "unavailable" } }, 503);
+    }) as typeof fetch;
+    const detail = await store.getLeadDetail(seeded.userId, seeded.lead.id);
+    assert.ok(detail);
+
+    await handleScheduledAnalysisItem({
+      store,
+      userId: seeded.userId,
+      item: {
+        post: detail.post,
+        analysis: detail.analysis,
+        leadId: detail.id,
+      },
+      context: {
+        history: seeded.history!,
+        schedule: seeded.schedule,
+        trigger: "hourly",
+        allowDisabledSchedule: false,
+        now: () => seeded.now,
+        deadlineAt: seeded.now.getTime() + 30_000,
+        state: createAutomationSendState(2),
+      },
+    });
+
+    const analysisJobs = await store.listAutomationJobs(seeded.userId, {
+      type: "analysis",
+    });
+    assert.equal(analysisJobs.length, 1);
+    assert.equal(analysisJobs[0].status, "completed");
+    const replyJobs = await store.listAutomationJobs(seeded.userId, {
+      type: "reply",
+    });
+    assert.equal(replyJobs.length, 1);
+    assert.equal(replyJobs[0].status, "pending");
+    assert.equal(replyJobs[0].attempts, 1);
+    assert.equal(replyJobs[0].leaseExpiresAt, null);
+    assert.ok(replyJobs[0].lastError);
+
+    const errors = await store.listAutomationEvents(seeded.userId, {
+      kind: "auto_reply_error",
+    });
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].metadata.permanent, false);
+  });
+
+  it("raises a recurring auto-reply alert after three recent errors and resolves it on a clean send", async () => {
+    const store = new DemoStore();
+    const userId = `recurring-${randomUUID()}`;
+    globalThis.fetch = (async (input) => {
+      if (String(input).includes("/conversation?")) {
+        return jsonResponse({ data: [] });
+      }
+      return jsonResponse({ error: { message: "unavailable" } }, 503);
+    }) as typeof fetch;
+
+    let latestSchedule: SearchSchedule | null = null;
+    for (let index = 0; index < 3; index += 1) {
+      const seeded = await seedLead(store, { userId });
+      latestSchedule = seeded.schedule;
+      const detail = await store.getLeadDetail(seeded.userId, seeded.lead.id);
+      assert.ok(detail);
+      const outcome = await sendAutomatedReplyForScheduledItem({
+        store,
+        userId: seeded.userId,
+        history: seeded.history!,
+        item: {
+          post: detail.post,
+          analysis: detail.analysis,
+          leadId: detail.id,
+        },
+        schedule: seeded.schedule,
+        trigger: "hourly",
+        now: () => seeded.now,
+        deadlineAt: seeded.now.getTime() + 30_000,
+      });
+      assert.equal(outcome.kind, "error");
+      const activeAlerts = await store.listAutomationAlerts(userId);
+      if (index < 2) {
+        assert.equal(
+          activeAlerts.some(
+            (alert) => alert.alertKey === "auto_reply_recurring_error",
+          ),
+          false,
+        );
+      } else {
+        const alert = activeAlerts.find(
+          (item) => item.alertKey === "auto_reply_recurring_error",
+        );
+        assert.ok(alert);
+        assert.equal(alert.severity, "warning");
+        assert.equal(alert.title, "Auto-reply failures are recurring");
+        assert.equal(alert.metadata.count, 3);
+      }
+    }
+    assert.ok(latestSchedule);
+
+    // A clean send resolves a previously raised recurring-error alert.
+    const clean = await seedLead(store);
+    await store.recordAutomationAlert({
+      userId: clean.userId,
+      alertKey: "auto_reply_recurring_error",
+      severity: "warning",
+      title: "Auto-reply failures are recurring",
+      message: "Previously failing.",
+      metadata: { count: 3 },
+    });
+    installPublishFetch();
+    const cleanDetail = await store.getLeadDetail(
+      clean.userId,
+      clean.lead.id,
+    );
+    assert.ok(cleanDetail);
+    const sent = await sendAutomatedReplyForScheduledItem({
+      store,
+      userId: clean.userId,
+      history: clean.history!,
+      item: {
+        post: cleanDetail.post,
+        analysis: cleanDetail.analysis,
+        leadId: cleanDetail.id,
+      },
+      schedule: clean.schedule,
+      trigger: "hourly",
+      now: () => clean.now,
+      deadlineAt: clean.now.getTime() + 30_000,
+    });
+    assert.equal(sent.kind, "sent");
+    const active = await store.listAutomationAlerts(clean.userId);
+    assert.equal(
+      active.some((alert) => alert.alertKey === "auto_reply_recurring_error"),
+      false,
+    );
+    const all = await store.listAutomationAlerts(clean.userId, {
+      includeResolved: true,
+    });
+    assert.ok(
+      all.find((alert) => alert.alertKey === "auto_reply_recurring_error")
+        ?.resolvedAt,
+    );
   });
 });

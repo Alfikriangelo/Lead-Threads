@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { AutomationMetadata } from "@/lib/domain";
+import { isRetryableAutomationJob } from "@/lib/automation-jobs";
 import {
   sanitizeAutomationMetadata,
   sanitizeAutomationText,
@@ -179,11 +180,23 @@ describe("automation observability sanitization", () => {
     assert.equal(kindEvents.length, 1);
     assert.equal(kindEvents[0].message, "Automated reply sent.");
     assert.equal(await store.countAutomationEvents(userId), 2);
+    assert.equal(
+      await store.countAutomationEvents(userId, { level: "error" }),
+      1,
+    );
+    assert.equal(
+      await store.countAutomationEvents(userId, { kind: "auto_reply_sent" }),
+      1,
+    );
 
     // A fresh store instance reads persisted observability rows.
     const reloaded = new DemoStore();
     assert.equal(await reloaded.countAutomationEvents(userId), 2);
     assert.equal(await reloaded.countAutomationEvents(otherUser), 1);
+    assert.equal(
+      await reloaded.countAutomationEvents(otherUser, { level: "error" }),
+      0,
+    );
 
     const alert = await store.recordAutomationAlert({
       userId,
@@ -604,6 +617,162 @@ describe("durable automation jobs", () => {
       await store.retryAutomationJob(userId, "missing-job-id"),
       null,
     );
+  });
+
+  it("recovers orphaned pending and expired running jobs, dead-letters exhausted ones, and cleans old discovery jobs", async () => {
+    const store = new DemoStore();
+    const userId = `job-recover-user-${crypto.randomUUID()}`;
+    const nowIso = "2030-01-01T01:00:00.000Z";
+    const oldIso = "2030-01-01T00:00:00.000Z";
+    const makeJob = async (input: {
+      type: "analysis" | "discovery" | "reply";
+      dedupeKey: string;
+      maxAttempts?: number;
+    }) => {
+      const job = await store.enqueueAutomationJob({
+        userId,
+        type: input.type,
+        dedupeKey: input.dedupeKey,
+        maxAttempts: input.maxAttempts ?? 3,
+        availableAt: oldIso,
+        payload: { historyId: "h1", postId: "p1" },
+      });
+      return job;
+    };
+
+    const pendingAnalysis = await makeJob({
+      type: "analysis",
+      dedupeKey: "analysis:h1:p1",
+    });
+    const runningAnalysis = await makeJob({
+      type: "analysis",
+      dedupeKey: "analysis:h1:p2",
+      maxAttempts: 1,
+    });
+    await store.claimAutomationJob({
+      userId,
+      types: ["analysis"],
+      jobId: runningAnalysis.id,
+      nowIso: oldIso,
+      leaseExpiresAt: "2030-01-01T00:01:00.000Z",
+    });
+    const expiredReply = await makeJob({
+      type: "reply",
+      dedupeKey: "reply:h1:p1",
+    });
+    await store.claimAutomationJob({
+      userId,
+      types: ["reply"],
+      jobId: expiredReply.id,
+      nowIso: oldIso,
+      leaseExpiresAt: "2030-01-01T00:01:00.000Z",
+    });
+    const oldDiscovery = await makeJob({
+      type: "discovery",
+      dedupeKey: "discovery:old",
+    });
+    const freshPending = await store.enqueueAutomationJob({
+      userId,
+      type: "analysis",
+      dedupeKey: "analysis:fresh",
+      maxAttempts: 3,
+      availableAt: nowIso,
+    });
+    const completed = await makeJob({
+      type: "analysis",
+      dedupeKey: "analysis:done",
+    });
+    await store.completeAutomationJob(userId, completed.id);
+
+    const recovered = await store.recoverOrphanedAutomationJobs(userId, {
+      nowIso,
+    });
+    assert.equal(recovered.requeued, 2);
+    assert.equal(recovered.deadLettered, 1);
+    assert.equal(recovered.cleaned, 1);
+    // Only requeued analysis jobs are returned for immediate execution;
+    // dead-lettered jobs stay available for manual retry instead.
+    assert.deepEqual(
+      recovered.analysisJobs.map((job) => job.id),
+      [pendingAnalysis.id],
+    );
+
+    const jobs = await store.listAutomationJobs(userId, { limit: 20 });
+    const byId = new Map(jobs.map((job) => [job.id, job]));
+    assert.equal(byId.get(pendingAnalysis.id)?.status, "pending");
+    assert.equal(byId.get(pendingAnalysis.id)?.availableAt, nowIso);
+    assert.equal(byId.get(runningAnalysis.id)?.status, "dead_letter");
+    assert.equal(byId.get(runningAnalysis.id)?.attempts, 1);
+    assert.equal(byId.get(expiredReply.id)?.status, "pending");
+    assert.equal(byId.get(expiredReply.id)?.leaseExpiresAt, null);
+    assert.equal(byId.get(oldDiscovery.id)?.status, "completed");
+    assert.equal(byId.get(freshPending.id)?.status, "pending");
+    assert.equal(byId.get(completed.id)?.status, "completed");
+
+    const retryable = isRetryableAutomationJob(
+      {
+        type: "analysis",
+        status: "pending",
+        availableAt: oldIso,
+        leaseExpiresAt: null,
+        updatedAt: oldIso,
+      },
+      Date.parse(nowIso),
+    );
+    assert.equal(retryable, true);
+    assert.equal(
+      isRetryableAutomationJob(
+        {
+          type: "analysis",
+          status: "pending",
+          availableAt: nowIso,
+          leaseExpiresAt: null,
+          updatedAt: nowIso,
+        },
+        Date.parse(nowIso),
+      ),
+      false,
+    );
+    assert.equal(
+      isRetryableAutomationJob(
+        {
+          type: "reply",
+          status: "dead_letter",
+          availableAt: oldIso,
+          leaseExpiresAt: null,
+          updatedAt: oldIso,
+        },
+        Date.parse(nowIso),
+      ),
+      true,
+    );
+  });
+
+  it("immediately dead-letters a job when failAutomationJob is told the error is permanent", async () => {
+    const store = new DemoStore();
+    const userId = `job-permanent-user-${crypto.randomUUID()}`;
+    const nowIso = "2030-01-01T00:00:00.000Z";
+    const job = await store.enqueueAutomationJob({
+      userId,
+      type: "reply",
+      dedupeKey: "reply:permanent",
+      maxAttempts: 3,
+      availableAt: nowIso,
+    });
+    await store.claimAutomationJob({
+      userId,
+      types: ["reply"],
+      jobId: job.id,
+      nowIso,
+      leaseExpiresAt: "2030-01-01T00:02:00.000Z",
+    });
+    const failed = await store.failAutomationJob(userId, job.id, {
+      error: "Invalid permalink",
+      nowIso,
+      deadLetter: true,
+    });
+    assert.equal(failed?.status, "dead_letter");
+    assert.equal(failed?.attempts, 1);
   });
 });
 

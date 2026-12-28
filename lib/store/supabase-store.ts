@@ -54,6 +54,7 @@ import {
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
+import { isOrphanedAutomationJob } from "@/lib/automation-jobs";
 import {
   sanitizeAutomationMetadata,
   sanitizeAutomationText,
@@ -72,6 +73,8 @@ import type {
   ListAutomationJobsOptions,
   ListAutomationSentRepliesOptions,
   MarkReplySentInput,
+  RecoverOrphanedAutomationJobsInput,
+  RecoverOrphanedAutomationJobsResult,
   RecordAutomationAlertInput,
   RecordAutomationEventInput,
   SaveConnectionInput,
@@ -1946,11 +1949,17 @@ export class SupabaseStore implements DataStore {
     return asRows(data).map(mapAutomationEvent);
   }
 
-  async countAutomationEvents(userId: string): Promise<number> {
-    const { count, error } = await this.supabase
+  async countAutomationEvents(
+    userId: string,
+    options: Pick<ListAutomationEventsOptions, "level" | "kind"> = {},
+  ): Promise<number> {
+    let query = this.supabase
       .from("automation_events")
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId);
+    if (options.level !== undefined) query = query.eq("level", options.level);
+    if (options.kind !== undefined) query = query.eq("kind", options.kind);
+    const { count, error } = await query;
     if (error) fail("Could not count automation events", error);
     return count ?? 0;
   }
@@ -2178,7 +2187,12 @@ export class SupabaseStore implements DataStore {
   async failAutomationJob(
     userId: string,
     jobId: string,
-    input: { error: string; retryDelayMs?: number; nowIso?: string },
+    input: {
+      error: string;
+      retryDelayMs?: number;
+      nowIso?: string;
+      deadLetter?: boolean;
+    },
   ): Promise<AutomationJobRecord | null> {
     const current = await this.supabase
       .from("automation_jobs")
@@ -2193,7 +2207,8 @@ export class SupabaseStore implements DataStore {
     const delayMs =
       input.retryDelayMs ??
       Math.min(3_600_000, 60_000 * 2 ** Math.max(0, job.attempts - 1));
-    const deadLetter = job.attempts >= job.maxAttempts;
+    const deadLetter =
+      input.deadLetter === true || job.attempts >= job.maxAttempts;
     const baseMs = Date.parse(timestamp);
     const patch = {
       status: deadLetter ? "dead_letter" : "pending",
@@ -2279,6 +2294,87 @@ export class SupabaseStore implements DataStore {
     const { count, error } = await query;
     if (error) fail("Could not count automation jobs", error);
     return count ?? 0;
+  }
+
+  async recoverOrphanedAutomationJobs(
+    userId: string,
+    input: RecoverOrphanedAutomationJobsInput = {},
+  ): Promise<RecoverOrphanedAutomationJobsResult> {
+    const timestamp = input.nowIso ?? new Date().toISOString();
+    const nowMs = Date.parse(timestamp);
+    const effectiveNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const limit = Math.min(200, Math.max(1, Math.floor(input.limit ?? 100)));
+    const result: RecoverOrphanedAutomationJobsResult = {
+      requeued: 0,
+      deadLettered: 0,
+      cleaned: 0,
+      analysisJobs: [],
+    };
+    const { data, error } = await this.supabase
+      .from("automation_jobs")
+      .select("*")
+      .eq("user_id", userId)
+      .in("status", ["pending", "running"])
+      .order("created_at", { ascending: true })
+      .limit(Math.min(500, limit * 3));
+    if (error) fail("Could not load orphaned automation jobs", error);
+    const orphaned = asRows(data)
+      .map(mapAutomationJob)
+      .filter((job) =>
+        isOrphanedAutomationJob(job, {
+          nowMs: effectiveNowMs,
+          stalePendingMs: input.stalePendingMs,
+        }),
+      )
+      .slice(0, limit);
+    for (const job of orphaned) {
+      const cleanDiscovery = job.type === "discovery";
+      const deadLetter = !cleanDiscovery && job.attempts >= job.maxAttempts;
+      const patch: Record<string, unknown> = {
+        status: cleanDiscovery
+          ? "completed"
+          : deadLetter
+            ? "dead_letter"
+            : "pending",
+        lease_expires_at: null,
+        updated_at: timestamp,
+        ...(cleanDiscovery ? { completed_at: timestamp } : {}),
+        ...(!cleanDiscovery && !deadLetter
+          ? { available_at: timestamp, completed_at: null }
+          : {}),
+        ...(deadLetter
+          ? {
+              last_error:
+                job.lastError ??
+                "Recovered after its lease expired with no attempts remaining.",
+            }
+          : cleanDiscovery
+            ? { last_error: null }
+            : {}),
+      };
+      const { data: updated, error: updateError } = await this.supabase
+        .from("automation_jobs")
+        .update(patch)
+        .eq("user_id", userId)
+        .eq("id", job.id)
+        .select("*")
+        .maybeSingle();
+      if (updateError) fail("Could not recover orphaned automation job", updateError);
+      const mapped = updated ? mapAutomationJob(asRow(updated)) : null;
+      if (cleanDiscovery) {
+        result.cleaned += 1;
+      } else if (deadLetter) {
+        result.deadLettered += 1;
+      } else {
+        result.requeued += 1;
+        if (job.type === "analysis") {
+          result.analysisJobs.push(
+            mapped ?? { ...job, status: "pending", availableAt: timestamp },
+          );
+        }
+      }
+    }
+    return result;
   }
 
   async upsertReplyOutcome(

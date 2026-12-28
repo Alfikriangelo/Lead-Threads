@@ -1386,6 +1386,21 @@ describe("heuristic pre-filter", () => {
     });
     assert.ok(hiring);
     assert.equal(hiring.postIntent, "hiring");
+
+    const jobSeeker = prefilterNonRelevant({
+      content:
+        "Open to work as a web developer, looking for a job building websites.",
+    });
+    assert.ok(jobSeeker);
+    assert.equal(jobSeeker.isRelevant, false);
+    assert.equal(jobSeeker.classification, "Not Relevant");
+    assert.equal(
+      prefilterNonRelevant({
+        content: "Saya butuh website untuk portofolio lamaran kerja.",
+      }),
+      null,
+      "a direct first-person buyer need reaches AI analysis",
+    );
   });
 
   it("guards provider ads, advice, and discussion posts from buyer results", () => {

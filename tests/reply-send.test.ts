@@ -807,9 +807,109 @@ describe("Threads media ID resolution", () => {
         (error: unknown) =>
           error instanceof ConnectorError &&
           error.code === "provider_error" &&
+          error.permanent === true &&
           /permalink/i.test(error.message),
       );
     }
+  });
+
+  it("retries missing media IDs with spaced attempts and browser-like headers", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const delays: number[] = [];
+    const mediaId = await resolveThreadsReplyTargetId(
+      {
+        source: "ckelepel_threads",
+        externalPostId: "4058907362031199220",
+        permalink: "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+      },
+      {
+        timeoutMs: 5_000,
+        retryDelayMs: 400,
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+        fetchImpl: (async (input, init) => {
+          calls.push({ url: String(input), init: init ?? {} });
+          if (calls.length === 1) {
+            return new Response("<html>no media id yet</html>", {
+              status: 200,
+            });
+          }
+          return new Response(
+            '<script>{"code":"DhUIr2iFmP0","fbid":"17963897994015816"}</script>',
+            { status: 200 },
+          );
+        }) as typeof fetch,
+      },
+    );
+    assert.equal(mediaId, "17963897994015816");
+    assert.equal(calls.length, 2);
+    assert.deepEqual(delays, [400]);
+    const headers = calls[0].init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, undefined);
+    assert.match(headers["User-Agent"] ?? "", /Mozilla\/5\.0/);
+    assert.match(headers.Accept ?? "", /text\/html/);
+    assert.equal(calls[0].init.redirect, "follow");
+  });
+
+  it("keeps transient network and provider errors retryable across attempts", async () => {
+    let calls = 0;
+    const delays: number[] = [];
+    await assert.rejects(
+      resolveThreadsReplyTargetId(
+        {
+          source: "ckelepel_threads",
+          externalPostId: "4058907362031199220",
+          permalink: "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+        },
+        {
+          timeoutMs: 5_000,
+          retryDelayMs: 100,
+          sleep: async (ms) => {
+            delays.push(ms);
+          },
+          fetchImpl: (async () => {
+            calls += 1;
+            return new Response("upstream unavailable", { status: 503 });
+          }) as typeof fetch,
+        },
+      ),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.code === "provider_error" &&
+        error.permanent === false,
+    );
+    assert.equal(calls, 3);
+    assert.deepEqual(delays, [100, 200]);
+  });
+
+  it("marks non-transient HTTP failures permanent without retrying", async () => {
+    let calls = 0;
+    await assert.rejects(
+      resolveThreadsReplyTargetId(
+        {
+          source: "ckelepel_threads",
+          externalPostId: "4058907362031199220",
+          permalink: "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+        },
+        {
+          timeoutMs: 5_000,
+          sleep: async () => {
+            throw new Error("should not sleep");
+          },
+          fetchImpl: (async () => {
+            calls += 1;
+            return new Response("not found", { status: 404 });
+          }) as typeof fetch,
+        },
+      ),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.code === "provider_error" &&
+        error.permanent === true &&
+        /HTTP 404/.test(error.message),
+    );
+    assert.equal(calls, 1);
   });
 });
 

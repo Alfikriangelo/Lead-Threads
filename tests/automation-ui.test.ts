@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { before, describe, it } from "node:test";
@@ -188,14 +188,19 @@ describe("automation monitoring UI contract", () => {
     );
     assert.match(
       src,
-      /import \{\s*presentAutomationRun,\s*type AutomationRunView,\s*\} from "@\/lib\/services\/automation-run-status"/,
+      /import \{\s*presentAutomationRun,\s*summarizeAnalysisProgress,\s*type AnalysisProgressSnapshot,\s*type AutomationRunView,\s*\} from "@\/lib\/services\/automation-run-status"/,
+    );
+    assert.match(
+      src,
+      /import \{ isRetryableAutomationJob \} from "@\/lib\/automation-jobs"/,
     );
     assert.match(src, /getWorkspaceHealthForUser\(user\.id, \{ store \}\)\.catch\(\(\) => null\)/);
     assert.match(src, /\.listSearchHistory\(user\.id, 100, 0\)/);
     assert.match(src, /store\.getSearchHistory\(user\.id, id\)/);
     assert.match(src, /const latestRunView = latestRun \? runView\(latestRun\) : null/);
-    assert.match(src, /presentAutomationRun\(\s*run,\s*run\.searchHistoryId/);
-    assert.match(src, /\.listAutomationEvents\(user\.id, \{ limit: 20 \}\)/);
+    assert.match(src, /presentAutomationRun\(run, history, progress\)/);
+    assert.match(src, /\.listAutomationEvents\(user\.id, \{ limit: 20, \.\.\.eventFilterOptions \}\)/);
+    assert.match(src, /\.countAutomationEvents\(user\.id, eventFilterOptions\)/);
     assert.match(src, /\.listAutomationAlerts\(user\.id, \{ limit: 20 \}\)/);
     assert.match(src, /\.listAutomationJobs\(user\.id, \{ limit: 50 \}\)/);
     assert.match(src, /\.listReplyOutcomes\(user\.id, \{ limit: 200 \}\)/);
@@ -242,8 +247,16 @@ describe("automation monitoring UI contract", () => {
     assert.doesNotMatch(src, /Available \{[^}]+\} \? Updated/);
     assert.match(src, /RunMetrics run=\{latestRun\} view=\{latestRunView\}/);
     assert.match(src, /<RunMetrics run=\{run\} view=\{view\} \/>/);
+    assert.match(src, /view\.analysisProgressText/);
+    assert.match(src, /view\.analysisEtaText/);
 
-    // Durable jobs with dead-letter-only retry
+    // Next run aligns with the pg_cron minute-7 schedule.
+    assert.match(src, /const HOURLY_SCHEDULE_UTC_MINUTE = 7/);
+    assert.match(src, /next\.setUTCMinutes\(HOURLY_SCHEDULE_UTC_MINUTE\)/);
+    assert.match(src, /Every hour at :07 UTC/);
+    assert.match(src, /const upcomingRun = nextScheduledRun\(now\)/);
+
+    // Durable jobs with retry for dead-lettered or stuck analysis/discovery work
     assert.match(src, /Durable job queue/);
     assert.match(src, /automationJobs\.slice\(0, 12\)\.map\(\(job\) =>/);
     assert.match(src, /\{JOB_TYPE_LABELS\[job\.type\]\}/);
@@ -252,15 +265,20 @@ describe("automation monitoring UI contract", () => {
     assert.match(src, /\{job\.lastError\}/);
     assert.match(
       src,
-      /job\.status === "dead_letter" \? \(\s*<AutomationJobRetryButton jobId=\{job\.id\} \/>\s*\) : null/,
+      /isRetryableAutomationJob\(job\) \? \(\s*<AutomationJobRetryButton jobId=\{job\.id\} \/>\s*\) : null/,
     );
 
-    // Activity log
+    // Activity log with level/kind filters
     assert.match(src, /Automation activity log/);
     assert.match(src, /automationEvents\.slice\(0, 15\)\.map\(\(event\) =>/);
     assert.match(src, /\{event\.kind\}/);
     assert.match(src, /\{event\.message\}/);
     assert.match(src, /\{event\.level\}/);
+    assert.match(src, /eventLevel/);
+    assert.match(src, /eventKind/);
+    assert.match(src, /EVENT_KIND_FILTERS\.map\(\(option\) =>/);
+    assert.match(src, /filteredEventTotal/);
+    assert.match(src, /listAutomationEvents\(user\.id, \{ limit: 20, \.\.\.eventFilterOptions \}\)/);
 
     // Reply quality summary
     assert.match(src, /Reply quality feedback/);
@@ -276,7 +294,7 @@ describe("automation monitoring UI contract", () => {
     assert.match(src, /\{item\.count\}/);
   });
 
-  it("retries only dead-lettered jobs through the authenticated retry endpoint", () => {
+  it("retries dead-lettered or stuck jobs through the authenticated retry endpoint", () => {
     const src = sources.jobRetry;
     assert.match(src, /^"use client";/m);
     assert.match(src, /import \{ useRouter \} from "next\/navigation"/);
@@ -366,8 +384,9 @@ describe("automation API route contracts", () => {
     assert.match(src, /return handleRouteError\(error\)/);
   });
 
-  it("re-queues only dead-letter jobs and reports missing or non-dead-letter jobs", () => {
+  it("re-queues dead-lettered or stuck analysis/discovery jobs and rejects other jobs", () => {
     const src = sources.jobRetryRoute;
+    assert.match(src, /import \{ isRetryableAutomationJob \} from "@\/lib\/automation-jobs"/);
     assert.match(src, /export async function POST\(_request: Request, context: RouteContext\)/);
     assert.match(src, /const user = await getSessionUser\(\)/);
     assert.match(src, /if \(!user\) return unauthorizedResponse\(\)/);
@@ -381,7 +400,7 @@ describe("automation API route contracts", () => {
     assert.match(src, /"NOT_FOUND", "Automation job not found\.", 404/);
     assert.match(
       src,
-      /if \(job\.status !== "dead_letter"\) \{\s*return jsonError\(\s*"JOB_NOT_DEAD_LETTER",\s*"Only dead-lettered jobs can be retried\.",\s*409,\s*\);\s*\}/,
+      /if \(!isRetryableAutomationJob\(job\)\) \{\s*return jsonError\(\s*"JOB_NOT_RETRYABLE",\s*"Only dead-lettered or stuck analysis\/discovery jobs can be retried\.",\s*409,\s*\);\s*\}/,
     );
     assert.match(src, /const retried = await store\.retryAutomationJob\(user\.id, id\)/);
     assert.match(src, /if \(!retried\) \{\s*return jsonError\("NOT_FOUND", "Automation job not found\.", 404\);\s*\}/);

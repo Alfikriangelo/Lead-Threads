@@ -7,6 +7,7 @@ import {
 } from "@/components/app/Badges";
 import AutomationJobRetryButton from "@/components/app/AutomationJobRetryButton";
 import RunScheduleButton from "@/components/app/RunScheduleButton";
+import { isRetryableAutomationJob } from "@/lib/automation-jobs";
 import {
   IconAlert,
   IconArrowRight,
@@ -38,6 +39,7 @@ import {
   DATA_SOURCE_LABELS,
   REPLY_SEND_SOURCE_LABELS,
   normalizeSearchSource,
+  type AutomationEventLevel,
   type AutomationJobStatus,
   type AutomationJobType,
   type AutomationSentReply,
@@ -47,6 +49,8 @@ import {
 } from "@/lib/domain";
 import {
   presentAutomationRun,
+  summarizeAnalysisProgress,
+  type AnalysisProgressSnapshot,
   type AutomationRunView,
 } from "@/lib/services/automation-run-status";
 import { getWorkspaceHealthForUser } from "@/lib/services/health";
@@ -111,6 +115,26 @@ function formatCooldown(ms: number): string {
 }
 
 type SentTriggerFilter = "all" | "hourly" | "manual";
+type EventLevelFilter = "all" | AutomationEventLevel;
+
+const EVENT_KIND_FILTERS = [
+  { value: "all", label: "All events" },
+  { value: "scheduled_search_run", label: "Scheduled runs" },
+  {
+    value: "scheduled_analysis_completed",
+    label: "Background analysis completed",
+  },
+  { value: "auto_reply_sent", label: "Auto-reply sent" },
+  { value: "auto_reply_error", label: "Auto-reply errors" },
+  { value: "auto_reply_global_error", label: "Auto-reply halted" },
+  { value: "auto_reply_blocked", label: "Auto-reply blocked" },
+  { value: "auto_reply_claim_error", label: "Auto-reply claim errors" },
+  { value: "auto_reply_already_commented", label: "Already commented" },
+  { value: "scheduled_lead_save_failed", label: "Lead save failed" },
+  { value: "automation_job_recovered", label: "Job recovery" },
+] as const;
+
+type EventKindFilter = (typeof EVENT_KIND_FILTERS)[number]["value"];
 
 function parsePage(value: string | string[] | undefined): number {
   const raw = Array.isArray(value) ? value[0] : value;
@@ -125,10 +149,29 @@ function parseSentTrigger(
   return raw === "hourly" || raw === "manual" ? raw : "all";
 }
 
+function parseEventLevel(
+  value: string | string[] | undefined,
+): EventLevelFilter {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (raw === "info" || raw === "warning" || raw === "error") return raw;
+  return "all";
+}
+
+function parseEventKind(
+  value: string | string[] | undefined,
+): EventKindFilter {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return EVENT_KIND_FILTERS.some((option) => option.value === raw)
+    ? (raw as EventKindFilter)
+    : "all";
+}
+
 function automationHref(input: {
   page?: number;
   sentTrigger?: SentTriggerFilter;
   sentPage?: number;
+  eventLevel?: EventLevelFilter;
+  eventKind?: EventKindFilter;
 }): string {
   const params = new URLSearchParams();
   if (input.page && input.page > 1) params.set("page", String(input.page));
@@ -137,6 +180,12 @@ function automationHref(input: {
   }
   if (input.sentPage && input.sentPage > 1) {
     params.set("sentPage", String(input.sentPage));
+  }
+  if (input.eventLevel && input.eventLevel !== "all") {
+    params.set("eventLevel", input.eventLevel);
+  }
+  if (input.eventKind && input.eventKind !== "all") {
+    params.set("eventKind", input.eventKind);
   }
   const query = params.toString();
   return query ? `/automation?${query}` : "/automation";
@@ -245,10 +294,16 @@ function scheduleLabel(
   return schedule.goal.trim() || schedule.keywords.join(", ") || "Saved search";
 }
 
-function nextHour(now: Date): Date {
+/** pg_cron runs the hourly sweep at minute 7 of every UTC hour. */
+const HOURLY_SCHEDULE_UTC_MINUTE = 7;
+
+function nextScheduledRun(now: Date): Date {
   const next = new Date(now);
-  next.setUTCMinutes(0, 0, 0);
-  next.setUTCHours(next.getUTCHours() + 1);
+  next.setUTCSeconds(0, 0);
+  next.setUTCMinutes(HOURLY_SCHEDULE_UTC_MINUTE);
+  if (next.getTime() <= now.getTime()) {
+    next.setUTCHours(next.getUTCHours() + 1);
+  }
   return next;
 }
 
@@ -282,6 +337,22 @@ function RunMetrics({
         ·
       </span>
       <span>{run.repliedCount} auto-sent</span>
+      {view.analysisProgressText ? (
+        <>
+          <span aria-hidden="true" className="text-muted">
+            ·
+          </span>
+          <span>{view.analysisProgressText}</span>
+        </>
+      ) : null}
+      {view.analysisEtaText ? (
+        <>
+          <span aria-hidden="true" className="text-muted">
+            ·
+          </span>
+          <span>~{view.analysisEtaText} left</span>
+        </>
+      ) : null}
       {view.analysisNote ? (
         <>
           <span aria-hidden="true" className="text-muted">
@@ -313,6 +384,12 @@ export default async function AutomationPage({
   const offset = (page - 1) * limit;
   const sentPage = parsePage(params.sentPage);
   const sentTrigger = parseSentTrigger(params.sentTrigger);
+  const eventLevel = parseEventLevel(params.eventLevel);
+  const eventKind = parseEventKind(params.eventKind);
+  const eventFilterOptions = {
+    ...(eventLevel !== "all" ? { level: eventLevel } : {}),
+    ...(eventKind !== "all" ? { kind: eventKind } : {}),
+  };
   const sentLimit = 10;
   const sentOffset = (sentPage - 1) * sentLimit;
 
@@ -327,6 +404,7 @@ export default async function AutomationPage({
     manualSentTotal,
     workspaceHealth,
     automationEvents,
+    filteredEventTotal,
     activeAlerts,
     automationJobs,
     pendingJobs,
@@ -350,8 +428,11 @@ export default async function AutomationPage({
     store.countAutomationSentReplies(user.id, "manual").catch(() => 0),
     getWorkspaceHealthForUser(user.id, { store }).catch(() => null),
     store
-      .listAutomationEvents(user.id, { limit: 20 })
+      .listAutomationEvents(user.id, { limit: 20, ...eventFilterOptions })
       .catch(() => []),
+    store
+      .countAutomationEvents(user.id, eventFilterOptions)
+      .catch(() => 0),
     store
       .listAutomationAlerts(user.id, { limit: 20 })
       .catch(() => []),
@@ -398,13 +479,36 @@ export default async function AutomationPage({
       }
     }
   }
-  const runView = (run: SearchScheduleRun): AutomationRunView =>
-    presentAutomationRun(
-      run,
-      run.searchHistoryId
-        ? (runHistoryById.get(run.searchHistoryId) ?? null)
-        : null,
+  const progressByHistoryId = new Map<string, AnalysisProgressSnapshot>();
+  const progressHistoryIds = Array.from(
+    new Set(
+      [...runs, ...latestRuns]
+        .filter((run) => run.analysisPending && run.searchHistoryId)
+        .map((run) => run.searchHistoryId as string),
+    ),
+  );
+  if (progressHistoryIds.length > 0) {
+    const progressItems = await Promise.all(
+      progressHistoryIds.map((id) =>
+        store.getSearchHistoryResults(user.id, id).catch(() => []),
+      ),
     );
+    progressHistoryIds.forEach((id, index) => {
+      progressByHistoryId.set(
+        id,
+        summarizeAnalysisProgress(progressItems[index]),
+      );
+    });
+  }
+  const runView = (run: SearchScheduleRun): AutomationRunView => {
+    const history = run.searchHistoryId
+      ? (runHistoryById.get(run.searchHistoryId) ?? null)
+      : null;
+    const progress = run.searchHistoryId
+      ? (progressByHistoryId.get(run.searchHistoryId) ?? null)
+      : null;
+    return presentAutomationRun(run, history, progress);
+  };
   const latestRunView = latestRun ? runView(latestRun) : null;
   const allSentTotal = hourlySentTotal + manualSentTotal;
   const sentHasMore = sentOffset + sentReplies.length < sentTotal;
@@ -420,7 +524,7 @@ export default async function AutomationPage({
   ];
 
   const now = new Date();
-  const upcomingRun = nextHour(now);
+  const upcomingRun = nextScheduledRun(now);
   const lastRunMs = schedule?.lastRunAt ? Date.parse(schedule.lastRunAt) : NaN;
   const updatedMs = schedule ? Date.parse(schedule.updatedAt) : NaN;
   const latestActivityMs = Math.max(
@@ -557,7 +661,7 @@ export default async function AutomationPage({
                 ) : null}
               </div>
               <div className="rounded-[14px] border border-line bg-paper/60 px-3.5 py-1.5 text-xs font-medium text-body">
-                Every hour at the top of the hour
+                Every hour at :07 UTC
               </div>
             </div>
 
@@ -885,7 +989,7 @@ export default async function AutomationPage({
                     </p>
                   ) : null}
                 </div>
-                {job.status === "dead_letter" ? (
+                {isRetryableAutomationJob(job) ? (
                   <AutomationJobRetryButton jobId={job.id} />
                 ) : null}
               </li>
@@ -907,13 +1011,77 @@ export default async function AutomationPage({
               Automation activity log
             </h2>
           </div>
+          <p className="text-xs text-muted" role="status">
+            {filteredEventTotal}{" "}
+            {filteredEventTotal === 1 ? "matching event" : "matching events"}
+          </p>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-muted">
           Persisted operational events with secret-free metadata.
         </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {(["all", "info", "warning", "error"] as const).map((level) => {
+            const active = eventLevel === level;
+            return (
+              <Link
+                key={level}
+                href={automationHref({
+                  page,
+                  sentTrigger,
+                  sentPage,
+                  eventLevel: level,
+                  eventKind,
+                })}
+                aria-current={active ? "page" : undefined}
+                className={`${badgeBase} ${
+                  active
+                    ? "border-accent-line bg-accent-soft text-accent-dark"
+                    : "border-line bg-paper text-muted"
+                }`}
+              >
+                {level === "all" ? "All levels" : level}
+              </Link>
+            );
+          })}
+        </div>
+        <form method="get" className="mt-3 flex flex-wrap items-center gap-2">
+          {page > 1 ? <input type="hidden" name="page" value={page} /> : null}
+          {sentTrigger !== "all" ? (
+            <input type="hidden" name="sentTrigger" value={sentTrigger} />
+          ) : null}
+          {sentPage > 1 ? (
+            <input type="hidden" name="sentPage" value={sentPage} />
+          ) : null}
+          {eventLevel !== "all" ? (
+            <input type="hidden" name="eventLevel" value={eventLevel} />
+          ) : null}
+          <label
+            htmlFor="event-kind-filter"
+            className="text-xs font-medium text-body"
+          >
+            Event type
+          </label>
+          <select
+            id="event-kind-filter"
+            name="eventKind"
+            defaultValue={eventKind}
+            className="h-9 rounded-full border border-line bg-surface px-3 text-xs text-ink"
+          >
+            {EVENT_KIND_FILTERS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <button type="submit" className={`${buttonSmall} h-9 px-4`}>
+            Apply filter
+          </button>
+        </form>
         {automationEvents.length === 0 ? (
           <p className="mt-3 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
-            No automation events recorded yet.
+            {eventLevel === "all" && eventKind === "all"
+              ? "No automation events recorded yet."
+              : "No automation events match these filters."}
           </p>
         ) : (
           <ul className="mt-4 divide-y divide-line">

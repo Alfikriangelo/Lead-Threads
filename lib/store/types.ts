@@ -235,6 +235,23 @@ export type ListAutomationJobsOptions = {
   type?: AutomationJobType;
 };
 
+export type RecoverOrphanedAutomationJobsInput = {
+  /** Current time; defaults to the store clock. */
+  nowIso?: string;
+  /** Only pending jobs due for at least this long are considered orphaned. */
+  stalePendingMs?: number;
+  /** Maximum number of orphaned jobs to recover in one call. */
+  limit?: number;
+};
+
+export type RecoverOrphanedAutomationJobsResult = {
+  requeued: number;
+  deadLettered: number;
+  cleaned: number;
+  /** Requeued analysis jobs the caller should execute. */
+  analysisJobs: AutomationJobRecord[];
+};
+
 export type ClaimAutomationReplyInput = {
   userId: string;
   postId: string;
@@ -488,7 +505,10 @@ export interface DataStore {
     userId: string,
     options?: ListAutomationEventsOptions,
   ): Promise<AutomationEventRecord[]>;
-  countAutomationEvents(userId: string): Promise<number>;
+  countAutomationEvents(
+    userId: string,
+    options?: Pick<ListAutomationEventsOptions, "level" | "kind">,
+  ): Promise<number>;
   recordAutomationAlert(
     input: RecordAutomationAlertInput,
   ): Promise<AutomationAlertRecord>;
@@ -527,7 +547,13 @@ export interface DataStore {
   failAutomationJob(
     userId: string,
     jobId: string,
-    input: { error: string; retryDelayMs?: number; nowIso?: string },
+    input: {
+      error: string;
+      retryDelayMs?: number;
+      nowIso?: string;
+      /** Permanent failures dead-letter immediately regardless of attempts left. */
+      deadLetter?: boolean;
+    },
   ): Promise<AutomationJobRecord | null>;
   retryAutomationJob(
     userId: string,
@@ -542,6 +568,15 @@ export interface DataStore {
     userId: string,
     status?: AutomationJobStatus,
   ): Promise<number>;
+  /**
+   * Bounded recovery for orphaned pending jobs, expired running leases, and
+   * superseded discovery jobs. Requeued analysis jobs are returned so the
+   * caller can execute the save-lead/auto-reply stage.
+   */
+  recoverOrphanedAutomationJobs(
+    userId: string,
+    input?: RecoverOrphanedAutomationJobsInput,
+  ): Promise<RecoverOrphanedAutomationJobsResult>;
 
   /** Real-world reply quality outcomes and human rejection reasons. */
   upsertReplyOutcome(

@@ -33,6 +33,7 @@ import {
   type User,
   type UserLearningProfile,
 } from "@/lib/domain";
+import { isOrphanedAutomationJob } from "@/lib/automation-jobs";
 import { normalizeLearnedPreferences } from "@/lib/learning";
 import {
   sanitizeAutomationMetadata,
@@ -51,6 +52,8 @@ import type {
   ListAutomationJobsOptions,
   ListAutomationSentRepliesOptions,
   MarkReplySentInput,
+  RecoverOrphanedAutomationJobsInput,
+  RecoverOrphanedAutomationJobsResult,
   RecordAutomationAlertInput,
   RecordAutomationEventInput,
   SaveConnectionInput,
@@ -1327,9 +1330,18 @@ export class DemoStore implements DataStore {
     );
   }
 
-  async countAutomationEvents(userId: string): Promise<number> {
+  async countAutomationEvents(
+    userId: string,
+    options: Pick<ListAutomationEventsOptions, "level" | "kind"> = {},
+  ): Promise<number> {
     return withDemoDb(
-      (db) => db.automationEvents.filter((item) => item.userId === userId).length,
+      (db) =>
+        db.automationEvents.filter(
+          (item) =>
+            item.userId === userId &&
+            (options.level === undefined || item.level === options.level) &&
+            (options.kind === undefined || item.kind === options.kind),
+        ).length,
     );
   }
 
@@ -1604,7 +1616,12 @@ export class DemoStore implements DataStore {
   async failAutomationJob(
     userId: string,
     jobId: string,
-    input: { error: string; retryDelayMs?: number; nowIso?: string },
+    input: {
+      error: string;
+      retryDelayMs?: number;
+      nowIso?: string;
+      deadLetter?: boolean;
+    },
   ): Promise<AutomationJobRecord | null> {
     return withDemoDb((db) => {
       const job = db.automationJobs.find(
@@ -1618,7 +1635,7 @@ export class DemoStore implements DataStore {
       job.lastError = sanitizeAutomationText(input.error, 240);
       job.leaseExpiresAt = null;
       job.updatedAt = timestamp;
-      if (job.attempts >= job.maxAttempts) {
+      if (input.deadLetter === true || job.attempts >= job.maxAttempts) {
         job.status = "dead_letter";
       } else {
         job.status = "pending";
@@ -1690,6 +1707,71 @@ export class DemoStore implements DataStore {
             (status === undefined || item.status === status),
         ).length,
     );
+  }
+
+  async recoverOrphanedAutomationJobs(
+    userId: string,
+    input: RecoverOrphanedAutomationJobsInput = {},
+  ): Promise<RecoverOrphanedAutomationJobsResult> {
+    return withDemoDb((db) => {
+      const timestamp = input.nowIso ?? now();
+      const nowMs = Date.parse(timestamp);
+      const effectiveNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const limit = Math.min(200, Math.max(1, Math.floor(input.limit ?? 100)));
+      const orphaned = db.automationJobs
+        .filter(
+          (job) =>
+            job.userId === userId &&
+            isOrphanedAutomationJob(job, {
+              nowMs: effectiveNowMs,
+              stalePendingMs: input.stalePendingMs,
+            }),
+        )
+        .sort(
+          (a, b) =>
+            a.createdAt.localeCompare(b.createdAt) ||
+            a.id.localeCompare(b.id),
+        )
+        .slice(0, limit);
+      const result: RecoverOrphanedAutomationJobsResult = {
+        requeued: 0,
+        deadLettered: 0,
+        cleaned: 0,
+        analysisJobs: [],
+      };
+      for (const job of orphaned) {
+        job.leaseExpiresAt = null;
+        job.updatedAt = timestamp;
+        if (job.type === "discovery") {
+          // An old discovery job belongs to a superseded hour; mark it done so
+          // it stops looking like stuck work.
+          job.status = "completed";
+          job.completedAt = timestamp;
+          job.lastError = null;
+          result.cleaned += 1;
+          continue;
+        }
+        if (job.attempts >= job.maxAttempts) {
+          job.status = "dead_letter";
+          job.lastError =
+            job.lastError ??
+            "Recovered after its lease expired with no attempts remaining.";
+          result.deadLettered += 1;
+          continue;
+        }
+        job.status = "pending";
+        job.availableAt = timestamp;
+        job.completedAt = null;
+        result.requeued += 1;
+        if (job.type === "analysis") {
+          result.analysisJobs.push({
+            ...job,
+            payload: { ...job.payload },
+          });
+        }
+      }
+      return result;
+    });
   }
 
   async upsertReplyOutcome(

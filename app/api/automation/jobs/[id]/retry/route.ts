@@ -4,13 +4,14 @@ import {
   jsonSuccess,
   unauthorizedResponse,
 } from "@/lib/api";
+import { isRetryableAutomationJob } from "@/lib/automation-jobs";
 import { getSessionUser } from "@/lib/auth";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { getStore } from "@/lib/store";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Requeues a dead-lettered automation job for bounded retry. */
+/** Requeues a dead-lettered or stuck analysis/discovery job for bounded retry. */
 export async function POST(_request: Request, context: RouteContext) {
   try {
     const user = await getSessionUser();
@@ -26,10 +27,10 @@ export async function POST(_request: Request, context: RouteContext) {
     if (!job) {
       return jsonError("NOT_FOUND", "Automation job not found.", 404);
     }
-    if (job.status !== "dead_letter") {
+    if (!isRetryableAutomationJob(job)) {
       return jsonError(
-        "JOB_NOT_DEAD_LETTER",
-        "Only dead-lettered jobs can be retried.",
+        "JOB_NOT_RETRYABLE",
+        "Only dead-lettered or stuck analysis/discovery jobs can be retried.",
         409,
       );
     }

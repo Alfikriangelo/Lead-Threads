@@ -37,6 +37,7 @@ import {
 import {
   MAX_SEARCH_CANDIDATE_LIMIT,
   getAiAnalysisCapPerSearch,
+  getAiRateLimitConfig,
   getAiRequestTimeoutMs,
   getSearchCandidateLimit,
   getSearchLimits,
@@ -66,6 +67,7 @@ import {
   type ScheduledAutomationOptions,
 } from "./automation-reply";
 import { reconcileScheduleRunsForHistory } from "./automation-run-reconcile";
+import { estimateAnalysisBacklogEtaMs } from "./automation-run-status";
 import { getReplyQualityPromptContextForUser } from "./reply-quality";
 import { loadThreadsHomeFeedCookieForSearch } from "./threads-home-feed";
 
@@ -97,6 +99,14 @@ const ANALYSIS_ITEM_LEASE_MS = 120_000;
 const ANALYSIS_MIN_ITEM_BUDGET_FLOOR_MS = 10_000;
 /** Extra room for an immediate auto-reply within the route's 60s maxDuration. */
 const AUTOMATION_SEND_DEADLINE_HEADROOM_MS = 12_000;
+/**
+ * Bounded per-invocation analysis concurrency. AI requests are still paced by
+ * the shared AiRequestLimiter, while local prefilters and persistence work can
+ * overlap. Scheduled immediate-send batches stay sequential so their shared
+ * reply budget state cannot race.
+ */
+export const DEFAULT_ANALYSIS_BATCH_CONCURRENCY = 3;
+const MAX_ANALYSIS_BATCH_CONCURRENCY = 8;
 
 export type ProcessSearchAnalysisOptions = {
   /** Wall-clock budget for this invocation; defaults to 45s. */
@@ -111,6 +121,8 @@ export type ProcessSearchAnalysisOptions = {
   store?: DataStore;
   /** Scheduler-provided context for immediate auto-send after classification. */
   automation?: ScheduledAutomationOptions;
+  /** Bounded number of items processed concurrently in one batch. */
+  concurrency?: number;
 };
 
 export type SearchAnalysisBatchResult = SearchAnalysisSummary & {
@@ -122,6 +134,8 @@ export type SearchAnalysisBatchResult = SearchAnalysisSummary & {
   done: boolean;
   /** True when an item was released back to pending to respect the budget. */
   deferred: boolean;
+  /** Approximate wait for remaining queued analyses under AI pacing. */
+  backlogEtaMs: number | null;
 };
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -779,6 +793,7 @@ export async function processSearchAnalysisBatch(
       remaining: 0,
       done: true,
       deferred: false,
+      backlogEtaMs: null,
     };
   }
 
@@ -851,29 +866,46 @@ export async function processSearchAnalysisBatch(
 
   let processed = 0;
   let deferred = false;
+  const requestedConcurrency = automationContext
+    ? 1
+    : Math.floor(options.concurrency ?? DEFAULT_ANALYSIS_BATCH_CONCURRENCY);
+  const concurrency = Math.min(
+    MAX_ANALYSIS_BATCH_CONCURRENCY,
+    Math.max(1, requestedConcurrency),
+  );
   while (deadlineAt - now() >= minItemBudgetMs) {
-    const claimedAt = now();
-    const nowIso = new Date(claimedAt).toISOString();
-    const leaseExpiresAt = new Date(claimedAt + leaseMs).toISOString();
-    const claimed = await store.claimNextSearchResultAnalysis(
-      userId,
-      historyId,
-      leaseExpiresAt,
-      nowIso,
+    const claimedItems: ClaimedSearchResultAnalysis[] = [];
+    for (let slot = 0; slot < concurrency; slot += 1) {
+      if (deadlineAt - now() < minItemBudgetMs) break;
+      const claimedAt = now();
+      const nowIso = new Date(claimedAt).toISOString();
+      const leaseExpiresAt = new Date(claimedAt + leaseMs).toISOString();
+      const claimed = await store.claimNextSearchResultAnalysis(
+        userId,
+        historyId,
+        leaseExpiresAt,
+        nowIso,
+      );
+      if (!claimed) break;
+      claimedItems.push(claimed);
+    }
+    if (claimedItems.length === 0) break;
+    processed += claimedItems.length;
+    const outcomes = await Promise.all(
+      claimedItems.map((claimed) =>
+        processClaimedItem(
+          store,
+          userId,
+          historyId,
+          claimed,
+          deadlineAt,
+          learningPreferences,
+          qualityContext,
+          automationContext,
+        ),
+      ),
     );
-    if (!claimed) break;
-    processed += 1;
-    const itemDeferred = await processClaimedItem(
-      store,
-      userId,
-      historyId,
-      claimed,
-      deadlineAt,
-      learningPreferences,
-      qualityContext,
-      automationContext,
-    );
-    if (itemDeferred) {
+    if (outcomes.some(Boolean)) {
       deferred = true;
       break;
     }
@@ -918,6 +950,10 @@ export async function processSearchAnalysisBatch(
       remaining,
       done: false,
       deferred,
+      backlogEtaMs: estimateAnalysisBacklogEtaMs(
+        remaining,
+        getAiRateLimitConfig(),
+      ),
     };
   }
 
@@ -981,6 +1017,7 @@ export async function processSearchAnalysisBatch(
     remaining: 0,
     done: true,
     deferred,
+    backlogEtaMs: null,
   };
 }
 

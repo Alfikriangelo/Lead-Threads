@@ -115,11 +115,22 @@ export type ConnectorErrorCode =
 
 export class ConnectorError extends Error {
   readonly code: ConnectorErrorCode;
+  /**
+   * True when retrying the exact same request cannot succeed (for example an
+   * invalid permalink or a 404 post). Automation workers dead-letter these
+   * immediately instead of burning retry attempts.
+   */
+  readonly permanent: boolean;
 
-  constructor(code: ConnectorErrorCode, message: string) {
+  constructor(
+    code: ConnectorErrorCode,
+    message: string,
+    options: { permanent?: boolean } = {},
+  ) {
     super(message);
     this.name = "ConnectorError";
     this.code = code;
+    this.permanent = options.permanent ?? false;
   }
 }
 

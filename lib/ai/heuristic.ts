@@ -404,6 +404,14 @@ function detectCategory(text: string): CategoryMatch {
 const JOB_POSTING_PATTERN =
   /\b(?:hiring|now hiring|we are hiring|job opening|open position|open role|lowongan|loker|vacancy|vacancies|recruitment|rekrutmen|merekrut|dibutuhkan|dicari|butuh karyawan|mencari kandidat|cari kandidat|membuka lowongan|buka lowongan|kirim cv|send (?:your )?cv|apply now|apply via|join our team|bergabung dengan tim)\b/i;
 
+/**
+ * Job seekers and freelancers advertising availability are offering their own
+ * work, not buying a website. A direct first-person buyer request (for example
+ * "saya butuh website untuk melamar kerja") is protected by the caller.
+ */
+const JOB_SEEKER_PATTERN =
+  /\b(?:open to work|#opentowork|looking for (?:a |an )?(?:job|work|role|position|employment|opportunity)|seeking (?:a |an )?(?:job|work|role|position|employment|opportunity)|job seeker|fresh graduate|mencari (?:kerja|pekerjaan|lowongan)(?!\s*sama)|cari kerja(?!\s*sama)|butuh kerja|sedang mencari kerja|lamaran kerja)\b/i;
+
 const OFFERING_SERVICE_PATTERN =
   /\b(?:open for (?:work|project|projects|commission|hire)|open commission|hire me|dm me for|saya (?:buka )?jasa|kami (?:buka )?jasa|(?:saya|kami|kita) (?:menyediakan|menawarkan|membuka) jasa|menyediakan jasa|menerima jasa|terima jasa|menerima (?:order|pesanan|proyek|pembuatan)|terima (?:order|pesanan|proyek|pembuatan)|we build (?:websites|web apps|apps)|i build (?:websites|web apps|apps)|freelance (?:web|website|developer|designer) available)\b/i;
 
@@ -604,6 +612,16 @@ export function detectNonBuyerGuard(content: string): NonBuyerGuard | null {
   const firstPersonBuyerNeed =
     FIRST_PERSON_BUYER_NEED.test(text) && !strongOffering;
   const askingForProvider = ASKING_FOR_PROVIDER_PATTERN.test(text);
+
+  if (JOB_SEEKER_PATTERN.test(text) && !firstPersonBuyerNeed) {
+    return {
+      kind: "offering_service",
+      classification: "Not Relevant",
+      reason: "is looking for work rather than buying a service",
+      explanation:
+        "Not a buyer lead: the author is offering their own availability instead of requesting a service for their business.",
+    };
+  }
 
   if (JOB_POSTING_PATTERN.test(text)) {
     return {

@@ -1048,6 +1048,7 @@ describe("search orchestration", () => {
         assert.equal(batch.done, false);
         assert.equal(batch.deferred, true);
         assert.equal(batch.remaining, 1);
+        assert.equal(batch.backlogEtaMs, 60_000);
         const statuses = batch.items
           .map((item) => item.analysisStatus)
           .sort();
@@ -1289,5 +1290,100 @@ describe("search orchestration", () => {
     );
     assert.equal(reset[0].analysisStatus, "pending");
     assert.equal(reset[0].analysisErrorCode, null);
+  });
+
+  it("runs bounded parallel analysis for manual batches without exceeding the concurrency cap", async () => {
+    await withAiEnv({ key: "test-key" }, async () => {
+      resetAiRequestLimiter();
+      let active = 0;
+      let maxActive = 0;
+      globalThis.fetch = (async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        active -= 1;
+        return chatResponse(JSON.stringify(groqAnalysis()));
+      }) as typeof fetch;
+      const input = searchSchema.parse({
+        keywords: ["web app"],
+        source: "demo",
+        limit: 5,
+      });
+      const outcome = await runSearch("search-user-parallel", input);
+      assert.equal(outcome.status, "queued");
+
+      const batch = await processSearchAnalysisBatch(
+        "search-user-parallel",
+        outcome.history.id,
+        { budgetMs: 60_000, minItemBudgetMs: 0 },
+      );
+      assert.ok(batch);
+      assert.equal(batch.done, true);
+      assert.equal(batch.processed, 5);
+      assert.equal(batch.backlogEtaMs, null);
+      assert.equal(maxActive, 3);
+    });
+  });
+
+  it("keeps analysis sequential when an immediate automation context is active", async () => {
+    const store = new DemoStore();
+    const userId = "search-user-scheduled-sequential";
+    await store.saveSearchSchedule({
+      userId,
+      enabled: true,
+      goal: "",
+      keywords: ["web app"],
+      source: "demo",
+      language: "all",
+      limit: 3,
+      autoReply: false,
+      maxRepliesPerRun: 2,
+      lastRunAt: null,
+      lastRunStatus: null,
+      lastRunError: null,
+      lastFetchedCount: 0,
+      lastRepliedCount: 0,
+      createdAt: "2026-12-25T00:00:00.000Z",
+      updatedAt: "2026-12-25T00:00:00.000Z",
+    });
+    await withAiEnv({ key: "test-key" }, async () => {
+      resetAiRequestLimiter();
+      let active = 0;
+      let maxActive = 0;
+      globalThis.fetch = (async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        active -= 1;
+        return chatResponse(JSON.stringify(groqAnalysis()));
+      }) as typeof fetch;
+      const input = searchSchema.parse({
+        keywords: ["web app"],
+        source: "demo",
+        limit: 3,
+      });
+      const outcome = await runSearch(userId, input, {
+        store,
+        scheduled: true,
+      });
+      assert.equal(outcome.history.parameters.schedule, true);
+      assert.equal(outcome.status, "queued");
+
+      const batch = await processSearchAnalysisBatch(
+        userId,
+        outcome.history.id,
+        {
+          budgetMs: 60_000,
+          minItemBudgetMs: 0,
+          concurrency: 5,
+          store,
+          automation: { trigger: "hourly" },
+        },
+      );
+      assert.ok(batch);
+      assert.equal(batch.done, true);
+      assert.equal(batch.processed, 3);
+      assert.equal(maxActive, 1);
+    });
   });
 });
