@@ -396,7 +396,7 @@ export default function SearchWorkbench({
                 rows={2}
                 value={goalInput}
                 onChange={(event) => setGoalInput(event.target.value)}
-                placeholder="e.g. Saya ingin mencari customer yang butuh website, or cari info loker web developer"
+                placeholder="e.g. Bantu saya mencari lowongan kerja sebagai admin, atau cari customer yang butuh website"
                 maxLength={300}
                 autoComplete="off"
                 className={textareaClass}
@@ -449,7 +449,7 @@ export default function SearchWorkbench({
               type="text"
               value={keywordInput}
               onChange={(event) => setKeywordInput(event.target.value)}
-              placeholder="e.g. website, web developer"
+              placeholder="e.g. lowongan admin, website"
               maxLength={600}
               autoComplete="off"
               className={inputClass}

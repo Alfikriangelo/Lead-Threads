@@ -1,4 +1,4 @@
-﻿use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use worker::Env;
@@ -12,12 +12,13 @@ pub const LEAD_STATUSES: [&str; 5] = [
     "Converted",
     "Not Interested",
 ];
-pub const LEAD_CATEGORIES: [&str; 7] = [
+pub const LEAD_CATEGORIES: [&str; 8] = [
     "Website Development Needed",
     "Website Redesign Needed",
     "E-commerce Website Needed",
     "Web Application Needed",
     "Looking for Web Developer",
+    "Goal Match",
     "General Business Discussion",
     "Not Relevant",
 ];

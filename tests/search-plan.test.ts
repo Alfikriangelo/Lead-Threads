@@ -1728,4 +1728,22 @@ describe("heuristic pre-filter", () => {
     });
     assert.equal(matchesSearchItemCriteria(item, buyerCriteria), true);
   });
+
+  it("extracts the clean role topic for general Indonesian job-search goals", () => {
+    const plan = planSearchWithRules({
+      goal: "Bantu saya mencari lowongan kerja sebagai admin",
+      maxQueries: 6,
+    });
+    assert.deepEqual(plan.criteria.intents, ["hiring"]);
+    assert.equal(plan.criteria.relevantOnly, false);
+    assert.match(plan.summary, /admin/i);
+    assert.ok(plan.queries.includes("lowongan admin"));
+    assert.ok(plan.queries.includes("loker admin"));
+    assert.ok(plan.queries.some((query) => /hiring admin|admin job/i.test(query)));
+    assert.ok(plan.criteria.includeKeywords.includes("admin"));
+    assert.equal(
+      plan.queries.some((query) => /web developer/i.test(query)),
+      false,
+    );
+  });
 });

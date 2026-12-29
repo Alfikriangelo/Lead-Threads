@@ -756,6 +756,7 @@ const INTENT_BY_CATEGORY: Record<LeadCategory, string> = {
   "E-commerce Website Needed": "Needs an e-commerce website or online store",
   "Web Application Needed": "Needs a custom web application built",
   "Looking for Web Developer": "Looking to hire a web developer or freelancer",
+  "Goal Match": "Matches the search goal",
   "General Business Discussion":
     "General business or website discussion without a direct buying request",
   "Not Relevant": "No website development opportunity detected",
@@ -1015,6 +1016,8 @@ const REPLY_TEMPLATES: Record<LeadCategory, string> = {
     "I can help develop a custom web app that fits your business workflow.",
   "Looking for Web Developer":
     "I can help develop your website or web app based on what your project needs.",
+  "Goal Match":
+    "I can help based on what your post needs.",
   "General Business Discussion":
     "I can help develop a website or web app that fits your needs.",
   "Not Relevant":
@@ -1032,6 +1035,8 @@ const REPLY_TEMPLATES_ID: Record<LeadCategory, string> = {
     "Kebetulan saya bisa bantu develop aplikasi web custom sesuai alur bisnis kakak.",
   "Looking for Web Developer":
     "Kebetulan saya bisa bantu develop website atau aplikasi web sesuai kebutuhan proyek kakak.",
+  "Goal Match":
+    "Kebetulan saya bisa bantu sesuai kebutuhan kakak.",
   "General Business Discussion":
     "Kebetulan saya bisa bantu develop website atau aplikasi web sesuai kebutuhan kakak.",
   "Not Relevant":

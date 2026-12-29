@@ -326,6 +326,7 @@ async fn process_claimed_inner(
     learning_preferences: Option<&Value>,
     quality_context: Option<&str>,
     automation: Option<&ImmediateAutomationContext>,
+    goal_context: Option<&ai::GoalAnalysisContext>,
 ) -> Result<bool, ClaimFailure> {
     let existing = db::get_analysis_by_post(db, user_id, &post.id).await?;
     if let Some(existing) = existing {
@@ -351,7 +352,12 @@ async fn process_claimed_inner(
         return Ok(false);
     }
 
-    let prefiltered = prefilter_non_relevant(&post.content, post.author_identifier.as_deref());
+    let is_general_goal = goal_context.map(|c| c.is_general_goal).unwrap_or(false);
+    let prefiltered = if is_general_goal {
+        None
+    } else {
+        prefilter_non_relevant(&post.content, post.author_identifier.as_deref())
+    };
     if let Some(prefiltered) = prefiltered {
         let calibrated = apply_content_aware_guards(
             learning::calibrate_analysis_with_learning(
@@ -386,7 +392,7 @@ async fn process_claimed_inner(
         }
     }
 
-    let output = ai::analyze_post_with_deadline(
+    let output = ai::analyze_post_for_goal(
         env,
         &post.content,
         post.author_identifier.as_deref(),
@@ -395,6 +401,7 @@ async fn process_claimed_inner(
         quality_context,
         false,
         Some(deadline_at),
+        goal_context,
     )
     .await
     .map_err(ClaimFailure::Ai)?;
@@ -433,6 +440,7 @@ async fn process_claimed_item(
     learning_preferences: Option<&Value>,
     quality_context: Option<&str>,
     automation: Option<&ImmediateAutomationContext>,
+    goal_context: Option<&ai::GoalAnalysisContext>,
 ) -> ApiResult<bool> {
     let result = process_claimed_inner(
         env,
@@ -445,6 +453,7 @@ async fn process_claimed_item(
         learning_preferences,
         quality_context,
         automation,
+        goal_context,
     )
     .await;
     match result {
@@ -551,6 +560,7 @@ pub async fn process_search_analysis_batch(
         .map(|profile| profile.preferences.clone());
     let quality_context = reply_quality::get_reply_quality_prompt_context(db, user_id)
         .await;
+    let goal_context = ai::GoalAnalysisContext::from_parameters(&parameters);
 
     let current_time = || options.now_ms.unwrap_or_else(now_ms);
     let budget_ms = options
@@ -643,6 +653,7 @@ pub async fn process_search_analysis_batch(
             let learning_preferences = learning_preferences.as_ref();
             let quality_context = quality_context.as_deref();
             let automation_context = automation_context.clone();
+            let goal_context = goal_context.as_ref();
             async move {
                 process_claimed_item(
                     env,
@@ -655,6 +666,7 @@ pub async fn process_search_analysis_batch(
                     learning_preferences,
                     quality_context,
                     automation_context.as_ref(),
+                    goal_context,
                 )
                 .await
             }

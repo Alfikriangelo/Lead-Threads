@@ -1035,13 +1035,13 @@ fn resolve_combined_side_pagination(
     let Some(result) = result else {
         return SidePagination {
             next_cursor: prior_cursor.clone(),
-            has_more: !matches!(prior_cursor, Some(None)),
+            has_more: matches!(prior_cursor, Some(Some(_))),
         };
     };
     if failed {
         return SidePagination {
             next_cursor: prior_cursor.clone(),
-            has_more: !matches!(prior_cursor, Some(None)),
+            has_more: matches!(prior_cursor, Some(Some(_))),
         };
     }
     if !supports_pagination {
@@ -1805,13 +1805,16 @@ async fn run_search(
         } else {
             1
         };
-        let planned = search_plan::plan_search_with_rules(
+        let planned = crate::ai::plan_search(
+            env,
             goal,
             &input.keywords,
             max_queries,
             &input.language,
             options.rotation_seed,
-        );
+            options.deadline_at,
+        )
+        .await;
         parameters["plan"] = planned.to_value();
         parameters["keywords"] = json!(planned.queries);
         effective_keywords = planned.queries.clone();

@@ -1458,3 +1458,132 @@ pub fn prefilter_non_relevant(content: &str, author: Option<&str>) -> Option<AiA
     }
     None
 }
+
+pub fn analyze_goal_heuristic(
+    content: &str,
+    goal: &str,
+    target_intents: &[String],
+    include_keywords: &[String],
+    exclude_keywords: &[String],
+) -> AiAnalysis {
+    let text = normalize_text(content);
+    let lowered = text.to_lowercase();
+
+    let excluded = exclude_keywords
+        .iter()
+        .find(|kw| !kw.trim().is_empty() && lowered.contains(&kw.trim().to_lowercase()))
+        .cloned();
+
+    let mut matched_terms: Vec<String> = Vec::new();
+    for kw in include_keywords {
+        let needle = kw.trim().to_lowercase();
+        if needle.len() >= 2 && lowered.contains(&needle) && !matched_terms.contains(&needle) {
+            matched_terms.push(needle);
+        }
+    }
+    if matched_terms.is_empty() {
+        for word in goal
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() >= 3)
+        {
+            if lowered.contains(word) && !matched_terms.contains(&word.to_string()) {
+                matched_terms.push(word.to_string());
+            }
+        }
+    }
+
+    let post_intent = if job_posting().is_match(&text) {
+        "hiring"
+    } else if offering_service().is_match(&text) {
+        "offering_service"
+    } else if needs_service().is_match(&text) {
+        "needs_service"
+    } else if discourse().is_match(&text) {
+        "discussion"
+    } else {
+        "other"
+    };
+
+    let intent_matches = target_intents.is_empty()
+        || target_intents.iter().any(|wanted| wanted == post_intent)
+        || (post_intent == "other" && !target_intents.iter().any(|w| w == "hiring"));
+
+    let is_relevant = excluded.is_none() && !matched_terms.is_empty() && intent_matches;
+    let intent_score = if is_relevant {
+        if target_intents.iter().any(|w| w == post_intent) {
+            82
+        } else {
+            68
+        }
+    } else {
+        25
+    };
+    let relevance_score = if is_relevant {
+        (60 + (matched_terms.len() as i64) * 10).min(92)
+    } else {
+        20
+    };
+    let specificity_score = if is_relevant {
+        (50 + (matched_terms.len() as i64) * 8).min(85)
+    } else {
+        25
+    };
+    let opportunity_score = if is_relevant { 72 } else { 20 };
+    let score = compute_lead_score(
+        intent_score,
+        relevance_score,
+        specificity_score,
+        opportunity_score,
+    );
+    let score = if is_relevant { score } else { score.min(49) };
+    let priority = if is_relevant {
+        crate::ai::priority_from_score(score)
+    } else {
+        "Low"
+    };
+    let classification = if is_relevant {
+        "Goal Match"
+    } else {
+        "Not Relevant"
+    };
+    let explanation = if let Some(ex) = excluded {
+        format!("Excluded because the post mentions \"{ex}\".")
+    } else if is_relevant {
+        format!(
+            "Matches goal topic ({}) with detected post intent \"{post_intent}\".",
+            matched_terms
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    } else if matched_terms.is_empty() {
+        "No matching keywords from the search goal were found in this post.".to_string()
+    } else {
+        format!("Post intent \"{post_intent}\" does not match the goal's target intent.")
+    };
+
+    AiAnalysis {
+        is_relevant,
+        classification: classification.to_string(),
+        post_intent: post_intent.to_string(),
+        topics: matched_terms.into_iter().take(6).collect(),
+        intent: if is_relevant {
+            format!("Matches search goal ({post_intent})")
+        } else {
+            "Does not match search goal".to_string()
+        },
+        business_context: None,
+        requirements: Vec::new(),
+        intent_score,
+        relevance_score,
+        specificity_score,
+        opportunity_score,
+        score,
+        priority: priority.to_string(),
+        explanation,
+        suggested_reply: None,
+    }
+}

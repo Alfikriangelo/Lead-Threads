@@ -265,12 +265,13 @@ fn topic_list(examples: &[Value]) -> Vec<String> {
 }
 
 fn category_list(examples: &[Value]) -> Vec<String> {
-    const CATEGORIES: [&str; 7] = [
+    const CATEGORIES: [&str; 8] = [
         "Website Development Needed",
         "Website Redesign Needed",
         "E-commerce Website Needed",
         "Web Application Needed",
         "Looking for Web Developer",
+        "Goal Match",
         "General Business Discussion",
         "Not Relevant",
     ];

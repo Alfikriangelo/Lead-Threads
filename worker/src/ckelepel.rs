@@ -1,4 +1,5 @@
-﻿use memchr::{memchr, memchr2};
+use futures_util::future::join_all;
+use memchr::{memchr, memchr2};
 use serde_json::{json, Map, Value};
 use worker::*;
 
@@ -686,11 +687,16 @@ fn matches_any_query(caption: &str, matchers: &[QueryMatcher]) -> bool {
 
 fn build_facet_urls(queries: &[String]) -> Vec<(String, String)> {
     let mut urls = Vec::new();
-    for query in queries {
+    for (index, query) in queries.iter().enumerate() {
+        if index >= 12 {
+            break;
+        }
         let encoded = threads::encode_component(query);
         let base = format!("https://www.threads.net/search?q={encoded}&serp_type=default");
         urls.push((base.clone(), base.clone()));
-        urls.push((format!("{base}&filter=recent"), base));
+        if index < 6 {
+            urls.push((format!("{base}&filter=recent"), base));
+        }
     }
     urls
 }
@@ -833,55 +839,76 @@ async fn package_search_threads(
     let mut init_end_cursor: Option<String> = None;
     let mut init_has_next_page = false;
     let mut aborted = false;
+    let mut any_response_ok = false;
 
-    for (url_index, (url, _)) in facet_urls.iter().enumerate() {
+    const FACET_BATCH_SIZE: usize = 4;
+    for (batch_index, chunk) in facet_urls.chunks(FACET_BATCH_SIZE).enumerate() {
         if aborted {
-            continue;
+            break;
         }
-        let Ok(timeout) = remaining_timeout(deadline, 20_000) else {
-            return Err(timeout_error());
+        let Ok(timeout) = remaining_timeout(deadline, 12_000) else {
+            if collected.is_empty() && !any_response_ok {
+                return Err(timeout_error());
+            }
+            break;
         };
-        let html = match fetch_text(url, &headers, timeout).await {
-            Ok(response) => {
-                if response.ok() {
-                    response.body
-                } else {
+        let batch_futures = chunk.iter().map(|(url, _)| {
+            let url = url.as_str();
+            let headers = &headers;
+            async move { fetch_text(url, headers, timeout).await }
+        });
+        let batch_results = join_all(batch_futures).await;
+        let mut all_timed_out = true;
+        for (offset, res) in batch_results.into_iter().enumerate() {
+            let url_index = batch_index * FACET_BATCH_SIZE + offset;
+            let html = match res {
+                Ok(response) => {
+                    all_timed_out = false;
+                    if response.ok() {
+                        any_response_ok = true;
+                        response.body
+                    } else {
+                        String::new()
+                    }
+                }
+                Err(error) => {
+                    if !is_timeout_error(&error) {
+                        all_timed_out = false;
+                    }
                     String::new()
                 }
-            }
-            Err(error) => {
-                if is_timeout_error(&error) {
-                    return Err(timeout_error());
+            };
+            if !html.is_empty() {
+                let (items, end_cursor, has_next_page) = extract_initial_payload(&html);
+                if init_html.is_empty() || url_index == 0 {
+                    init_end_cursor = end_cursor;
+                    init_has_next_page = has_next_page;
+                    init_html = html;
                 }
-                String::new()
-            }
-        };
-        if !html.is_empty() {
-            let (items, end_cursor, has_next_page) = extract_initial_payload(&html);
-            if url_index == 0 {
-                init_end_cursor = end_cursor;
-                init_has_next_page = has_next_page;
-            }
-            for item in items {
-                if seen.insert(item.id.clone()) {
-                    if matches_any_query(&item.caption, &query_matchers) {
-                        strict_match_count += 1;
-                    }
-                    collected.push(item);
-                    let progress = if strict {
-                        strict_match_count
-                    } else {
-                        collected.len()
-                    };
-                    if progress >= limit {
-                        aborted = true;
-                        break;
+                for item in items {
+                    if seen.insert(item.id.clone()) {
+                        if matches_any_query(&item.caption, &query_matchers) {
+                            strict_match_count += 1;
+                        }
+                        collected.push(item);
+                        let progress = if strict {
+                            strict_match_count
+                        } else {
+                            collected.len()
+                        };
+                        if progress >= limit {
+                            aborted = true;
+                            break;
+                        }
                     }
                 }
+            }
+            if aborted {
+                break;
             }
         }
-        if url_index == 0 {
-            init_html = html;
+        if all_timed_out && collected.is_empty() && !any_response_ok {
+            return Err(timeout_error());
         }
     }
 
@@ -2124,129 +2151,16 @@ pub async fn ckelepel_search(
     };
 
     let query_terms = collect_query_terms(&cleaned_keywords);
-    let filter_posts = |posts: Vec<ConnectorPost>| -> Vec<ConnectorPost> {
-        let (deduped, _) = threads::dedupe_connector_posts(posts);
-        deduped
-            .into_iter()
-            .filter(|post| {
-                is_within_wib_date_range(post.published_at.as_deref(), date_from, date_to)
-            })
-            .filter(|post| post_language::matches_post_language(&post.content, language))
-            .filter(|post| matches_query_terms(&post.content, &query_terms))
-            .collect()
-    };
 
     let mut diagnostics: Vec<ConnectorDiagnostic> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
-    let mut combined_posts: Vec<ConnectorPost>;
-    let mut strict_normalized: Option<(Vec<ConnectorPost>, Vec<ConnectorDiagnostic>)> = None;
-
-    match invoke_search(true).await {
-        Ok(strict_raw) => match normalize_ckelepel_results(&strict_raw, &retrieved_at) {
-            Ok((posts, diags)) => {
-                diagnostics.extend(diags);
-                combined_posts = posts.clone();
-                strict_normalized = Some((posts, Vec::new()));
-            }
-            Err(strict_error) => {
-                if now_ms() >= deadline {
-                    return Err(strict_error);
-                }
-                match invoke_search(false).await {
-                    Ok(loose_raw) => {
-                        let (posts, diags) =
-                            normalize_ckelepel_results(&loose_raw, &retrieved_at)?;
-                        diagnostics.extend(diags);
-                        diagnostics.push(ConnectorDiagnostic {
-                            code: "partial_result".to_string(),
-                            message: "Strict matching was unavailable; showing broader matches instead."
-                                .to_string(),
-                            index: None,
-                        });
-                        notes.push(
-                            "Strict matching was unavailable; showing broader matches instead."
-                                .to_string(),
-                        );
-                        combined_posts = posts;
-                    }
-                    Err(_) => return Err(strict_error),
-                }
-            }
-        },
-        Err(strict_error) => {
-            if now_ms() >= deadline {
-                return Err(strict_error);
-            }
-            match invoke_search(false).await {
-                Ok(loose_raw) => match normalize_ckelepel_results(&loose_raw, &retrieved_at) {
-                    Ok((posts, diags)) => {
-                        diagnostics.extend(diags);
-                        diagnostics.push(ConnectorDiagnostic {
-                            code: "partial_result".to_string(),
-                            message: "Strict matching was unavailable; showing broader matches instead."
-                                .to_string(),
-                            index: None,
-                        });
-                        notes.push(
-                            "Strict matching was unavailable; showing broader matches instead."
-                                .to_string(),
-                        );
-                        combined_posts = posts;
-                    }
-                    Err(_) => return Err(strict_error),
-                },
-                Err(_) => return Err(strict_error),
-            }
-        }
-    }
-
-    if let Some((strict_posts, _)) = &strict_normalized {
-        let strict_filtered_count = filter_posts(strict_posts.clone()).len() as i64;
-        if strict_filtered_count < cursor_offset + limit {
-            if now_ms() >= deadline {
-                let message = "Broader matching ran out of time; showing strict matches only.";
-                diagnostics.push(ConnectorDiagnostic {
-                    code: "partial_result".to_string(),
-                    message: message.to_string(),
-                    index: None,
-                });
-                notes.push(message.to_string());
-            } else {
-                match invoke_search(false).await {
-                    Ok(loose_raw) => {
-                        match normalize_ckelepel_results(&loose_raw, &retrieved_at) {
-                            Ok((posts, diags)) => {
-                                diagnostics.extend(diags);
-                                combined_posts.extend(posts);
-                            }
-                            Err(_) => {
-                                let message = "Broader matching was unavailable; showing strict matches only.";
-                                diagnostics.push(ConnectorDiagnostic {
-                                    code: "partial_result".to_string(),
-                                    message: message.to_string(),
-                                    index: None,
-                                });
-                                notes.push(message.to_string());
-                            }
-                        }
-                    }
-                    Err(loose_error) => {
-                        let message = if loose_error.code == "timeout" {
-                            "Broader matching ran out of time; showing strict matches only."
-                        } else {
-                            "Broader matching was unavailable; showing strict matches only."
-                        };
-                        diagnostics.push(ConnectorDiagnostic {
-                            code: "partial_result".to_string(),
-                            message: message.to_string(),
-                            index: None,
-                        });
-                        notes.push(message.to_string());
-                    }
-                }
-            }
-        }
-    }
+    // Single-pass crawl with strict=false ranks exact phrase matches first while
+    // keeping broader matches from the same HTTP crawl, avoiding a duplicate
+    // 20-second sequential re-fetch of the exact same URLs. Local term
+    // validation (`matches_query_terms`) still filters the merged pool below.
+    let raw = invoke_search(false).await?;
+    let (combined_posts, diags) = normalize_ckelepel_results(&raw, &retrieved_at)?;
+    diagnostics.extend(diags);
 
     let (deduped, duplicates) = threads::dedupe_connector_posts(combined_posts);
     if duplicates > 0 {

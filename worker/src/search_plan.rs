@@ -1,4 +1,8 @@
-﻿use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::models::SearchResultItem;
@@ -42,6 +46,86 @@ pub fn is_plan_criteria_active(criteria: &SearchPlanCriteria) -> bool {
         || !criteria.exclude_keywords.is_empty()
         || criteria.relevant_only
 }
+
+fn compile(pattern: &str) -> Regex {
+    Regex::new(pattern)
+        .unwrap_or_else(|error| panic!("invalid search_plan regex ({error}): {pattern}"))
+}
+
+macro_rules! pattern {
+    ($name:ident, $source:expr) => {
+        fn $name() -> &'static Regex {
+            static RE: LazyLock<Regex> = LazyLock::new(|| compile(concat!("(?i)", $source)));
+            &RE
+        }
+    };
+}
+
+pattern!(
+    website_topic_re,
+    r#"\b(website|web site|situs|situs web|situs online|landing page|landing|webapp|web app|web apps|aplikasi|aplikasi web|aplikasi mobile|mobile app|android|ios|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|marketplace|e-?commerce|company profile|company website|profil perusahaan|website perusahaan|web perusahaan|web profil|wordpress|shopify|desain web|web design|web development|pengembangan web|jasa website|bikin website|bikinin website|buat website|pembuatan website|platform|dashboard|booking|reservasi|payment gateway|inventory|inventaris|inventori|stok|stock|gudang|warehouse|sku|barcode|purchase order|stock opname|multi[-\s]?(?:harga|price|user|cabang|gudang)|kasir|point of sale|software|erp|crm|otomatisasi|automation|aplikasi custom|sistem custom|aplikasi internal|sistem internal)\b"#
+);
+pattern!(
+    inventory_topic_re,
+    r#"\b(?:inventory|inventaris(?:asi)?|inventori|persediaan(?:\s+barang)?|stok|stock|gudang|warehouse|sku|barcode|qr\s*code|stock\s*opname|stok\s*opname|purchase\s*orders?|batch\s*po|multi[-\s]?(?:harga|price|user|cabang|gudang)|kasir|point\s*of\s*sale|erp|crm|otomatisasi|automation|software\s*custom|aplikasi\s*custom|sistem\s*custom|aplikasi\s*internal|sistem\s*internal|aplikasi\s*kasir|sistem\s*kasir)\b"#
+);
+pattern!(
+    developer_topic_re,
+    r#"\b(web developer|developer web|pengembang web|pengembang aplikasi|programmer web|web programmer|dev web|developer|programmer|pemrogram|frontend|front-end|backend|back-end|fullstack|full stack|full-stack|software engineer|software developer|software house|mobile developer|app developer|react developer|nextjs developer|laravel developer|agensi web|web agency|digital agency|freelancer web|web freelancer)\b"#
+);
+pattern!(
+    job_goal_re,
+    r#"\b(loker|lowongan|lowongan kerja|hiring|rekrutmen|recruitment|vocancy|vacancy|vacancies|job opening|job|posisi|dibutuhkan|we are hiring|we'?re hiring|open recruitment|mencari kandidat|cari kandidat|butuh karyawan|butuh freelancer|membuka lowongan|buka lowongan|rekrut|merekrut|karier|karir|looking for freelancer|need freelancer|cari freelancer)\b"#
+);
+pattern!(
+    offering_goal_re,
+    r#"\b(jual jasa|menawarkan jasa|menyediakan jasa|offering service|offers? service|promosi|penyedia jasa|jasa saya|open for work|open commission|open for project|open for hire|open order|open project|menerima order|terima order|menerima proyek|terima proyek|menerima pekerjaan|terima pekerjaan|menerima project|siap mengerjakan|available for freelance|hire me)\b"#
+);
+pattern!(
+    discussion_goal_re,
+    r#"\b(diskusi|diskursus|opini|pendapat|bahas|membahas|trend|tren|berita|news|info tentang|apa itu|how to|tips|tanya|bertanya|tanya dong|sharing|berbagi|pengalaman|review|ulasan|perbandingan|versus|worth it|mending|saran|recommend|curhat)\b"#
+);
+pattern!(
+    indonesian_goal_re,
+    r#"\b(saya|aku|kami|kita|ingin|mau|pengen|pingin|cari|mencari|butuh|membutuhkan|perlu|yang|untuk|dengan|aplikasi|desain|pembuatan|jasa|bisnis|usaha|pelanggan|klien|lowongan|loker|dibutuhkan|toko|situs|buat|bikin|dan|atau|dari|ke|di|para|orang|sedang|lagi|bantu|tolong|sebagai|kerja|pekerjaan|rekomendasi|saran|minta)\b"#
+);
+pattern!(
+    indonesian_query_re,
+    r#"\b(butuh|membutuhkan|perlu|jasa|bikin|bikinin|buat|buatin|pembuatan|cari|mencari|carikan|lowongan|loker|dibutuhkan|dicari|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|karyawan|kandidat|proyek|pekerjaan|kerja|kue|warung|umkm|ukm|usaha|bisnis|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|olshop|murah|cepat|profesional|terpercaya|siap|bantu|tolong|minta|ingin|mau|pengen|sedang|lagi|orang|para|bisa|tidak|belum|sudah|dari|dan|atau|di|ke|saya|aku|kami|kita|inventaris|inventori|stok|gudang|kasir|persediaan|otomatisasi|staff|tenaga)\b"#
+);
+
+pub fn has_website_or_developer_topic(goal: &str) -> bool {
+    website_topic_re().is_match(goal)
+        || inventory_topic_re().is_match(goal)
+        || developer_topic_re().is_match(goal)
+}
+
+pub fn has_indonesian_query(query: &str) -> bool {
+    indonesian_query_re().is_match(query)
+}
+
+pub fn is_likely_indonesian_goal(goal: &str) -> bool {
+    indonesian_goal_re().is_match(goal)
+}
+
+const STOP_WORDS: &[&str] = &[
+    "saya", "aku", "kami", "kita", "ingin", "mau", "pengen", "pingin", "mencari", "cari",
+    "carikan", "info", "informasi", "yang", "butuh", "membutuhkan", "need", "needs", "needed",
+    "want", "wants", "looking", "for", "find", "search", "searching", "customer", "customers",
+    "pelanggan", "calon", "client", "clients", "klien", "orang", "post", "posts", "threads",
+    "thread", "tentang", "about", "dan", "and", "atau", "or", "di", "ke", "dari", "untuk",
+    "dengan", "with", "jasa", "service", "services", "lowongan", "loker", "hiring", "kerja",
+    "pekerjaan", "job", "vacancy", "rekrutmen", "recruitment", "dibutuhkan", "open", "opening",
+    "position", "posisi", "sedang", "lagi", "the", "a", "an", "of", "to", "in", "on", "that",
+    "who", "i", "we", "my", "our", "me", "us", "you", "your", "are", "is", "am", "be", "been",
+    "can", "could", "would", "should", "do", "does", "did", "please", "help", "helping", "get",
+    "getting", "some", "any", "someone", "somebody", "anyone", "people", "person", "folks",
+    "there", "here", "have", "has", "having", "from", "this", "these", "those", "tidak",
+    "nggak", "ngga", "enggak", "gak", "ga", "bisa", "dapat", "tolong", "bantu", "bantuin",
+    "tolongin", "bantuan", "rekomendasi", "rekomendasiin", "seorang", "para", "ada", "perlu",
+    "sebuah", "buat", "bikin", "membuat", "pembuatan", "buatin", "bikinin", "dibuatkan",
+    "sebagai", "menjadi", "jadi", "bidang", "bagian", "role", "as",
+];
 
 const WEBSITE_INCLUDE_KEYWORDS: &[&str] = &[
     "website",
@@ -104,152 +188,450 @@ const WEBSITE_INCLUDE_KEYWORDS: &[&str] = &[
     "freelancer",
 ];
 
-const BUYER_QUERIES: &[&str] = &[
+const BUYER_QUERIES_ID: &[&str] = &[
     "bikinin website",
-    "need a website",
     "butuh website",
-    "need a web app",
     "cari jasa website",
-    "looking for web developer",
     "butuh aplikasi inventory",
-    "need an inventory app",
     "butuh jasa website",
-    "need a web developer",
     "butuh dibuatkan website",
-    "website developer needed",
     "butuh sistem stok",
-    "need custom inventory software",
     "butuh aplikasi custom",
-    "need a stock management system",
     "butuh laporan stok",
-    "need a custom web app",
     "butuh aplikasi kasir",
-    "need custom app developer",
-];
-
-const HIRING_QUERIES: &[&str] = &[
-    "lowongan web developer",
-    "hiring web developer",
-    "loker web developer",
-    "web developer hiring",
-    "dibutuhkan web developer",
-    "website developer needed",
-    "lowongan website",
-    "web developer job",
-    "loker website",
-    "need a web developer",
+    "cari web developer",
+    "butuh landing page",
+    "butuh toko online",
+    "butuh redesign website",
+    "cari pembuat website",
+    "butuh aplikasi web",
     "butuh web developer",
-    "we are hiring web developer",
-    "dicari web developer",
-    "looking for web developer",
-    "lowongan pembuatan website",
-    "web developer wanted",
-    "lowongan frontend developer",
-    "frontend developer job",
-    "lowongan fullstack developer",
-    "fullstack developer needed",
+    "cari jasa pembuatan website",
+    "butuh sistem inventory",
+    "rekomendasi jasa website",
 ];
 
-const OFFERING_QUERIES: &[&str] = &[
+const BUYER_QUERIES_EN: &[&str] = &[
+    "need a website",
+    "need a web app",
+    "looking for web developer",
+    "need an inventory app",
+    "need a web developer",
+    "website developer needed",
+    "need custom inventory software",
+    "need a stock management system",
+    "need a custom web app",
+    "need custom app developer",
+    "need website for business",
+    "need a landing page",
+    "need an online store",
+    "need website redesign",
+    "looking for website designer",
+    "need ecommerce website",
+    "hire web developer",
+    "looking for web designer",
+    "need inventory system",
+    "recommend a web developer",
+];
+
+const HIRING_QUERIES_ID: &[&str] = &[
+    "lowongan web developer",
+    "loker web developer",
+    "dibutuhkan web developer",
+    "lowongan website",
+    "loker website",
+    "butuh web developer",
+    "dicari web developer",
+    "lowongan pembuatan website",
+    "lowongan frontend developer",
+    "lowongan fullstack developer",
+    "cari kandidat web developer",
+    "open recruitment web developer",
+    "lowongan web developer remote",
+    "loker frontend developer",
+    "loker backend developer",
+    "loker fullstack developer",
+    "dibutuhkan programmer website",
+    "lowongan developer aplikasi",
+    "lowongan web designer",
+    "loker software developer",
+];
+
+const HIRING_QUERIES_EN: &[&str] = &[
+    "hiring web developer",
+    "web developer hiring",
+    "website developer needed",
+    "web developer job",
+    "need a web developer",
+    "we are hiring web developer",
+    "looking for web developer",
+    "web developer wanted",
+    "frontend developer job",
+    "fullstack developer needed",
+    "remote web developer job",
+    "open web developer position",
+    "hiring frontend developer",
+    "hiring backend developer",
+    "hiring fullstack developer",
+    "hiring website developer",
+    "web developer vacancy",
+    "software developer hiring",
+    "remote web developer hiring",
+    "web designer hiring",
+];
+
+const OFFERING_QUERIES_ID: &[&str] = &[
     "jasa website",
-    "web design services",
     "jasa pembuatan website",
-    "website services",
     "jasa bikin website",
-    "open for website projects",
     "bikin website",
-    "freelance web developer",
     "open jasa website",
-    "hire me web developer",
     "terima jasa website",
-    "website development services",
     "jasa web design",
-    "custom website builder",
     "jasa landing page",
-    "open commission website",
     "jasa toko online",
-    "landing page designer",
     "jasa develop website",
+    "pembuatan website",
+    "jasa pembuatan web",
+    "jasa bikin landing page",
+    "jasa pembuatan toko online",
+    "jasa aplikasi web",
+    "jasa pembuatan aplikasi",
+    "jasa web developer",
+    "jasa redesign website",
+    "jasa pembuatan company profile",
+    "buka jasa website",
+];
+
+const OFFERING_QUERIES_EN: &[&str] = &[
+    "web design services",
+    "website services",
+    "open for website projects",
+    "freelance web developer",
+    "hire me web developer",
+    "website development services",
+    "custom website builder",
+    "open commission website",
+    "landing page designer",
     "ecommerce store developer",
+    "ecommerce website services",
+    "website designer available",
+    "website redesign services",
+    "web app development services",
+    "custom web app development",
+    "ecommerce development services",
+    "landing page design services",
+    "website maintenance services",
+    "web developer for hire",
+    "freelance website developer",
 ];
 
 fn contains_any(text: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| text.contains(needle))
 }
 
-fn has_word(text: &str, words: &[&str]) -> bool {
-    let padded = format!(" {} ", text);
-    words.iter().any(|word| {
-        let needle = format!(" {} ", word.trim());
-        padded.contains(&needle)
-    })
+fn clean_phrase(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-fn detect_goal_intent(goal_lower: &str) -> &'static str {
-    if contains_any(
-        goal_lower,
-        &[
-            "loker",
-            "lowongan",
-            "hiring",
-            "recruit",
-            "rekrut",
-            "job",
-            "karir",
-            "career",
-            "vacancy",
-            "dicari",
-            "dibutuhkan",
-            "info loker",
-        ],
-    ) {
+pub fn clean_keywords(values: &[String], max: usize) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in values {
+        let cleaned = clean_phrase(raw);
+        let len = cleaned.chars().count();
+        if len < 2 || len > 80 {
+            continue;
+        }
+        let key = cleaned.to_lowercase();
+        if seen.insert(key) {
+            out.push(cleaned);
+            if out.len() >= max {
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub fn clean_queries(values: &[String], max_queries: usize, leading: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in leading.iter().chain(values.iter()) {
+        let cleaned = clean_phrase(raw)
+            .trim_matches(|c| matches!(c, '"' | '\'' | '#'))
+            .trim()
+            .to_string();
+        let len = cleaned.chars().count();
+        if len < 2 || len > 100 {
+            continue;
+        }
+        let key = cleaned.to_lowercase();
+        if seen.insert(key) {
+            out.push(cleaned);
+            if out.len() >= max_queries {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn extract_generic_topic(goal: &str, keywords: &[String]) -> String {
+    let cleaned_keywords = clean_keywords(keywords, 20);
+    if let Some(first) = cleaned_keywords.first() {
+        return first.to_lowercase().chars().take(60).collect();
+    }
+    let stop_set: HashSet<&str> = STOP_WORDS.iter().copied().collect();
+    let normalized: String = goal
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let words: Vec<&str> = normalized
+        .split_whitespace()
+        .filter(|word| !stop_set.contains(*word))
+        .take(3)
+        .collect();
+    words.join(" ").chars().take(60).collect()
+}
+
+fn indonesian_to_english_word(word: &str) -> &str {
+    match word {
+        "desain" => "design",
+        "situs" => "website",
+        "toko" => "store",
+        "aplikasi" => "app",
+        "pengembang" => "developer",
+        "pemrogram" => "programmer",
+        "pemasaran" => "marketing",
+        "konten" => "content",
+        "foto" => "photo",
+        "fotografi" => "photography",
+        "kafe" => "cafe",
+        "restoran" => "restaurant",
+        "pernikahan" => "wedding",
+        "fesyen" => "fashion",
+        "properti" => "property",
+        "pendidikan" => "education",
+        "kesehatan" => "health",
+        "wisata" => "travel",
+        "layanan" => "services",
+        "produk" => "product",
+        "usaha" => "business",
+        "bisnis" => "business",
+        "pelanggan" => "customer",
+        "klien" => "client",
+        "grafis" => "graphics",
+        "video" => "video",
+        "musik" => "music",
+        "acara" => "event",
+        "undangan" => "invitation",
+        "kue" => "cake",
+        "kuliner" => "culinary",
+        "makanan" => "food",
+        "minuman" => "beverage",
+        "baju" => "clothing",
+        "sepatu" => "shoes",
+        "mebel" => "furniture",
+        "rumah" => "house",
+        "apartemen" => "apartment",
+        "perusahaan" => "company",
+        "karyawan" => "employee",
+        "kandidat" => "candidate",
+        "pekerjaan" => "job",
+        "admin" => "admin",
+        "administrasi" => "administration",
+        "akuntansi" => "accounting",
+        "keuangan" => "finance",
+        "penulis" => "writer",
+        "asisten" => "assistant",
+        "kasir" => "cashier",
+        "gudang" => "warehouse",
+        "otomatisasi" => "automation",
+        _ => word,
+    }
+}
+
+fn english_topic_variant(topic: &str) -> String {
+    let normalized = topic.trim().to_lowercase();
+    let phrase_pairs = [
+        ("desain logo", "logo design"),
+        ("desain grafis", "graphic design"),
+        ("desain web", "web design"),
+        ("aplikasi web", "web application"),
+        ("aplikasi mobile", "mobile app"),
+        ("toko online", "online store"),
+        ("situs web", "website"),
+        ("profil perusahaan", "company profile"),
+        ("toko kue", "bakery"),
+        ("rumah makan", "restaurant"),
+    ];
+    for (id, en) in phrase_pairs {
+        if normalized == id {
+            return en.to_string();
+        }
+    }
+    let mut translated = normalized.clone();
+    for (id, en) in phrase_pairs {
+        if translated.contains(id) {
+            translated = translated.replacen(id, en, 1);
+            break;
+        }
+    }
+    translated
+        .split_whitespace()
+        .map(indonesian_to_english_word)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn topic_synonyms(topic: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for word in topic.to_lowercase().split_whitespace() {
+        let syns: &[&str] = match word {
+            "desain" => &["design"],
+            "design" => &["desain"],
+            "grafis" => &["graphics", "graphic"],
+            "foto" => &["photo", "fotografi", "photography"],
+            "fotografi" => &["photography", "foto"],
+            "kafe" => &["cafe", "coffee shop"],
+            "cafe" => &["kafe"],
+            "restoran" => &["restaurant"],
+            "restaurant" => &["restoran"],
+            "kue" => &["cake", "bakery"],
+            "kuliner" => &["culinary", "food"],
+            "makanan" => &["food"],
+            "pernikahan" => &["wedding"],
+            "properti" => &["property"],
+            "pendidikan" => &["education"],
+            "kesehatan" => &["health"],
+            "wisata" => &["travel", "tourism"],
+            "admin" => &["administrator", "administrasi"],
+            "administrasi" => &["administration", "admin"],
+            "akuntansi" => &["accounting"],
+            "accounting" => &["akuntansi"],
+            "keuangan" => &["finance"],
+            "finance" => &["keuangan"],
+            "penulis" => &["writer", "copywriter"],
+            "writer" => &["penulis"],
+            "asisten" => &["assistant"],
+            "assistant" => &["asisten"],
+            "pemasaran" => &["marketing"],
+            "marketing" => &["pemasaran"],
+            "konten" => &["content"],
+            "content" => &["konten"],
+            _ => &[],
+        };
+        for syn in syns {
+            out.push((*syn).to_string());
+        }
+    }
+    out
+}
+
+fn detect_goal_intent(goal: &str) -> &'static str {
+    if job_goal_re().is_match(goal) {
         return "hiring";
     }
-    if contains_any(
-        goal_lower,
-        &[
-            "jasa",
-            "offer",
-            "menawarkan",
-            "freelance",
-            "hire me",
-            "open commission",
-            "layanan",
-            "buka jasa",
-            "terima jasa",
-        ],
-    ) && !contains_any(goal_lower, &["butuh", "need", "cari", "mencari", "looking for"])
+    if offering_goal_re().is_match(goal)
+        && !contains_any(
+            &goal.to_lowercase(),
+            &["butuh", "need", "cari", "mencari", "looking for"],
+        )
     {
         return "offering_service";
+    }
+    if discussion_goal_re().is_match(goal) {
+        return "discussion";
     }
     "needs_service"
 }
 
-fn goal_topic_queries(goal_lower: &str) -> Vec<String> {
-    let mut topic: Vec<&str> = Vec::new();
-    if contains_any(goal_lower, &["toko online", "online store", "e-commerce", "ecommerce", "olshop"]) {
-        topic.extend(["jasa toko online", "butuh toko online", "ecommerce website needed"]);
+fn rotate_list<T: Clone>(items: &[T], rotation_seed: Option<i64>, salt: i64) -> Vec<T> {
+    let mut out = items.to_vec();
+    if out.len() <= 1 {
+        return out;
     }
-    if contains_any(goal_lower, &["redesign", "revamp", "perbaiki website"]) {
-        topic.extend(["jasa redesign website", "butuh redesign website", "website redesign needed"]);
+    let Some(seed) = rotation_seed else {
+        return out;
+    };
+    let len = out.len() as i64;
+    let shift = (seed + salt).rem_euclid(len) as usize;
+    if shift > 0 {
+        out.rotate_left(shift);
     }
-    if contains_any(goal_lower, &["landing page"]) {
-        topic.extend(["jasa landing page", "butuh landing page"]);
-    }
-    if contains_any(goal_lower, &["aplikasi", "web app", "mobile app", "software", "sistem"]) {
-        topic.extend(["jasa pembuatan aplikasi", "butuh aplikasi", "custom app developer"]);
-    }
-    topic.into_iter().map(str::to_string).collect()
+    out
 }
 
-fn rotate_deterministically(mut queries: Vec<String>, seed: i64) -> Vec<String> {
-    if queries.is_empty() {
-        return queries;
+pub fn rotate_queries_deterministically(
+    queries: Vec<String>,
+    rotation_seed: Option<i64>,
+) -> Vec<String> {
+    rotate_list(&queries, rotation_seed, 0)
+}
+
+fn select_candidate_queries(
+    id_candidates: &[String],
+    en_candidates: &[String],
+    language: &str,
+    max_queries: usize,
+    prefer_indonesian: bool,
+    rotation_seed: Option<i64>,
+) -> Vec<String> {
+    let id = rotate_list(id_candidates, rotation_seed, 0);
+    let en = rotate_list(en_candidates, rotation_seed, 1);
+    if language == "id" {
+        return id.into_iter().take(max_queries).collect();
     }
-    let len = queries.len() as i64;
-    let shift = seed.rem_euclid(len) as usize;
-    queries.rotate_left(shift);
-    queries
+    if language == "en" {
+        return en.into_iter().take(max_queries).collect();
+    }
+    if max_queries <= 1 {
+        return if prefer_indonesian {
+            id.into_iter().take(1).collect()
+        } else {
+            en.into_iter().take(1).collect()
+        };
+    }
+    let pairs = id.len().max(en.len());
+    let mut result = Vec::new();
+    for index in 0..pairs {
+        if result.len() >= max_queries {
+            break;
+        }
+        let first = if prefer_indonesian {
+            id.get(index)
+        } else {
+            en.get(index)
+        };
+        let second = if prefer_indonesian {
+            en.get(index)
+        } else {
+            id.get(index)
+        };
+        if let Some(value) = first {
+            result.push(value.clone());
+        }
+        if result.len() < max_queries {
+            if let Some(value) = second {
+                result.push(value.clone());
+            }
+        }
+    }
+    result
 }
 
 pub fn plan_search_with_rules(
@@ -259,84 +641,317 @@ pub fn plan_search_with_rules(
     language: &str,
     rotation_seed: Option<i64>,
 ) -> SearchPlan {
-    let goal_lower = goal.trim().to_lowercase();
-    let intent = detect_goal_intent(&goal_lower);
-    let intent_label = match intent {
-        "hiring" => "Hiring posts related to web developer.",
-        "offering_service" => "Authors offering a service related to website.",
-        _ => "Authors who need a service related to website.",
+    let max_q = max_queries.max(1) as usize;
+    let cleaned_goal = clean_phrase(goal).chars().take(300).collect::<String>();
+    let cleaned_keywords = clean_keywords(keywords, max_q);
+    let intent = detect_goal_intent(&cleaned_goal);
+
+    let has_inventory = inventory_topic_re().is_match(&cleaned_goal);
+    let has_website = website_topic_re().is_match(&cleaned_goal) || has_inventory;
+    let has_developer = developer_topic_re().is_match(&cleaned_goal);
+    let is_web_topic = has_website || has_developer;
+
+    let generic_topic = extract_generic_topic(&cleaned_goal, &cleaned_keywords);
+    let english_topic = if generic_topic.is_empty() {
+        String::new()
+    } else {
+        english_topic_variant(&generic_topic)
     };
 
-    let mut queries: Vec<String> = Vec::new();
-    let push_unique = |value: &str, queries: &mut Vec<String>| {
-        let normalized = value.trim().to_lowercase();
-        if !normalized.is_empty() && !queries.iter().any(|q| q.to_lowercase() == normalized) {
-            queries.push(value.trim().to_string());
+    let topic_label = if has_inventory {
+        "inventory / custom business app".to_string()
+    } else if has_website && has_developer {
+        "website / web developer".to_string()
+    } else if has_website {
+        "website".to_string()
+    } else if has_developer {
+        "web developer".to_string()
+    } else if !generic_topic.is_empty() {
+        generic_topic.clone()
+    } else {
+        "the topic".to_string()
+    };
+
+    let (id_candidates, en_candidates): (Vec<String>, Vec<String>) = if is_web_topic {
+        match intent {
+            "hiring" => (
+                HIRING_QUERIES_ID.iter().map(|s| s.to_string()).collect(),
+                HIRING_QUERIES_EN.iter().map(|s| s.to_string()).collect(),
+            ),
+            "offering_service" => (
+                OFFERING_QUERIES_ID.iter().map(|s| s.to_string()).collect(),
+                OFFERING_QUERIES_EN.iter().map(|s| s.to_string()).collect(),
+            ),
+            _ => (
+                BUYER_QUERIES_ID.iter().map(|s| s.to_string()).collect(),
+                BUYER_QUERIES_EN.iter().map(|s| s.to_string()).collect(),
+            ),
+        }
+    } else if !generic_topic.is_empty() {
+        let t = generic_topic.as_str();
+        let en = if english_topic.is_empty() {
+            t
+        } else {
+            english_topic.as_str()
+        };
+        match intent {
+            "hiring" => (
+                vec![
+                    format!("lowongan {t}"),
+                    format!("loker {t}"),
+                    format!("dibutuhkan {t}"),
+                    format!("lowongan kerja {t}"),
+                    format!("dicari {t}"),
+                    format!("butuh {t}"),
+                    format!("loker kerja {t}"),
+                    format!("open recruitment {t}"),
+                    format!("rekrutmen {t}"),
+                    format!("lowongan staff {t}"),
+                    format!("lowongan {t} remote"),
+                    format!("lowongan {t} terbaru"),
+                    format!("cari kandidat {t}"),
+                    format!("hiring {t}"),
+                    format!("butuh tenaga {t}"),
+                    format!("lowongan freelance {t}"),
+                    format!("loker {t} jakarta"),
+                    format!("lowongan {t} bandung"),
+                    format!("info loker {t}"),
+                    format!("cari {t}"),
+                ],
+                vec![
+                    format!("hiring {en}"),
+                    format!("{en} job"),
+                    format!("{en} hiring"),
+                    format!("we are hiring {en}"),
+                    format!("looking for {en}"),
+                    format!("{en} wanted"),
+                    format!("{en} vacancy"),
+                    format!("{en} position"),
+                    format!("{en} opening"),
+                    format!("remote {en} job"),
+                    format!("{en} recruitment"),
+                    format!("need {en}"),
+                    format!("seeking {en}"),
+                    format!("{en} role"),
+                    format!("{en} career"),
+                    format!("{en} needed"),
+                    format!("open {en} position"),
+                    format!("{en} freelance"),
+                    format!("{en} specialist wanted"),
+                    format!("join our team {en}"),
+                ],
+            ),
+            "offering_service" => (
+                vec![
+                    format!("jasa {t}"),
+                    format!("terima jasa {t}"),
+                    format!("open jasa {t}"),
+                    format!("jasa pembuatan {t}"),
+                    format!("layanan {t}"),
+                    format!("bikin {t}"),
+                    format!("jasa {t} profesional"),
+                    format!("jasa {t} terpercaya"),
+                    format!("jasa {t} custom"),
+                    format!("jasa {t} online"),
+                    format!("jasa {t} murah"),
+                    format!("vendor {t}"),
+                    format!("penyedia jasa {t}"),
+                    format!("jasa {t} untuk usaha"),
+                    format!("jasa {t} jakarta"),
+                    format!("open order {t}"),
+                ],
+                vec![
+                    format!("{en} services"),
+                    format!("open for {en}"),
+                    format!("freelance {en}"),
+                    format!("hire me {en}"),
+                    format!("{en} services available"),
+                    format!("{en} expert"),
+                    format!("{en} specialist"),
+                    format!("{en} provider"),
+                    format!("{en} consultant"),
+                    format!("{en} for business"),
+                    format!("{en} agency"),
+                    format!("{en} custom"),
+                    format!("{en} commission open"),
+                    format!("do you need {en}"),
+                    format!("{en} studio"),
+                    format!("{en} professional"),
+                ],
+            ),
+            "discussion" => (
+                vec![
+                    t.to_string(),
+                    format!("diskusi {t}"),
+                    format!("bahas {t}"),
+                    format!("rekomendasi {t}"),
+                    format!("tanya {t}"),
+                    format!("pengalaman {t}"),
+                    format!("tips {t}"),
+                    format!("opini {t}"),
+                    format!("review {t}"),
+                    format!("sharing {t}"),
+                    format!("cara {t}"),
+                    format!("info {t}"),
+                ],
+                vec![
+                    format!("{en} discussion"),
+                    format!("recommendations for {en}"),
+                    format!("{en} opinions"),
+                    format!("tips for {en}"),
+                    format!("{en} experience"),
+                    format!("{en} review"),
+                    format!("{en} advice"),
+                    format!("thoughts on {en}"),
+                    format!("{en} guide"),
+                    format!("anyone recommend {en}"),
+                    format!("{en} questions"),
+                    format!("discussion about {en}"),
+                ],
+            ),
+            _ => (
+                vec![
+                    format!("butuh {t}"),
+                    format!("butuh jasa {t}"),
+                    format!("cari jasa {t}"),
+                    format!("cari {t}"),
+                    format!("rekomendasi {t}"),
+                    format!("mencari {t}"),
+                    format!("butuh bantuan {t}"),
+                    format!("butuh {t} custom"),
+                    format!("butuh vendor {t}"),
+                    format!("cari penyedia {t}"),
+                    format!("butuh {t} profesional"),
+                    format!("butuh {t} untuk usaha"),
+                    format!("butuh {t} untuk bisnis"),
+                    format!("ingin {t}"),
+                ],
+                vec![
+                    format!("need {en}"),
+                    format!("looking for {en}"),
+                    format!("need a {en}"),
+                    format!("{en} needed"),
+                    format!("hire {en}"),
+                    format!("recommendation for {en}"),
+                    format!("anyone know {en}"),
+                    format!("need {en} services"),
+                    format!("looking for {en} services"),
+                    format!("need help with {en}"),
+                    format!("who can help with {en}"),
+                    format!("need {en} expert"),
+                    format!("need {en} for business"),
+                    format!("looking for {en} provider"),
+                ],
+            ),
+        }
+    } else {
+        match intent {
+            "hiring" => (
+                vec!["lowongan kerja".into(), "loker".into(), "dibutuhkan".into()],
+                vec!["hiring".into(), "we are hiring".into(), "job opening".into()],
+            ),
+            "offering_service" => (
+                vec!["jasa".into(), "terima order".into(), "open jasa".into()],
+                vec!["open for work".into(), "freelance services".into()],
+            ),
+            "discussion" => (
+                vec![cleaned_goal.chars().take(100).collect()],
+                vec![cleaned_goal.chars().take(100).collect()],
+            ),
+            _ => (
+                vec![cleaned_goal.chars().take(100).collect()],
+                vec![cleaned_goal.chars().take(100).collect()],
+            ),
         }
     };
 
-    for keyword in keywords {
-        push_unique(keyword, &mut queries);
-    }
-    if language != "id" {
-        for q in goal_topic_queries(&goal_lower) {
-            push_unique(&q, &mut queries);
-        }
-    }
-    let primary: &[&str] = match intent {
-        "hiring" => HIRING_QUERIES,
-        "offering_service" => OFFERING_QUERIES,
-        _ => BUYER_QUERIES,
-    };
-    // Interleave Indonesian and English queries to keep language coverage.
-    for pair in primary.chunks(2) {
-        for q in pair {
-            push_unique(q, &mut queries);
-        }
-    }
-    if queries.is_empty() {
-        let fallback = goal.trim().to_string();
-        if !fallback.is_empty() {
-            queries.push(fallback);
-        }
-    }
-    let max_queries = max_queries.max(1) as usize;
-    queries.truncate(max_queries);
-    if let Some(seed) = rotation_seed {
-        queries = rotate_deterministically(queries, seed);
+    let selected = select_candidate_queries(
+        &id_candidates,
+        &en_candidates,
+        language,
+        max_q,
+        is_likely_indonesian_goal(&cleaned_goal),
+        rotation_seed,
+    );
+    let mut queries = clean_queries(&selected, max_q, &cleaned_keywords);
+    if queries.is_empty() && !cleaned_goal.is_empty() {
+        queries.push(cleaned_goal.chars().take(100).collect());
     }
 
-    let mut include_keywords: Vec<String> = WEBSITE_INCLUDE_KEYWORDS
-        .iter()
-        .map(|value| value.to_string())
-        .collect();
-    for keyword in keywords {
-        let lowered = keyword.trim().to_lowercase();
-        if !lowered.is_empty() && !include_keywords.iter().any(|item| *item == lowered) {
+    let mut include_keywords: Vec<String> = if is_web_topic {
+        WEBSITE_INCLUDE_KEYWORDS
+            .iter()
+            .map(|value| value.to_string())
+            .collect()
+    } else {
+        let mut terms = Vec::new();
+        if !generic_topic.is_empty() {
+            terms.push(generic_topic.clone());
+            for word in generic_topic.split_whitespace() {
+                if word.chars().count() >= 3 {
+                    terms.push(word.to_string());
+                }
+            }
+            if !english_topic.is_empty() {
+                terms.push(english_topic.clone());
+                for word in english_topic.split_whitespace() {
+                    if word.chars().count() >= 3 {
+                        terms.push(word.to_string());
+                    }
+                }
+            }
+            terms.extend(topic_synonyms(&generic_topic));
+            if !english_topic.is_empty() {
+                terms.extend(topic_synonyms(&english_topic));
+            }
+        }
+        clean_keywords(&terms, 30)
+    };
+    for keyword in cleaned_keywords.iter().rev() {
+        let lowered = keyword.to_lowercase();
+        if !include_keywords.iter().any(|item| *item == lowered) {
             include_keywords.insert(0, lowered);
         }
     }
+
     let exclude_keywords: Vec<String> = if intent == "needs_service" {
-        vec![]
-    } else if intent == "hiring" {
-        vec!["butuh website".into(), "jasa website".into()]
-    } else {
+        vec![
+            "lowongan".into(),
+            "loker".into(),
+            "hiring".into(),
+            "we are hiring".into(),
+            "job opening".into(),
+            "vacancy".into(),
+            "rekrutmen".into(),
+            "kirim cv".into(),
+            "send your cv".into(),
+            "join our team".into(),
+        ]
+    } else if intent == "offering_service" {
         vec!["lowongan".into(), "loker".into(), "hiring".into()]
+    } else {
+        vec![]
+    };
+
+    let summary = match intent {
+        "hiring" => format!("Hiring posts related to {topic_label}."),
+        "offering_service" => format!("Authors offering a service related to {topic_label}."),
+        "discussion" => format!("Discussion posts about {topic_label}."),
+        _ => format!("Authors who need a service related to {topic_label}."),
     };
 
     SearchPlan {
-        summary: intent_label.to_string(),
+        summary,
         queries,
         criteria: SearchPlanCriteria {
             intents: vec![intent.to_string()],
             include_keywords,
             exclude_keywords,
-            relevant_only: false,
+            relevant_only: is_web_topic && intent == "needs_service",
         },
         source: "rules".to_string(),
     }
 }
-
 
 fn infer_post_intent(item: &SearchResultItem) -> String {
     let Some(analysis) = &item.analysis else {
@@ -374,7 +989,11 @@ fn infer_post_intent(item: &SearchResultItem) -> String {
     }
 }
 
-fn matches_criteria_text(item: &SearchResultItem, analysis: &crate::models::LeadAnalysis, criteria: &SearchPlanCriteria) -> bool {
+fn matches_criteria_text(
+    item: &SearchResultItem,
+    analysis: &crate::models::LeadAnalysis,
+    criteria: &SearchPlanCriteria,
+) -> bool {
     let content = item.post.content.to_lowercase();
     if criteria
         .exclude_keywords
@@ -432,7 +1051,10 @@ pub fn matches_search_item_criteria(item: &SearchResultItem, criteria: &SearchPl
         return false;
     }
     let wants_buyers = criteria.intents.iter().any(|intent| intent == "needs_service");
-    if wants_buyers && crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some() {
+    if wants_buyers
+        && criteria.relevant_only
+        && crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some()
+    {
         return false;
     }
     if !criteria.intents.is_empty() {
@@ -455,4 +1077,62 @@ pub fn filter_search_results_by_criteria(
         .into_iter()
         .filter(|item| matches_search_item_criteria(item, criteria))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans_general_indonesian_admin_job_goal() {
+        let plan = plan_search_with_rules(
+            "Bantu saya mencari lowongan kerja sebagai admin",
+            &[],
+            10,
+            "all",
+            None,
+        );
+        assert_eq!(plan.criteria.intents, vec!["hiring".to_string()]);
+        assert!(!plan.criteria.relevant_only);
+        assert!(plan.summary.to_lowercase().contains("admin"));
+        assert!(plan.queries.iter().any(|q| q == "lowongan admin"));
+        assert!(plan.queries.iter().any(|q| q == "loker admin"));
+        assert!(plan.queries.iter().any(|q| q == "hiring admin"));
+        assert!(plan.criteria.include_keywords.iter().any(|k| k == "admin"));
+        assert!(!plan
+            .queries
+            .iter()
+            .any(|q| q.to_lowercase().contains("web developer")));
+    }
+
+    #[test]
+    fn plans_website_buyer_goal_with_relevant_only() {
+        let plan = plan_search_with_rules(
+            "Saya ingin mencari customer yang butuh website",
+            &[],
+            10,
+            "all",
+            None,
+        );
+        assert_eq!(plan.criteria.intents, vec!["needs_service".to_string()]);
+        assert!(plan.criteria.relevant_only);
+        assert!(plan.queries.iter().any(|q| q == "butuh website"));
+        assert!(plan.queries.iter().any(|q| q == "need a website"));
+    }
+
+    #[test]
+    fn plans_general_service_buyer_goal_without_website_terms() {
+        let plan = plan_search_with_rules(
+            "Cari orang yang butuh jasa desain logo",
+            &[],
+            6,
+            "all",
+            None,
+        );
+        assert_eq!(plan.criteria.intents, vec!["needs_service".to_string()]);
+        assert!(!plan.criteria.relevant_only);
+        assert!(plan.summary.to_lowercase().contains("desain logo"));
+        assert!(plan.queries.iter().any(|q| q.contains("desain logo")));
+        assert!(plan.queries.iter().any(|q| q.contains("logo design")));
+    }
 }

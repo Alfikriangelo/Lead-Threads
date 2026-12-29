@@ -468,6 +468,15 @@ const STOP_WORDS = new Set([
   "buatin",
   "bikinin",
   "dibuatkan",
+  "sebagai",
+  "menjadi",
+  "jadi",
+  "bidang",
+  "bagian",
+  "role",
+  "as",
+  "bantuin",
+  "tolongin",
 ]);
 
 const WEBSITE_TERMS = [
@@ -695,6 +704,16 @@ const TOPIC_SYNONYMS: Record<string, string[]> = {
   otomatisasi: ["automation"],
   automation: ["otomatisasi"],
   persediaan: ["inventory", "stok"],
+  admin: ["administrator", "administrasi"],
+  administrasi: ["administration", "admin"],
+  akuntansi: ["accounting"],
+  accounting: ["akuntansi"],
+  keuangan: ["finance"],
+  finance: ["keuangan"],
+  penulis: ["writer", "copywriter"],
+  writer: ["penulis"],
+  asisten: ["assistant"],
+  assistant: ["asisten"],
 };
 
 /** Directional Indonesian-to-English topic words for natural English queries. */
@@ -776,6 +795,12 @@ const INDONESIAN_TOPIC_TO_ENGLISH: Record<string, string> = {
   kasir: "POS",
   persediaan: "inventory",
   barang: "item",
+  admin: "admin",
+  administrasi: "administration",
+  akuntansi: "accounting",
+  keuangan: "finance",
+  penulis: "writer",
+  asisten: "assistant",
 };
 
 const TOPIC_ENGLISH_PHRASES: Record<string, string> = {

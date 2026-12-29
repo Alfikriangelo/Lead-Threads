@@ -22,6 +22,7 @@ export const LEAD_CATEGORIES = [
   "E-commerce Website Needed",
   "Web Application Needed",
   "Looking for Web Developer",
+  "Goal Match",
   "General Business Discussion",
   "Not Relevant",
 ] as const;
