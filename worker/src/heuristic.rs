@@ -215,6 +215,29 @@ pattern!(
     indonesian_fallback_cue,
     r#"\b(yang|dan|untuk|dengan|saya|aku|kami|kita|butuh|membutuhkan|ingin|mau|pengen|tidak|gak|nggak|enggak|belum|bisa|ada|di|ke|dari|ini|itu|jasa|bisnis|usaha|toko|harga|biaya|pembuatan|bikin|buat|rekomendasi|cari|mencari|lowongan|loker|kirim|dong|kak|min|nya)\b"#
 );
+pattern!(
+    ecommerce_need_or_move,
+    r#"\b(want to|wants to|opening an|move to|moving to|start selling|selling online|rebuild)\b"#
+);
+pattern!(
+    build_request_signal,
+    r#"\b(build|building|launching|custom|our booking system|falling apart|on excel|spreadsheets|want)\b"#
+);
+pattern!(landing_page_term, r#"\blanding page\b"#);
+pattern!(jasa_term, r#"\bjasa\b"#);
+pattern!(pos_word, r#"\bpos\b"#);
+pattern!(
+    logo_design_term,
+    r#"\b(logo|desain logo|logo design)\b"#
+);
+pattern!(
+    graphic_design_term,
+    r#"\b(desain grafis|graphic design)\b"#
+);
+pattern!(
+    digital_marketing_term,
+    r#"\b(seo|digital marketing|pemasaran digital|iklan online|social media|media sosial|sosmed|instagram|tiktok)\b"#
+);
 
 fn seller_offering_guard_patterns() -> &'static [Regex] {
     static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -699,12 +722,7 @@ fn detect_category(text: &str) -> CategoryMatch {
         None
     };
     if let Some(ecommerce_match) = ecommerce_match {
-        let need_or_move = strong_need().is_match(text)
-            || Regex::new(
-                r#"(?i)\b(want to|wants to|opening an|move to|moving to|start selling|selling online|rebuild)\b"#,
-            )
-            .unwrap()
-            .is_match(text);
+        let need_or_move = strong_need().is_match(text) || ecommerce_need_or_move().is_match(text);
         if !negative_dev_activity().is_match(text) && need_or_move {
             return CategoryMatch {
                 category: "E-commerce Website Needed",
@@ -719,12 +737,7 @@ fn detect_category(text: &str) -> CategoryMatch {
 
     let build_request = strong_need().is_match(text)
         || (!how_to_cue().is_match(text)
-            && (custom_build_request().is_match(text)
-                || Regex::new(
-                    r#"(?i)\b(build|building|launching|custom|our booking system|falling apart|on excel|spreadsheets|want)\b"#,
-                )
-                .unwrap()
-                .is_match(text)));
+            && (custom_build_request().is_match(text) || build_request_signal().is_match(text)));
     let inventory_app = !discourse
         && !negative_dev_activity().is_match(text)
         && (inventory_app().is_match(text) || inventory_signal_count(text) >= 3)
@@ -815,9 +828,7 @@ fn extract_requirements(text: &str) -> Vec<String> {
 }
 
 fn intent_label_for(category: &str, text: &str) -> String {
-    if category == "Website Development Needed"
-        && Regex::new(r#"(?i)\blanding page\b"#).unwrap().is_match(text)
-    {
+    if category == "Website Development Needed" && landing_page_term().is_match(text) {
         return "Needs a new landing page built".to_string();
     }
     if category == "Web Application Needed"
@@ -853,7 +864,7 @@ fn detect_post_intent(text: &str, category: &str) -> &'static str {
         if needs_service().is_match(text) {
             return "needs_service";
         }
-        if Regex::new(r#"(?i)\bjasa\b"#).unwrap().is_match(text) {
+        if jasa_term().is_match(text) {
             return "offering_service";
         }
     }
@@ -884,22 +895,13 @@ fn detect_topics(text: &str) -> Vec<String> {
     if job_posting().is_match(text) {
         topics.push("job opening".to_string());
     }
-    if Regex::new(r#"(?i)\b(logo|desain logo|logo design)\b"#)
-        .unwrap()
-        .is_match(text)
-    {
+    if logo_design_term().is_match(text) {
         topics.push("logo design".to_string());
     }
-    if Regex::new(r#"(?i)\b(desain grafis|graphic design)\b"#)
-        .unwrap()
-        .is_match(text)
-    {
+    if graphic_design_term().is_match(text) {
         topics.push("graphic design".to_string());
     }
-    if Regex::new(r#"(?i)\b(seo|digital marketing|pemasaran digital|iklan online|social media|media sosial|sosmed|instagram|tiktok)\b"#)
-        .unwrap()
-        .is_match(text)
-    {
+    if digital_marketing_term().is_match(text) {
         topics.push("digital marketing".to_string());
     }
     let mut seen = std::collections::HashSet::new();
@@ -1053,8 +1055,7 @@ fn build_custom_business_app_reply(content: &str, category: &str, handle: &str) 
     let features = detect_business_app_features(content);
     let indonesian = looks_indonesian(content);
     let product = app_product_label(content, indonesian, category);
-    let is_pos_product =
-        pos_business().is_match(content) && compile(r"(?i)\bpos\b").is_match(&product);
+    let is_pos_product = pos_business().is_match(content) && pos_word().is_match(&product);
     let has_qris = qris_payment().is_match(content);
     let has_cash = cash_payment().is_match(content);
     let separate_qris_cash = features.iter().any(|(key, _, _)| *key == "payment")
