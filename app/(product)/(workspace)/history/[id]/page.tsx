@@ -7,7 +7,6 @@ import {
   TestDataBadge,
 } from "@/components/app/Badges";
 import SearchResultsSection from "@/components/app/SearchResultsSection";
-import HistoryAnalysisResumer from "@/components/app/HistoryAnalysisResumer";
 import { summarizeParameters } from "@/components/app/SearchHistoryList";
 import { IconArrowLeft } from "@/components/app/icons";
 import {
@@ -18,7 +17,7 @@ import {
 import { requireUser } from "@/lib/auth";
 import { getAiAnalysisCapPerSearch } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
-import { getStore } from "@/lib/store";
+import { getSearchHistoryDetailForUser } from "@/lib/services/search";
 
 export const metadata: Metadata = {
   title: "Search history results",
@@ -35,18 +34,15 @@ export default async function HistoryDetailPage({
 }: HistoryDetailPageProps) {
   const { id } = await params;
   const user = await requireUser();
-  const store = await getStore();
-  const history = await store.getSearchHistory(user.id, id);
-  if (!history) notFound();
-
-  const items = await store.getSearchHistoryResults(user.id, id);
+  const detail = await getSearchHistoryDetailForUser(user.id, id);
+  if (!detail) notFound();
+  const { history, items } = detail;
   const aiAnalysisCap = getAiAnalysisCapPerSearch();
   const completedAt = history.completedAt ?? history.createdAt;
   const paramsSummary = summarizeParameters(history.parameters);
 
   return (
     <div>
-      <HistoryAnalysisResumer excludeHistoryId={history.id} />
       <div>
         <Link
           href="/history"

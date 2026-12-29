@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SearchHistoryList from "@/components/app/SearchHistoryList";
-import HistoryAnalysisResumer from "@/components/app/HistoryAnalysisResumer";
 import {
   ConnectorStateBadge,
   PriorityBadge,
@@ -85,36 +84,58 @@ const PRIORITY_BARS: Record<string, string> = {
 export default async function DashboardPage() {
   const user = await requireUser();
   const store = await getStore();
-  const [leads, history, dataSources] = await Promise.all([
-    store.listLeads(user.id),
+  const [leadSummary, history, dataSources] = await Promise.all([
+    store.getLeadDashboardSummary
+      ? store.getLeadDashboardSummary(user.id).catch(() => null)
+      : Promise.resolve(null),
     store.listSearchHistory(user.id, 8),
     listDataSourcesForUser(user.id),
   ]);
+  const fallbackLeads =
+    leadSummary === null ? await store.listLeads(user.id) : null;
 
   const provider = getAiProviderInfo();
 
-  const total = leads.length;
-  const highPriority = leads.filter(
-    (lead) => lead.analysis.priority === "High",
-  ).length;
-  const inProgress = leads.filter(
-    (lead) => lead.status === "Qualified" || lead.status === "Contacted",
-  ).length;
-  const converted = leads.filter((lead) => lead.status === "Converted").length;
-  const recentLeads = leads.slice(0, 5);
+  const total = leadSummary ? leadSummary.total : (fallbackLeads?.length ?? 0);
+  const highPriority = leadSummary
+    ? leadSummary.highPriority
+    : (fallbackLeads ?? []).filter(
+        (lead) => lead.analysis.priority === "High",
+      ).length;
+  const inProgress = leadSummary
+    ? leadSummary.inProgress
+    : (fallbackLeads ?? []).filter(
+        (lead) => lead.status === "Qualified" || lead.status === "Contacted",
+      ).length;
+  const converted = leadSummary
+    ? leadSummary.converted
+    : (fallbackLeads ?? []).filter((lead) => lead.status === "Converted")
+        .length;
+  const recentLeads = leadSummary
+    ? leadSummary.recentLeads
+    : (fallbackLeads ?? []).slice(0, 5);
 
   const statusCounts = LEAD_STATUSES.map((status) => ({
     label: status,
-    count: leads.filter((lead) => lead.status === status).length,
+    count: leadSummary
+      ? (leadSummary.statusCounts[status] ?? 0)
+      : (fallbackLeads ?? []).filter((lead) => lead.status === status).length,
   }));
   const priorityCounts = PRIORITIES.map((priority) => ({
     label: priority,
-    count: leads.filter((lead) => lead.analysis.priority === priority).length,
+    count: leadSummary
+      ? (leadSummary.priorityCounts[priority] ?? 0)
+      : (fallbackLeads ?? []).filter(
+          (lead) => lead.analysis.priority === priority,
+        ).length,
   }));
   const categoryCounts = LEAD_CATEGORIES.map((category) => ({
     label: category,
-    count: leads.filter((lead) => lead.analysis.classification === category)
-      .length,
+    count: leadSummary
+      ? (leadSummary.categoryCounts[category] ?? 0)
+      : (fallbackLeads ?? []).filter(
+          (lead) => lead.analysis.classification === category,
+        ).length,
   }))
     .filter((item) => item.count > 0)
     .sort((a, b) => b.count - a.count);
@@ -137,7 +158,6 @@ export default async function DashboardPage() {
 
   return (
     <div>
-      <HistoryAnalysisResumer />
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className={eyebrowClass}>Overview</p>

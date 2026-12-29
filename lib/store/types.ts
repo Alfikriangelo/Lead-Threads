@@ -186,6 +186,48 @@ export type SearchHistoryAutomationOutcomeCounts = {
   repliedCount: number;
 };
 
+export type LeadListPageQuery = {
+  status?: LeadStatus;
+  priority?: Priority;
+  category?: LeadCategory;
+  source?: DataSource;
+  query?: string;
+  page: number;
+  limit: number;
+};
+
+export type LeadListPageResult = {
+  items: LeadListItem[];
+  page: number;
+  limit: number;
+  total: number;
+  /** Unfiltered total for the user's saved leads, when returned by the store. */
+  allTotal?: number;
+  hasMore: boolean;
+};
+
+export type SearchHistoryDetail = {
+  history: SearchHistoryRecord;
+  items: SearchResultItem[];
+};
+
+export type SearchHistoryPageResult = {
+  items: SearchHistoryRecord[];
+  total: number;
+  hasMore?: boolean;
+};
+
+export type LeadDashboardSummary = {
+  total: number;
+  highPriority: number;
+  inProgress: number;
+  converted: number;
+  statusCounts: Record<string, number>;
+  priorityCounts: Record<string, number>;
+  categoryCounts: Record<string, number>;
+  recentLeads: LeadListItem[];
+};
+
 export type RecordAutomationEventInput = {
   userId: string;
   kind: string;
@@ -316,11 +358,22 @@ export interface DataStore {
     limit?: number,
     offset?: number,
   ): Promise<SearchHistoryRecord[]>;
+  /** Optional combined page + total for paged stores. */
+  listSearchHistoryPage?(
+    userId: string,
+    limit?: number,
+    offset?: number,
+  ): Promise<SearchHistoryPageResult>;
   countSearchHistory(userId: string): Promise<number>;
   getSearchHistory(
     userId: string,
     historyId: string,
   ): Promise<SearchHistoryRecord | null>;
+  /** Optional single-request history + results fetch for paged stores. */
+  getSearchHistoryDetail?(
+    userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryDetail | null>;
   /** Newest history whose analysis queue is still queued or running. */
   findLatestActiveSearchHistory(
     userId: string,
@@ -478,6 +531,15 @@ export interface DataStore {
   ): Promise<LeadRecord>;
   findLeadByPost(userId: string, postId: string): Promise<LeadRecord | null>;
   listLeads(userId: string): Promise<LeadListItem[]>;
+  /** Optional aggregate dashboard summary for paged stores. */
+  getLeadDashboardSummary?(
+    userId: string,
+  ): Promise<LeadDashboardSummary>;
+  /** Optional server-side filtered/paginated leads query for paged stores. */
+  listLeadsPage?(
+    userId: string,
+    query: LeadListPageQuery,
+  ): Promise<LeadListPageResult>;
   getLeadDetail(userId: string, leadId: string): Promise<LeadDetail | null>;
   updateLead(
     userId: string,

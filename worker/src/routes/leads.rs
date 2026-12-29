@@ -7,8 +7,7 @@ use crate::api::{
 use crate::auth::require_user;
 use crate::db;
 use crate::domain::{
-    apply_lead_filters, is_one_of, normalize_data_source, LeadFilters, LEAD_CATEGORIES,
-    LEAD_STATUSES, PRIORITIES,
+    is_one_of, normalize_data_source, LEAD_CATEGORIES, LEAD_STATUSES, PRIORITIES,
 };
 
 fn invalid_query(message: impl Into<String>) -> ApiError {
@@ -75,31 +74,34 @@ async fn list_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> 
     }
 
     let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
-    let all = db::list_leads(&db, &user.id).await?;
-    let filtered = apply_lead_filters(
-        all,
-        &LeadFilters {
-            status: status.as_deref(),
-            priority: priority.as_deref(),
-            category: category.as_deref(),
-            source: source.as_deref(),
-            query: q.as_deref(),
-        },
-    );
-    let total = filtered.len();
-    let start = ((page - 1) * limit) as usize;
-    let items: Vec<_> = filtered
-        .into_iter()
-        .skip(start)
-        .take(limit as usize)
-        .collect();
-    let has_more = start + items.len() < total;
+    let offset = (page - 1) * limit;
+    let filters = db::LeadPageFilters {
+        status: status.as_deref(),
+        priority: priority.as_deref(),
+        category: category.as_deref(),
+        source: source.as_deref(),
+        query: q.as_deref(),
+    };
+    let page_result = db::list_leads_page(&db, &user.id, &filters, limit, offset).await?;
+    let all_total = if q.is_none()
+        && status.is_none()
+        && priority.is_none()
+        && category.is_none()
+        && source.is_none()
+    {
+        page_result.total
+    } else {
+        db::count_leads(&db, &user.id).await?
+    };
+    let total = page_result.total;
+    let has_more = offset + (page_result.items.len() as i64) < total;
     Ok(json_success(
         json!({
-            "items": items,
+            "items": page_result.items,
             "page": page,
             "limit": limit,
             "total": total,
+            "allTotal": all_total,
             "hasMore": has_more,
         }),
         200,

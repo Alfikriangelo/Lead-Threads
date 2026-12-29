@@ -960,6 +960,7 @@ export function applyLeadFilters<T extends FilterableItem>(
         item.analysis.classification,
         item.analysis.intent,
         item.analysis.explanation,
+        (item.analysis.requirements ?? []).join(" "),
       ]
         .join(" ")
         .toLowerCase();

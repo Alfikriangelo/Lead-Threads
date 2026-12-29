@@ -218,39 +218,54 @@ export default function SearchResultsSection({
 
   useEffect(() => {
     if (!active) return;
+    const MAX_AUTO_POLL_FAILURES = 5;
     let cancelled = false;
     let failures = 0;
     let idleRounds = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight = false;
+    let controller: AbortController | null = null;
+
+    const clearScheduled = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const isHidden = () => document.visibilityState === "hidden";
 
     const schedule = (delay: number) => {
-      if (timer) clearTimeout(timer);
-      // Keep analyzing while the tab is in the background; browsers throttle
-      // hidden-timer intervals, so use a slightly slower floor instead of
-      // pausing the queue whenever the user switches tabs.
-      const effectiveDelay =
-        document.visibilityState === "hidden" ? Math.max(delay, 1_000) : delay;
+      clearScheduled();
+      // Only drain the search currently visible on screen. Abandoned
+      // searches are finished by the backend queue worker, so a hidden tab
+      // must not keep making background requests.
+      if (cancelled || isHidden()) return;
       timer = setTimeout(() => {
         void tick();
-      }, effectiveDelay);
+      }, delay);
     };
 
     // Each call processes one bounded batch on the server (claimed with a DB
     // lease) and returns the latest state, then the next call resumes. There is
     // no server-side after() work that can be killed mid-analysis.
     async function tick() {
-      if (cancelled || inFlight) return;
+      if (cancelled || inFlight || isHidden()) return;
       inFlight = true;
+      const activeController = new AbortController();
+      controller = activeController;
       const result = await apiRequest<ProcessResponse>(
         `/api/search-history/${encodeURIComponent(history.id)}/process`,
-        { method: "POST" },
+        { method: "POST", signal: activeController.signal },
       );
+      const aborted = activeController.signal.aborted;
+      if (controller === activeController) controller = null;
       inFlight = false;
-      if (cancelled) return;
+      if (cancelled || aborted) return;
       if (!result.ok) {
         failures += 1;
         setRetryError(result.error.message);
+        if (failures >= MAX_AUTO_POLL_FAILURES) return;
         schedule(Math.min(60_000, 2_000 * 2 ** Math.min(failures - 1, 5)));
         return;
       }
@@ -278,18 +293,23 @@ export default function SearchResultsSection({
     }
 
     function onVisibilityChange() {
-      if (document.visibilityState === "visible") {
-        if (timer) clearTimeout(timer);
-        void tick();
+      if (isHidden()) {
+        clearScheduled();
+        controller?.abort();
+        return;
       }
+      failures = 0;
+      clearScheduled();
+      void tick();
     }
 
     document.addEventListener("visibilitychange", onVisibilityChange);
-    schedule(400);
+    if (!isHidden()) schedule(400);
     return () => {
       cancelled = true;
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      if (timer) clearTimeout(timer);
+      clearScheduled();
+      controller?.abort();
     };
   }, [active, history.id, pollKey, router]);
 

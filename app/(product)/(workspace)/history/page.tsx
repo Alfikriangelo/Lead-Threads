@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SearchHistoryList from "@/components/app/SearchHistoryList";
-import HistoryAnalysisResumer from "@/components/app/HistoryAnalysisResumer";
 import { IconArrowRight, IconClock } from "@/components/app/icons";
 import {
   buttonSecondary,
@@ -38,16 +37,18 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
   const limit = 20;
   const offset = (page - 1) * limit;
 
-  const [items, total] = await Promise.all([
-    store.listSearchHistory(user.id, limit, offset),
-    store.countSearchHistory(user.id),
-  ]);
+  const pageResult = store.listSearchHistoryPage
+    ? await store.listSearchHistoryPage(user.id, limit, offset)
+    : await Promise.all([
+        store.listSearchHistory(user.id, limit, offset),
+        store.countSearchHistory(user.id),
+      ]).then(([items, total]) => ({ items, total }));
+  const { items, total } = pageResult;
   const hasMore = offset + items.length < total;
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
   return (
     <div>
-      <HistoryAnalysisResumer />
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className={eyebrowClass}>Lead discovery</p>

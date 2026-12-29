@@ -51,6 +51,7 @@ export type LeadListResult = {
   page: number;
   limit: number;
   total: number;
+  allTotal?: number;
   hasMore: boolean;
 };
 
@@ -59,6 +60,25 @@ export async function listLeadsForUser(
   query: LeadListQuery,
 ): Promise<LeadListResult> {
   const store = await getStore();
+  if (store.listLeadsPage) {
+    const page = await store.listLeadsPage(userId, {
+      status: query.status,
+      priority: query.priority,
+      category: query.category,
+      source: query.source,
+      query: query.q,
+      page: query.page,
+      limit: query.limit,
+    });
+    return {
+      items: page.items,
+      page: page.page,
+      limit: page.limit,
+      total: page.total,
+      allTotal: page.allTotal,
+      hasMore: page.hasMore,
+    };
+  }
   const all = await store.listLeads(userId);
   const filtered = applyLeadFilters(all, {
     status: query.status,
@@ -74,6 +94,7 @@ export async function listLeadsForUser(
     page: query.page,
     limit: query.limit,
     total: filtered.length,
+    allTotal: all.length,
     hasMore: start + items.length < filtered.length,
   };
 }

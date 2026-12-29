@@ -4,6 +4,7 @@ pub mod auth_threads;
 pub mod auto_reply;
 pub mod automation;
 pub mod cron;
+pub mod dashboard;
 pub mod health;
 pub mod home_feed;
 pub mod import;

@@ -40,6 +40,9 @@ pub const DEFAULT_QUEUE_DRAIN_BUDGET_MS: f64 = 45_000.0;
 const MIN_SEARCH_START_BUDGET_MS: f64 = 20_000.0;
 /// Time kept after analysis so generated replies can be drafted and published.
 const REPLY_RESERVE_MS: f64 = 18_000.0;
+/// Bounded slice of the queue cron used to recover abandoned non-scheduled
+/// searches (manual searches whose browser tab went away mid-analysis).
+const GLOBAL_ANALYSIS_SWEEP_BUDGET_MS: f64 = 12_000.0;
 /// Discovery stops early enough to save leads and send pending replies.
 const SEARCH_REPLY_RESERVE_MS: f64 = 15_000.0;
 /// Minimum time kept for the reply pass after saving leads.
@@ -1293,6 +1296,107 @@ pub async fn run_scheduled_searches(env: &Env) -> ApiResult<ScheduledSearchSumma
     })
 }
 
+async fn drain_generic_active_histories(
+    env: &Env,
+    db: &D1Database,
+    deadline_ms: f64,
+    exclude_scheduled: bool,
+    results: &mut Vec<ScheduledQueueHistoryResult>,
+    total_processed: &mut i64,
+    total_pending: &mut i64,
+) {
+    let histories = db::list_active_search_histories(db, 100)
+        .await
+        .unwrap_or_default();
+    for history in histories {
+        if exclude_scheduled && history.parameters.get("schedule") == Some(&Value::Bool(true)) {
+            continue;
+        }
+        let remaining_ms = deadline_ms - now_ms();
+        if remaining_ms <= 0.0 {
+            break;
+        }
+        let options = ProcessSearchAnalysisOptions {
+            budget_ms: Some(remaining_ms),
+            min_item_budget_ms: Some(MIN_ANALYSIS_ITEM_BUDGET_MS),
+            lease_ms: Some(120_000.0),
+            concurrency: None,
+            now_ms: None,
+            automation: None,
+        };
+        match analysis_queue::process_search_analysis_batch(
+            env,
+            db,
+            &history.user_id,
+            &history.id,
+            &options,
+        )
+        .await
+        {
+            Ok(Some(batch)) => {
+                *total_processed += batch.processed;
+                *total_pending += batch.remaining;
+                results.push(ScheduledQueueHistoryResult {
+                    user_id: history.user_id.clone(),
+                    history_id: history.id.clone(),
+                    processed: batch.processed,
+                    remaining: batch.remaining,
+                    done: batch.done,
+                    replied: 0,
+                    errors: Vec::new(),
+                });
+                if batch.done && batch.processed > 0 {
+                    let progress = summarize_analysis_progress(&batch.items);
+                    let partial = batch.history.status == "partial";
+                    let level = if partial { "warning" } else { "info" };
+                    let message = if partial {
+                        "Background analysis finished with failed posts. Review the search results to retry them.".to_string()
+                    } else {
+                        format!(
+                            "Background analysis finished automatically for {} queued {}.",
+                            batch.processed,
+                            if batch.processed == 1 { "post" } else { "posts" }
+                        )
+                    };
+                    let mut metadata = Map::new();
+                    metadata.insert("historyId".into(), json!(history.id));
+                    metadata.insert("processed".into(), json!(batch.processed));
+                    metadata.insert("status".into(), json!(batch.history.status));
+                    metadata.insert("completed".into(), json!(progress.completed));
+                    metadata.insert("total".into(), json!(progress.total));
+                    if let Some(eta) = batch.backlog_eta_ms {
+                        metadata.insert("backlogEtaMs".into(), json!(eta));
+                    }
+                    record_event_safe(
+                        db,
+                        &history.user_id,
+                        "background_analysis_completed",
+                        level,
+                        &message,
+                        Some(&Value::Object(metadata)),
+                    )
+                    .await;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                results.push(ScheduledQueueHistoryResult {
+                    user_id: history.user_id.clone(),
+                    history_id: history.id.clone(),
+                    processed: 0,
+                    remaining: 0,
+                    done: false,
+                    replied: 0,
+                    errors: vec![safe_error_from_api(
+                        &error,
+                        "Could not continue the queued analysis.",
+                    )],
+                });
+            }
+        }
+    }
+}
+
 pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueueSummary> {
     let db = env.d1("DB").map_err(ApiError::internal)?;
     let schedules = db::list_schedules_for_cron(&db).await?;
@@ -1305,6 +1409,21 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
     let mut total_processed = 0i64;
     let mut total_pending = 0i64;
     let mut total_replied = 0i64;
+
+    // Recover abandoned manual searches first, but cap this pass so enabled
+    // hourly schedules always keep their analysis/reply budget.
+    let manual_sweep_deadline_ms = (started_at + GLOBAL_ANALYSIS_SWEEP_BUDGET_MS)
+        .min(analysis_deadline_ms);
+    drain_generic_active_histories(
+        env,
+        &db,
+        manual_sweep_deadline_ms,
+        true,
+        &mut results,
+        &mut total_processed,
+        &mut total_pending,
+    )
+    .await;
 
     'outer: for schedule in schedules {
         if now_ms() >= analysis_deadline_ms {
@@ -1519,6 +1638,21 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
             reconcile_schedule_runs_for_history(&db, &schedule.user_id, &history, true).await;
         }
         reconcile_pending_schedule_runs_for_user(&db, &schedule.user_id, None).await;
+    }
+
+    if now_ms() < analysis_deadline_ms {
+        // Pick up anything still active, including scheduled histories whose
+        // schedule was disabled or deleted while their analysis was running.
+        drain_generic_active_histories(
+            env,
+            &db,
+            analysis_deadline_ms,
+            false,
+            &mut results,
+            &mut total_processed,
+            &mut total_pending,
+        )
+        .await;
     }
 
     Ok(ScheduledQueueSummary {

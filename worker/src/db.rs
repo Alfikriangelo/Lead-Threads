@@ -327,6 +327,209 @@ pub async fn list_leads(db: &D1Database, user_id: &str) -> ApiResult<Vec<LeadLis
     Ok(items)
 }
 
+pub struct LeadPageFilters<'a> {
+    pub status: Option<&'a str>,
+    pub priority: Option<&'a str>,
+    pub category: Option<&'a str>,
+    pub source: Option<&'a str>,
+    pub query: Option<&'a str>,
+}
+
+pub struct LeadPageResult {
+    pub items: Vec<LeadListItem>,
+    pub total: i64,
+}
+
+fn lead_page_from_clause(
+    user_id: &str,
+    filters: &LeadPageFilters<'_>,
+) -> (String, Vec<JsValue>) {
+    let mut clause = String::from(
+        "FROM leads l \
+         JOIN posts p ON p.id = l.post_id AND p.user_id = l.user_id \
+         JOIN lead_analysis a ON a.id = l.analysis_id AND a.user_id = l.user_id \
+         WHERE l.user_id = ?",
+    );
+    let mut values = vec![js_str(user_id)];
+    if let Some(status) = filters.status {
+        clause.push_str(" AND l.status = ?");
+        values.push(js_str(status));
+    }
+    if let Some(priority) = filters.priority {
+        clause.push_str(" AND a.priority = ?");
+        values.push(js_str(priority));
+    }
+    if let Some(category) = filters.category {
+        clause.push_str(" AND a.classification = ?");
+        values.push(js_str(category));
+    }
+    if let Some(source) = filters.source {
+        clause.push_str(" AND p.source = ?");
+        values.push(js_str(source));
+    }
+    let query = filters
+        .query
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(query) = query {
+        clause.push_str(
+            " AND instr(lower(\
+                COALESCE(p.content, '') || ' ' || COALESCE(p.author_identifier, '') || ' ' || COALESCE(l.notes, '') \
+                || ' ' || COALESCE(a.classification, '') || ' ' || COALESCE(a.intent, '') || ' ' || COALESCE(a.explanation, '') \
+                || ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(CASE WHEN json_valid(a.requirements) THEN a.requirements ELSE '[]' END) WHERE json_type(value) = 'text'), '')\
+             ), ?) > 0",
+        );
+        values.push(js_str(&query));
+    }
+    (clause, values)
+}
+
+pub async fn count_leads(db: &D1Database, user_id: &str) -> ApiResult<i64> {
+    #[derive(Deserialize)]
+    struct CountRow {
+        count: i64,
+    }
+    let row: Option<CountRow> = query_first(
+        db,
+        "SELECT COUNT(*) AS count FROM leads WHERE user_id = ?",
+        &[js_str(user_id)],
+    )
+    .await?;
+    Ok(row.map(|row| row.count).unwrap_or(0))
+}
+
+pub async fn list_lead_slice(
+    db: &D1Database,
+    user_id: &str,
+    filters: &LeadPageFilters<'_>,
+    limit: i64,
+    offset: i64,
+) -> ApiResult<Vec<LeadListItem>> {
+    let (from_clause, values) = lead_page_from_clause(user_id, filters);
+    let mut page_values = values;
+    page_values.push(js_int(limit));
+    page_values.push(js_int(offset));
+    let leads: Vec<Lead> = query_all(
+        db,
+        &format!(
+            "SELECT {LEAD_JOINED_COLUMNS} {from_clause} \
+             ORDER BY l.created_at DESC LIMIT ? OFFSET ?"
+        ),
+        &page_values,
+    )
+    .await?;
+
+    let post_ids: Vec<String> = leads.iter().map(|lead| lead.post_id.clone()).collect();
+    let analysis_ids: Vec<String> = leads.iter().map(|lead| lead.analysis_id.clone()).collect();
+    let (posts, analyses) = futures_util::future::join(
+        fetch_posts(db, user_id, &post_ids),
+        fetch_analyses(db, user_id, &analysis_ids),
+    )
+    .await;
+    let posts = posts?;
+    let analyses = analyses?;
+
+    let mut items = Vec::with_capacity(leads.len());
+    for lead in leads {
+        let Some(post) = posts.get(&lead.post_id).cloned() else {
+            continue;
+        };
+        let Some(analysis) = analyses.get(&lead.analysis_id).cloned() else {
+            continue;
+        };
+        items.push(LeadListItem {
+            lead,
+            post,
+            analysis,
+        });
+    }
+    Ok(items)
+}
+
+pub async fn list_leads_page(
+    db: &D1Database,
+    user_id: &str,
+    filters: &LeadPageFilters<'_>,
+    limit: i64,
+    offset: i64,
+) -> ApiResult<LeadPageResult> {
+    let (from_clause, values) = lead_page_from_clause(user_id, filters);
+    #[derive(Deserialize)]
+    struct CountRow {
+        count: i64,
+    }
+    let count_sql = format!("SELECT COUNT(*) AS count {from_clause}");
+    let total_fut = query_first::<CountRow>(db, &count_sql, &values);
+    let items_fut = list_lead_slice(db, user_id, filters, limit, offset);
+    let (total_row, items) = futures_util::future::join(total_fut, items_fut).await;
+    let total = total_row?.map(|row| row.count).unwrap_or(0);
+    let items = items?;
+    Ok(LeadPageResult { items, total })
+}
+
+pub struct LeadDashboardCounts {
+    pub statuses: HashMap<String, i64>,
+    pub priorities: HashMap<String, i64>,
+    pub categories: HashMap<String, i64>,
+}
+
+/// Aggregate lead counts grouped by status, priority, and category in one
+/// query so the dashboard does not need to transfer every saved lead.
+pub async fn lead_dashboard_counts(
+    db: &D1Database,
+    user_id: &str,
+) -> ApiResult<LeadDashboardCounts> {
+    #[derive(Deserialize)]
+    struct GroupRow {
+        kind: String,
+        key: String,
+        count: i64,
+    }
+    let sql = "SELECT 'status' AS kind, l.status AS key, COUNT(*) AS count \
+         FROM leads l \
+         JOIN posts p ON p.id = l.post_id AND p.user_id = l.user_id \
+         JOIN lead_analysis a ON a.id = l.analysis_id AND a.user_id = l.user_id \
+         WHERE l.user_id = ? GROUP BY l.status \
+         UNION ALL \
+         SELECT 'priority' AS kind, a.priority AS key, COUNT(*) AS count \
+         FROM leads l \
+         JOIN posts p ON p.id = l.post_id AND p.user_id = l.user_id \
+         JOIN lead_analysis a ON a.id = l.analysis_id AND a.user_id = l.user_id \
+         WHERE l.user_id = ? GROUP BY a.priority \
+         UNION ALL \
+         SELECT 'category' AS kind, a.classification AS key, COUNT(*) AS count \
+         FROM leads l \
+         JOIN posts p ON p.id = l.post_id AND p.user_id = l.user_id \
+         JOIN lead_analysis a ON a.id = l.analysis_id AND a.user_id = l.user_id \
+         WHERE l.user_id = ? GROUP BY a.classification";
+    let rows = query_all::<GroupRow>(
+        db,
+        sql,
+        &[js_str(user_id), js_str(user_id), js_str(user_id)],
+    )
+    .await?;
+    let mut counts = LeadDashboardCounts {
+        statuses: HashMap::new(),
+        priorities: HashMap::new(),
+        categories: HashMap::new(),
+    };
+    for row in rows {
+        match row.kind.as_str() {
+            "status" => {
+                counts.statuses.insert(row.key, row.count);
+            }
+            "priority" => {
+                counts.priorities.insert(row.key, row.count);
+            }
+            "category" => {
+                counts.categories.insert(row.key, row.count);
+            }
+            _ => {}
+        }
+    }
+    Ok(counts)
+}
+
 pub async fn list_lead_post_ids(db: &D1Database, user_id: &str) -> ApiResult<Vec<String>> {
     #[derive(Deserialize)]
     struct PostIdRow {
@@ -757,8 +960,13 @@ pub async fn get_search_history_results(
         return Ok(Vec::new());
     }
 
-    let analyses = fetch_analyses_by_posts(db, user_id, &post_ids).await?;
-    let leads = fetch_leads_by_posts(db, user_id, &post_ids).await?;
+    let (analyses, leads) = futures_util::future::join(
+        fetch_analyses_by_posts(db, user_id, &post_ids),
+        fetch_leads_by_posts(db, user_id, &post_ids),
+    )
+    .await;
+    let analyses = analyses?;
+    let leads = leads?;
     for item in posts.iter_mut() {
         item.analysis = analyses.get(&item.post.id).cloned();
         item.lead_id = leads.get(&item.post.id).cloned();
@@ -1718,6 +1926,22 @@ pub async fn list_user_ids_with_feedback(db: &D1Database) -> ApiResult<Vec<Strin
     )
     .await?;
     Ok(rows.into_iter().map(|row| row.user_id).collect())
+}
+
+pub async fn list_active_search_histories(
+    db: &D1Database,
+    limit: i64,
+) -> ApiResult<Vec<SearchHistoryRecord>> {
+    query_all(
+        db,
+        &format!(
+            "SELECT {SEARCH_HISTORY_COLUMNS} FROM search_history \
+             WHERE status IN ('queued', 'running') \
+             ORDER BY created_at ASC LIMIT ?"
+        ),
+        &[js_int(limit.max(1))],
+    )
+    .await
 }
 
 pub async fn find_latest_active_search_history(

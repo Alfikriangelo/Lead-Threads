@@ -39,7 +39,6 @@ import {
 import { formatDate, truncate } from "@/lib/format";
 import { listLeadsForUser } from "@/lib/services/leads";
 import { listContactedLocalLeadsForUser } from "@/lib/services/local-leads";
-import { getStore } from "@/lib/store";
 import {
   leadListQueryFromParams,
   leadListQuerySchema,
@@ -61,7 +60,6 @@ const DEFAULT_QUERY = {
 
 export default async function LeadsPage({ searchParams }: LeadsPageProps) {
   const user = await requireUser();
-  const store = await getStore();
   const params = await searchParams;
 
   const parsedQuery = leadListQuerySchema.safeParse(
@@ -75,14 +73,14 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     query.q || query.status || query.priority || query.category || query.source,
   );
 
-  const [allLeads, result, contactedLocalLeads] = await Promise.all([
-    store.listLeads(user.id),
+  const [result, contactedLocalLeads] = await Promise.all([
     listLeadsForUser(user.id, query),
     listContactedLocalLeadsForUser(user.id),
   ]);
   const leads = result.items;
+  const allLeadsCount = result.allTotal ?? result.total;
   const hasAnyLeads =
-    allLeads.length > 0 || contactedLocalLeads.length > 0;
+    allLeadsCount > 0 || contactedLocalLeads.length > 0;
   const requestedView = Array.isArray(params.view)
     ? params.view[0]
     : params.view;
@@ -92,7 +90,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
       : null;
   const view =
     explicitView ??
-    (allLeads.length === 0 && contactedLocalLeads.length > 0
+    (allLeadsCount === 0 && contactedLocalLeads.length > 0
       ? "local"
       : "threads");
   const isLocalView = view === "local";
@@ -174,7 +172,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                   !isLocalView ? "text-white/80" : "text-muted"
                 }`}
               >
-                {allLeads.length}
+                {allLeadsCount}
               </span>
             </Link>
             <Link
@@ -348,11 +346,11 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
               </p>
             </div>
             <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-              {allLeads.length} saved
+              {allLeadsCount} saved
             </span>
           </div>
 
-          {allLeads.length === 0 ? (
+          {allLeadsCount === 0 ? (
             <section
               className={`${emptyStateClass} mt-4`}
               aria-labelledby="threads-leads-empty-title"
@@ -488,7 +486,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                 <p className="text-xs text-muted" role="status">
                   Showing {start}-{end} of {result.total}{" "}
                   {result.total === 1 ? "lead" : "leads"}
-                  {hasFilters ? ` (from ${allLeads.length} saved)` : ""}
+                  {hasFilters ? ` (from ${allLeadsCount} saved)` : ""}
                 </p>
               </div>
             </form>

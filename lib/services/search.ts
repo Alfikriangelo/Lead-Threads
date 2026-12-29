@@ -89,6 +89,25 @@ export type SearchAnalysisSummary = {
   metrics: SearchAnalysisMetrics;
 };
 
+/** Loads one history and its stored results with a single paged-store request. */
+export async function getSearchHistoryDetailForUser(
+  userId: string,
+  historyId: string,
+  options: { store?: DataStore } = {},
+): Promise<{
+  history: SearchHistoryRecord;
+  items: SearchResultItem[];
+} | null> {
+  const store = options.store ?? (await getStore());
+  if (store.getSearchHistoryDetail) {
+    return store.getSearchHistoryDetail(userId, historyId);
+  }
+  const history = await store.getSearchHistory(userId, historyId);
+  if (!history) return null;
+  const items = await store.getSearchHistoryResults(userId, historyId);
+  return { history, items };
+}
+
 /** Upper bound for one analysis batch endpoint invocation (Vercel route maxDuration 60s). */
 export const ANALYSIS_BATCH_MAX_DURATION_SECONDS = 60;
 /** Leaves headroom under maxDuration so a response is always flushed. */

@@ -1,6 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { ApiError } from "@/lib/api";
 import type { User } from "@/lib/domain";
 import {
@@ -105,7 +106,7 @@ function authErrorMessage(error: unknown, fallback: string): string {
 }
 
 /** Returns the signed-in user for the active mode, or null. */
-export async function getSessionUser(): Promise<User | null> {
+export const getSessionUser = cache(async (): Promise<User | null> => {
   if (getAppMode() === "demo") {
     const cookieStore = await cookies();
     const token = cookieStore.get(DEMO_SESSION_COOKIE)?.value;
@@ -150,7 +151,7 @@ export async function getSessionUser(): Promise<User | null> {
     createdAt: timestamp,
     updatedAt: authUser.updated_at ?? timestamp,
   };
-}
+});
 
 export async function requireUser(): Promise<User> {
   const user = await getSessionUser();

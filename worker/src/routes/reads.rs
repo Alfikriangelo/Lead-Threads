@@ -129,10 +129,28 @@ async fn automation_sent_replies_inner(req: Request, ctx: RouteContext<()>) -> A
         return Err(ApiError::bad_request("Choose a valid trigger."));
     }
     let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
-    let items =
-        db::list_automation_sent_replies(&db, &user.id, &trigger, limit, offset).await?;
-    let total = db::count_automation_sent_replies(&db, &user.id, &trigger).await?;
-    Ok(json_success(json!({ "items": items, "total": total }), 200))
+    let items_fut = db::list_automation_sent_replies(&db, &user.id, &trigger, limit, offset);
+    let hourly_fut = db::count_automation_sent_replies(&db, &user.id, "hourly");
+    let manual_fut = db::count_automation_sent_replies(&db, &user.id, "manual");
+    let (items, hourly, manual) =
+        futures_util::future::join3(items_fut, hourly_fut, manual_fut).await;
+    let items = items?;
+    let hourly = hourly?;
+    let manual = manual?;
+    let all = hourly + manual;
+    let total = match trigger.as_str() {
+        "hourly" => hourly,
+        "manual" => manual,
+        _ => all,
+    };
+    Ok(json_success(
+        json!({
+            "items": items,
+            "total": total,
+            "counts": { "all": all, "hourly": hourly, "manual": manual },
+        }),
+        200,
+    ))
 }
 
 pub async fn automation_events(req: Request, ctx: RouteContext<()>) -> Result<Response> {

@@ -271,6 +271,8 @@ pub fn build_router() -> Router<'static, ()> {
             "/api/leads/:id/auto-reply-eligibility",
             routes::reads::lead_auto_reply_eligibility,
         )
+        // Dashboard summary
+        .get_async("/api/dashboard", routes::dashboard::get)
         // Threads leads
         .get_async("/api/leads", routes::leads::list)
         .post_async("/api/leads", routes::leads::create)

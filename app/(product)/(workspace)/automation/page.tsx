@@ -417,6 +417,7 @@ export default async function AutomationPage({
     runningJobs,
     deadLetterJobs,
     replyOutcomes,
+    recentHistories,
   ] = await Promise.all([
     store.getSearchSchedule(user.id),
     store.listSearchScheduleRuns(user.id, limit, offset).catch(() => []),
@@ -461,6 +462,7 @@ export default async function AutomationPage({
     store
       .listReplyOutcomes(user.id, { limit: 200 })
       .catch(() => []),
+    store.listSearchHistory(user.id, 100, 0).catch(() => []),
   ]);
   const automationJobsForDisplay = prioritizeAutomationJobsForDisplay(
     [...automationJobs, ...retryableAutomationJobs],
@@ -479,9 +481,6 @@ export default async function AutomationPage({
   );
   const runHistoryById = new Map<string, SearchHistoryRecord>();
   if (linkedHistoryIds.length > 0) {
-    const recentHistories = await store
-      .listSearchHistory(user.id, 100, 0)
-      .catch(() => []);
     for (const history of recentHistories) {
       runHistoryById.set(history.id, history);
     }

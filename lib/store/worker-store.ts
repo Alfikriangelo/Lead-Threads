@@ -21,12 +21,29 @@ import {
   isNotFoundApiError,
   workerData,
 } from "@/lib/worker";
-import type { DataStore, ListAutomationSentRepliesOptions } from "./types";
+import type {
+  DataStore,
+  LeadDashboardSummary,
+  LeadListPageQuery,
+  LeadListPageResult,
+  ListAutomationSentRepliesOptions,
+  SearchHistoryDetail,
+  SearchHistoryPageResult,
+} from "./types";
 
 type PagedItems<T> = {
   items?: T[];
   total?: number;
+  allTotal?: number;
+  page?: number;
+  limit?: number;
   hasMore?: boolean;
+};
+
+type SentRepliesCounts = {
+  all: number;
+  hourly: number;
+  manual: number;
 };
 
 type RawConnection = {
@@ -58,6 +75,19 @@ function clampText(value: string | undefined, max: number): string | undefined {
  * the browser calling the Worker through the Next.js `/api/*` rewrite.
  */
 export class WorkerStore implements DataStore {
+  // Request-scoped in-flight response sharing. Server components issue several
+  // derived reads in one Promise.all (page rows, latest row, counts); these
+  // caches let all of them reuse a single Worker request instead of paying
+  // another cross-region round trip per derived value.
+  private scheduleRunsPromise: Promise<{
+    items: SearchScheduleRun[];
+    total: number;
+  }> | null = null;
+  private sentRepliesCountsPromise: Promise<SentRepliesCounts | null> | null =
+    null;
+  private eventTotals = new Map<string, Promise<number>>();
+  private jobTotals = new Map<string, Promise<number>>();
+
   private unavailable(): Promise<never> {
     return Promise.reject(
       new ApiError(
@@ -172,6 +202,28 @@ export class WorkerStore implements DataStore {
     return collected.slice(safeOffset, safeOffset + safeLimit);
   }
 
+  async listSearchHistoryPage(
+    _userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<SearchHistoryPageResult> {
+    const safeLimit = clampInt(limit, 20, 1, 100);
+    const safeOffset = clampOffset(offset);
+    const page = Math.floor(safeOffset / safeLimit) + 1;
+    const data = await workerData<PagedItems<SearchHistoryRecord>>(
+      "/api/search-history",
+      { searchParams: { page, limit: safeLimit } },
+    );
+    const items = data.items ?? [];
+    const total = data.total ?? 0;
+    return {
+      items,
+      total,
+      hasMore:
+        typeof data.hasMore === "boolean" ? data.hasMore : page * safeLimit < total,
+    };
+  }
+
   async countSearchHistory(_userId: string): Promise<number> {
     const data = await workerData<PagedItems<SearchHistoryRecord>>(
       "/api/search-history",
@@ -189,6 +241,22 @@ export class WorkerStore implements DataStore {
         `/api/search-history/${encodeURIComponent(historyId)}`,
       );
       return data.history ?? null;
+    } catch (error) {
+      if (isNotFoundApiError(error)) return null;
+      throw error;
+    }
+  }
+
+  async getSearchHistoryDetail(
+    _userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryDetail | null> {
+    try {
+      const data = await workerData<SearchHistoryDetail>(
+        `/api/search-history/${encodeURIComponent(historyId)}`,
+      );
+      if (!data.history) return null;
+      return { history: data.history, items: data.items ?? [] };
     } catch (error) {
       if (isNotFoundApiError(error)) return null;
       throw error;
@@ -357,17 +425,45 @@ export class WorkerStore implements DataStore {
     return this.unavailable();
   }
 
+  private scheduleRunsFirstPage(): Promise<{
+    items: SearchScheduleRun[];
+    total: number;
+  }> {
+    if (!this.scheduleRunsPromise) {
+      this.scheduleRunsPromise = workerData<
+        PagedItems<SearchScheduleRun>
+      >("/api/schedule/runs", {
+        searchParams: { limit: 20, offset: 0 },
+      })
+        .then((data) => ({
+          items: data.items ?? [],
+          total: data.total ?? 0,
+        }))
+        .catch((error) => {
+          this.scheduleRunsPromise = null;
+          throw error;
+        });
+    }
+    return this.scheduleRunsPromise;
+  }
+
   async listSearchScheduleRuns(
     _userId: string,
     limit = 20,
     offset = 0,
   ): Promise<SearchScheduleRun[]> {
+    const safeLimit = clampInt(limit, 20, 1, 100);
+    const safeOffset = clampOffset(offset);
+    if (safeOffset === 0 && safeLimit <= 20) {
+      const data = await this.scheduleRunsFirstPage();
+      return data.items.slice(0, safeLimit);
+    }
     const data = await workerData<PagedItems<SearchScheduleRun>>(
       "/api/schedule/runs",
       {
         searchParams: {
-          limit: clampInt(limit, 20, 1, 100),
-          offset: clampOffset(offset),
+          limit: safeLimit,
+          offset: safeOffset,
         },
       },
     );
@@ -375,11 +471,8 @@ export class WorkerStore implements DataStore {
   }
 
   async countSearchScheduleRuns(_userId: string): Promise<number> {
-    const data = await workerData<PagedItems<SearchScheduleRun>>(
-      "/api/schedule/runs",
-      { searchParams: { limit: 1, offset: 0 } },
-    );
-    return data.total ?? 0;
+    const data = await this.scheduleRunsFirstPage();
+    return data.total;
   }
 
   countSearchHistoryAutomationOutcomes(): ReturnType<
@@ -392,16 +485,27 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: ListAutomationSentRepliesOptions = {},
   ): Promise<AutomationSentReply[]> {
-    const data = await workerData<PagedItems<AutomationSentReply>>(
-      "/api/automation/sent-replies",
-      {
-        searchParams: {
-          trigger: options.trigger ?? "all",
-          limit: clampInt(options.limit, 10, 1, 100),
-          offset: clampOffset(options.offset),
-        },
+    const request = workerData<
+      PagedItems<AutomationSentReply> & { counts?: Partial<SentRepliesCounts> }
+    >("/api/automation/sent-replies", {
+      searchParams: {
+        trigger: options.trigger ?? "all",
+        limit: clampInt(options.limit, 10, 1, 100),
+        offset: clampOffset(options.offset),
       },
-    );
+    });
+    this.sentRepliesCountsPromise = request
+      .then((data) => {
+        if (!data.counts) return null;
+        const all = data.counts.all ?? data.total ?? 0;
+        return {
+          all,
+          hourly: data.counts.hourly ?? 0,
+          manual: data.counts.manual ?? 0,
+        };
+      })
+      .catch(() => null);
+    const data = await request;
     return data.items ?? [];
   }
 
@@ -409,6 +513,14 @@ export class WorkerStore implements DataStore {
     _userId: string,
     trigger: ListAutomationSentRepliesOptions["trigger"] = "all",
   ): Promise<number> {
+    if (this.sentRepliesCountsPromise) {
+      const counts = await this.sentRepliesCountsPromise;
+      if (counts) {
+        if (trigger === "hourly") return counts.hourly;
+        if (trigger === "manual") return counts.manual;
+        return counts.all;
+      }
+    }
     const data = await workerData<PagedItems<AutomationSentReply>>(
       "/api/automation/sent-replies",
       {
@@ -448,6 +560,54 @@ export class WorkerStore implements DataStore {
     return items;
   }
 
+  async getLeadDashboardSummary(
+    _userId: string,
+  ): Promise<LeadDashboardSummary> {
+    const data = await workerData<LeadDashboardSummary>("/api/dashboard");
+    return {
+      total: data.total ?? 0,
+      highPriority: data.highPriority ?? 0,
+      inProgress: data.inProgress ?? 0,
+      converted: data.converted ?? 0,
+      statusCounts: data.statusCounts ?? {},
+      priorityCounts: data.priorityCounts ?? {},
+      categoryCounts: data.categoryCounts ?? {},
+      recentLeads: data.recentLeads ?? [],
+    };
+  }
+
+  async listLeadsPage(
+    _userId: string,
+    query: LeadListPageQuery,
+  ): Promise<LeadListPageResult> {
+    const page = clampInt(query.page, 1, 1, 10_000);
+    const limit = clampInt(query.limit, 20, 1, 100);
+    const data = await workerData<PagedItems<LeadListItem>>("/api/leads", {
+      searchParams: {
+        page,
+        limit,
+        q: clampText(query.query?.trim(), 100),
+        status: query.status,
+        priority: query.priority,
+        category: query.category,
+        source: query.source,
+      },
+    });
+    const items = data.items ?? [];
+    const total = typeof data.total === "number" ? data.total : items.length;
+    return {
+      items,
+      page: data.page ?? page,
+      limit: data.limit ?? limit,
+      total,
+      allTotal: data.allTotal,
+      hasMore:
+        typeof data.hasMore === "boolean"
+          ? data.hasMore
+          : (page - 1) * limit + items.length < total,
+    };
+  }
+
   async getLeadDetail(
     _userId: string,
     leadId: string,
@@ -485,11 +645,17 @@ export class WorkerStore implements DataStore {
     return this.unavailable();
   }
 
+  private eventFilterKey(
+    options: Parameters<DataStore["countAutomationEvents"]>[1] = {},
+  ): string {
+    return `${clampText(options?.level, 20) ?? ""}|${clampText(options?.kind, 80) ?? ""}`;
+  }
+
   async listAutomationEvents(
     _userId: string,
     options: Parameters<DataStore["listAutomationEvents"]>[1] = {},
   ): Promise<AutomationEventRecord[]> {
-    const data = await workerData<PagedItems<AutomationEventRecord>>(
+    const request = workerData<PagedItems<AutomationEventRecord>>(
       "/api/automation/events",
       {
         searchParams: {
@@ -500,6 +666,12 @@ export class WorkerStore implements DataStore {
         },
       },
     );
+    const key = this.eventFilterKey(options);
+    this.eventTotals.set(
+      key,
+      request.then((data) => data.total ?? 0).catch(() => 0),
+    );
+    const data = await request;
     return data.items ?? [];
   }
 
@@ -507,6 +679,9 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: Parameters<DataStore["countAutomationEvents"]>[1] = {},
   ): Promise<number> {
+    const key = this.eventFilterKey(options);
+    const cached = this.eventTotals.get(key);
+    if (cached) return cached;
     const data = await workerData<PagedItems<AutomationEventRecord>>(
       "/api/automation/events",
       {
@@ -578,7 +753,7 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: Parameters<DataStore["listAutomationJobs"]>[1] = {},
   ): Promise<AutomationJobRecord[]> {
-    const data = await workerData<PagedItems<AutomationJobRecord>>(
+    const request = workerData<PagedItems<AutomationJobRecord>>(
       "/api/automation/jobs",
       {
         searchParams: {
@@ -589,6 +764,14 @@ export class WorkerStore implements DataStore {
         },
       },
     );
+    if (!options?.type) {
+      const key = `${options?.status ?? "all"}|`;
+      this.jobTotals.set(
+        key,
+        request.then((data) => data.total ?? 0).catch(() => 0),
+      );
+    }
+    const data = await request;
     return data.items ?? [];
   }
 
@@ -596,6 +779,9 @@ export class WorkerStore implements DataStore {
     _userId: string,
     status?: Parameters<DataStore["countAutomationJobs"]>[1],
   ): Promise<number> {
+    const key = `${status ?? "all"}|`;
+    const cached = this.jobTotals.get(key);
+    if (cached) return cached;
     const data = await workerData<PagedItems<AutomationJobRecord>>(
       "/api/automation/jobs",
       { searchParams: { limit: 1, offset: 0, status } },
