@@ -376,7 +376,7 @@ fn lead_page_from_clause(
             " AND instr(lower(\
                 COALESCE(p.content, '') || ' ' || COALESCE(p.author_identifier, '') || ' ' || COALESCE(l.notes, '') \
                 || ' ' || COALESCE(a.classification, '') || ' ' || COALESCE(a.intent, '') || ' ' || COALESCE(a.explanation, '') \
-                || ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(CASE WHEN json_valid(a.requirements) THEN a.requirements ELSE '[]' END) WHERE json_type(value) = 'text'), '')\
+                || ' ' || replace(replace(replace(replace(COALESCE(a.requirements, '[]'), '[', ' '), ']', ' '), '\"', ' '), ',', ' ')\
              ), ?) > 0",
         );
         values.push(js_str(&query));
