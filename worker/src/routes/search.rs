@@ -1839,7 +1839,10 @@ async fn run_search(
             let home_exhausted = matches!(split.home_cursor, Some(None));
             let community_exhausted = community_active && matches!(split.community_cursor, Some(None));
 
-            let public_outcome: Option<std::result::Result<ConnectorSearchResult, ConnectorError>> =
+            // Run the public search, home feed, and communities together so one
+            // slow source cannot eat the others' shared deadline. This mirrors
+            // the Promise.allSettled combined search on the TypeScript side.
+            let public_future = async {
                 if public_exhausted {
                     None
                 } else {
@@ -1860,8 +1863,9 @@ async fn run_search(
                         )
                         .await,
                     )
-                };
-            let home_outcome: Option<std::result::Result<ConnectorSearchResult, ConnectorError>> =
+                }
+            };
+            let home_future = async {
                 if home_exhausted {
                     None
                 } else {
@@ -1880,29 +1884,32 @@ async fn run_search(
                         )
                         .await,
                     )
-                };
-            let community_outcome: Option<
-                std::result::Result<ConnectorSearchResult, ConnectorError>,
-            > = if community_active && !community_exhausted {
-                let cursor = cursor_slot_to_opt(&split.community_cursor);
-                Some(
-                    connectors::community_search(
-                        env,
-                        cookie,
-                        &effective_keywords,
-                        candidate_limit,
-                        input.date_from.as_deref(),
-                        input.date_to.as_deref(),
-                        Some(input.language.as_str()),
-                        cursor,
-                        options.deadline_at,
-                        &requested_community_ids,
-                    )
-                    .await,
-                )
-            } else {
-                None
+                }
             };
+            let community_future = async {
+                if community_active && !community_exhausted {
+                    let cursor = cursor_slot_to_opt(&split.community_cursor);
+                    Some(
+                        connectors::community_search(
+                            env,
+                            cookie,
+                            &effective_keywords,
+                            candidate_limit,
+                            input.date_from.as_deref(),
+                            input.date_to.as_deref(),
+                            Some(input.language.as_str()),
+                            cursor,
+                            options.deadline_at,
+                            &requested_community_ids,
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                }
+            };
+            let (public_outcome, home_outcome, community_outcome) =
+                futures_util::future::join3(public_future, home_future, community_future).await;
 
             let public_failed =
                 !public_exhausted && matches!(public_outcome.as_ref(), Some(Err(_)));

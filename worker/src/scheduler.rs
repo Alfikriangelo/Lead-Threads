@@ -1074,13 +1074,20 @@ async fn run_one_schedule(
     } else {
         schedule.updated_at.clone()
     };
-    let dedupe_key = format!(
-        "discovery:{user_id}:{updated_at}:{}",
-        (started_at / 3_600_000.0).floor() as i64
-    );
+    let hour_bucket = (started_at / 3_600_000.0).floor() as i64;
+    // Hourly schedules are locked to one discovery job per UTC hour so the
+    // Cloudflare cron trigger and any pg_cron/HTTP cron fallback cannot both
+    // execute the same hourly run. Manual runs keep their schedule revision in
+    // the key so an owner can still trigger a fresh run after editing.
+    let dedupe_key = if trigger == "hourly" {
+        format!("discovery:{user_id}:{hour_bucket}")
+    } else {
+        format!("discovery:{user_id}:{updated_at}:{hour_bucket}")
+    };
     let payload = json!({ "trigger": trigger });
     let mut discovery_job_id: Option<String> = None;
-    if let Ok(queued) = db::enqueue_automation_job(
+    let mut already_ran_this_hour = false;
+    match db::enqueue_automation_job(
         db,
         db::EnqueueAutomationJobInput {
             user_id: &user_id,
@@ -1093,21 +1100,45 @@ async fn run_one_schedule(
     )
     .await
     {
-        if queued.status == "pending" || queued.status == "running" {
-            let lease_iso = date_iso_from_ms(started_at + budget_ms.max(60_000.0) + 60_000.0);
-            if let Ok(Some(claimed)) = db::claim_automation_job(
-                db,
-                &user_id,
-                &started_iso,
-                &lease_iso,
-                Some(&["discovery"]),
-                Some(&queued.id),
-            )
-            .await
-            {
-                discovery_job_id = Some(claimed.id);
+        Ok(queued) => {
+            if queued.status == "pending" || queued.status == "running" {
+                let lease_iso =
+                    date_iso_from_ms(started_at + budget_ms.max(60_000.0) + 60_000.0);
+                match db::claim_automation_job(
+                    db,
+                    &user_id,
+                    &started_iso,
+                    &lease_iso,
+                    Some(&["discovery"]),
+                    Some(&queued.id),
+                )
+                .await
+                {
+                    Ok(Some(claimed)) => discovery_job_id = Some(claimed.id),
+                    Ok(None) if trigger == "hourly" => already_ran_this_hour = true,
+                    _ => {}
+                }
+            } else if trigger == "hourly" {
+                // A completed or dead-lettered discovery job already exists
+                // for this hour, so this is a duplicate trigger.
+                already_ran_this_hour = true;
             }
         }
+        Err(_) => {
+            // Durable job bookkeeping is best effort and must not block the
+            // schedule from running.
+        }
+    }
+    if already_ran_this_hour {
+        return ScheduleRunResult {
+            user_id,
+            status: "skipped".to_string(),
+            fetched_count: 0,
+            leads_saved_count: 0,
+            replied_count: 0,
+            analysis_pending: false,
+            error_message: None,
+        };
     }
 
     let state = automation_reply::create_automation_send_state(schedule.max_replies_per_run);

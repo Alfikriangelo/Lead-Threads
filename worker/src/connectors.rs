@@ -1,3 +1,4 @@
+use futures_util::future::join_all;
 use serde_json::{Map, Value};
 use worker::*;
 
@@ -1208,11 +1209,26 @@ pub async fn community_search(
         .take(MAX_COMMUNITY_KEYWORDS)
         .cloned()
         .collect();
-    let mut outcomes: Vec<Result<CommunityPage, ConnectorError>> = Vec::new();
-    for keyword in &query_keywords {
-        for community in &communities {
-            outcomes.push(fetch_community_page(community, keyword, &cookie, deadline).await);
-        }
+    let tasks: Vec<(String, (String, String))> = query_keywords
+        .iter()
+        .flat_map(|keyword| {
+            communities
+                .iter()
+                .map(move |community| (keyword.clone(), community.clone()))
+        })
+        .collect();
+    let mut outcomes: Vec<Result<CommunityPage, ConnectorError>> =
+        Vec::with_capacity(tasks.len());
+    let cookie_ref = cookie.as_str();
+    // Bound concurrency to three requests at a time, matching the TS connector.
+    for chunk in tasks.chunks(3) {
+        let futures = chunk.iter().map(|(keyword, community)| {
+            let keyword = keyword.as_str();
+            async move {
+                fetch_community_page(community, keyword, cookie_ref, deadline).await
+            }
+        });
+        outcomes.extend(join_all(futures).await);
     }
 
     let successes: Vec<&CommunityPage> = outcomes.iter().filter_map(|o| o.as_ref().ok()).collect();

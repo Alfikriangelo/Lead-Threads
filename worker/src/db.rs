@@ -2803,18 +2803,26 @@ pub async fn claim_automation_job(
     let Some(candidate) = candidate else {
         return Ok(None);
     };
-    execute(
+    let result = execute(
         db,
         "UPDATE automation_jobs SET status = 'running', attempts = attempts + 1, \
-         lease_expires_at = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+         lease_expires_at = ?, updated_at = ? \
+         WHERE id = ? AND user_id = ? \
+           AND ((status = 'pending' AND available_at <= ?) \
+             OR (status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))",
         &[
             js_str(lease_expires_at),
             js_str(now_iso),
             js_str(&candidate.id),
             js_str(user_id),
+            js_str(now_iso),
+            js_str(now_iso),
         ],
     )
     .await?;
+    if changed_rows(&result) == 0 {
+        return Ok(None);
+    }
     query_first(
         db,
         &format!(
