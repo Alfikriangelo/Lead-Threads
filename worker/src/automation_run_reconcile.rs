@@ -64,17 +64,13 @@ async fn reconcile_schedule_summary(
     .await;
 }
 
-/// Mirrors `reconcileScheduleRunsForHistory`.
-pub async fn reconcile_schedule_runs_for_history(
+async fn reconcile_schedule_runs_for_history_with_runs(
     db: &D1Database,
     user_id: &str,
     history: &SearchHistoryRecord,
     include_resolved: bool,
+    runs: &[SearchScheduleRun],
 ) {
-    let Ok(runs) = db::list_search_schedule_runs(db, user_id, RECENT_RUN_RECONCILE_LIMIT, 0).await
-    else {
-        return;
-    };
     let linked: Vec<SearchScheduleRun> = runs
         .iter()
         .filter(|run| {
@@ -143,6 +139,27 @@ pub async fn reconcile_schedule_runs_for_history(
     }
 }
 
+/// Mirrors `reconcileScheduleRunsForHistory`.
+pub async fn reconcile_schedule_runs_for_history(
+    db: &D1Database,
+    user_id: &str,
+    history: &SearchHistoryRecord,
+    include_resolved: bool,
+) {
+    let Ok(runs) = db::list_search_schedule_runs(db, user_id, RECENT_RUN_RECONCILE_LIMIT, 0).await
+    else {
+        return;
+    };
+    reconcile_schedule_runs_for_history_with_runs(
+        db,
+        user_id,
+        history,
+        include_resolved,
+        &runs,
+    )
+    .await;
+}
+
 /// Mirrors `reconcilePendingScheduleRunsForUser`.
 pub async fn reconcile_pending_schedule_runs_for_user(
     db: &D1Database,
@@ -177,6 +194,17 @@ pub async fn reconcile_pending_schedule_runs_for_user(
         let Ok(Some(history)) = db::get_search_history(db, user_id, &history_id).await else {
             continue;
         };
-        reconcile_schedule_runs_for_history(db, user_id, &history, false).await;
+        if limit.is_none() || limit == Some(RECENT_RUN_RECONCILE_LIMIT) {
+            reconcile_schedule_runs_for_history_with_runs(
+                db,
+                user_id,
+                &history,
+                false,
+                &runs,
+            )
+            .await;
+        } else {
+            reconcile_schedule_runs_for_history(db, user_id, &history, false).await;
+        }
     }
 }

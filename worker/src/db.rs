@@ -19,6 +19,9 @@ const POST_COLUMNS: &str = "id, user_id AS userId, source, external_post_id AS e
     created_at AS createdAt";
 const LEAD_COLUMNS: &str = "id, user_id AS userId, post_id AS postId, analysis_id AS analysisId, \
     status, notes, created_at AS createdAt, updated_at AS updatedAt";
+const LEAD_JOINED_COLUMNS: &str = "l.id, l.user_id AS userId, l.post_id AS postId, \
+    l.analysis_id AS analysisId, l.status, l.notes, l.created_at AS createdAt, \
+    l.updated_at AS updatedAt";
 const ANALYSIS_COLUMNS: &str = "id, post_id AS postId, user_id AS userId, \
     is_relevant AS isRelevant, classification, intent, business_context AS businessContext, \
     requirements, intent_score AS intentScore, relevance_score AS relevanceScore, \
@@ -116,16 +119,15 @@ async fn fetch_posts(
         .collect();
     for chunk in unique.chunks(80) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
-        let sql = format!(
-            "SELECT {POST_COLUMNS} FROM posts WHERE user_id = ? AND id IN ({placeholders})"
-        );
-        let mut values = Vec::with_capacity(chunk.len() + 1);
-        values.push(js_str(user_id));
+        let sql = format!("SELECT {POST_COLUMNS} FROM posts WHERE id IN ({placeholders})");
+        let mut values = Vec::with_capacity(chunk.len());
         for id in chunk {
             values.push(js_str(id));
         }
         for post in query_all::<Post>(db, &sql, &values).await? {
-            map.insert(post.id.clone(), post);
+            if post.user_id == user_id {
+                map.insert(post.id.clone(), post);
+            }
         }
     }
     Ok(map)
@@ -146,16 +148,16 @@ async fn fetch_analyses(
         .collect();
     for chunk in unique.chunks(80) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
-        let sql = format!(
-            "SELECT {ANALYSIS_COLUMNS} FROM lead_analysis WHERE user_id = ? AND id IN ({placeholders})"
-        );
-        let mut values = Vec::with_capacity(chunk.len() + 1);
-        values.push(js_str(user_id));
+        let sql =
+            format!("SELECT {ANALYSIS_COLUMNS} FROM lead_analysis WHERE id IN ({placeholders})");
+        let mut values = Vec::with_capacity(chunk.len());
         for id in chunk {
             values.push(js_str(id));
         }
         for analysis in query_all::<LeadAnalysis>(db, &sql, &values).await? {
-            map.insert(analysis.id.clone(), analysis);
+            if analysis.user_id == user_id {
+                map.insert(analysis.id.clone(), analysis);
+            }
         }
     }
     Ok(map)
@@ -177,15 +179,16 @@ async fn fetch_analyses_by_posts(
     for chunk in unique.chunks(80) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
         let sql = format!(
-            "SELECT {ANALYSIS_COLUMNS} FROM lead_analysis WHERE user_id = ? AND post_id IN ({placeholders})"
+            "SELECT {ANALYSIS_COLUMNS} FROM lead_analysis WHERE post_id IN ({placeholders})"
         );
-        let mut values = Vec::with_capacity(chunk.len() + 1);
-        values.push(js_str(user_id));
+        let mut values = Vec::with_capacity(chunk.len());
         for id in chunk {
             values.push(js_str(id));
         }
         for analysis in query_all::<LeadAnalysis>(db, &sql, &values).await? {
-            map.insert(analysis.post_id.clone(), analysis);
+            if analysis.user_id == user_id {
+                map.insert(analysis.post_id.clone(), analysis);
+            }
         }
     }
     Ok(map)
@@ -307,6 +310,101 @@ pub async fn list_leads(db: &D1Database, user_id: &str) -> ApiResult<Vec<LeadLis
     let posts = fetch_posts(db, user_id, &post_ids).await?;
     let analyses = fetch_analyses(db, user_id, &analysis_ids).await?;
 
+    let mut items = Vec::with_capacity(leads.len());
+    for lead in leads {
+        let Some(post) = posts.get(&lead.post_id).cloned() else {
+            continue;
+        };
+        let Some(analysis) = analyses.get(&lead.analysis_id).cloned() else {
+            continue;
+        };
+        items.push(LeadListItem {
+            lead,
+            post,
+            analysis,
+        });
+    }
+    Ok(items)
+}
+
+pub async fn list_lead_post_ids(db: &D1Database, user_id: &str) -> ApiResult<Vec<String>> {
+    #[derive(Deserialize)]
+    struct PostIdRow {
+        #[serde(rename = "postId")]
+        post_id: String,
+    }
+    let rows = query_all::<PostIdRow>(
+        db,
+        "SELECT post_id AS postId FROM leads WHERE user_id = ?",
+        &[js_str(user_id)],
+    )
+    .await?;
+    Ok(rows.into_iter().map(|row| row.post_id).collect())
+}
+
+pub async fn list_lead_post_links_for_posts(
+    db: &D1Database,
+    user_id: &str,
+    post_ids: &[String],
+) -> ApiResult<HashMap<String, String>> {
+    #[derive(Deserialize)]
+    struct LeadLinkRow {
+        id: String,
+        #[serde(rename = "postId")]
+        post_id: String,
+    }
+    let unique_posts: Vec<String> = post_ids
+        .iter()
+        .filter(|id| !id.is_empty())
+        .cloned()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut links = HashMap::new();
+    for chunk in unique_posts.chunks(80) {
+        let placeholders = vec!["?"; chunk.len()].join(", ");
+        let sql = format!(
+            "SELECT id, post_id AS postId FROM leads \
+             WHERE user_id = ? AND post_id IN ({placeholders})"
+        );
+        let mut values = Vec::with_capacity(chunk.len() + 1);
+        values.push(js_str(user_id));
+        for id in chunk {
+            values.push(js_str(id));
+        }
+        for row in query_all::<LeadLinkRow>(db, &sql, &values).await? {
+            links.insert(row.post_id, row.id);
+        }
+    }
+    Ok(links)
+}
+
+/// Leads that can be considered for scheduled auto-reply: sendable status and
+/// a relevant analysis at or above the auto-reply score threshold. Mirrors the
+/// status/relevance/score filters applied by the scheduler.
+pub async fn list_sendable_qualified_leads(
+    db: &D1Database,
+    user_id: &str,
+    min_score: i64,
+) -> ApiResult<Vec<LeadListItem>> {
+    let mut leads: Vec<Lead> = query_all(
+        db,
+        &format!(
+            "SELECT {LEAD_JOINED_COLUMNS} FROM leads l \
+             JOIN lead_analysis a ON a.id = l.analysis_id AND a.user_id = l.user_id \
+             WHERE l.user_id = ? \
+               AND l.status IN ('New', 'Qualified') \
+               AND a.is_relevant = 1 AND a.score >= ?"
+        ),
+        &[js_str(user_id), js_int(min_score)],
+    )
+    .await?;
+    // Preserve `list_leads` ordering so duplicate post lookups resolve identically.
+    leads.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    let post_ids: Vec<String> = leads.iter().map(|lead| lead.post_id.clone()).collect();
+    let analysis_ids: Vec<String> = leads.iter().map(|lead| lead.analysis_id.clone()).collect();
+    let posts = fetch_posts(db, user_id, &post_ids).await?;
+    let analyses = fetch_analyses(db, user_id, &analysis_ids).await?;
     let mut items = Vec::with_capacity(leads.len());
     for lead in leads {
         let Some(post) = posts.get(&lead.post_id).cloned() else {
@@ -1195,6 +1293,47 @@ const AUTOMATION_JOB_COLUMNS: &str = "id, user_id AS userId, type, dedupe_key AS
     status, attempts, max_attempts AS maxAttempts, available_at AS availableAt, \
     lease_expires_at AS leaseExpiresAt, last_error AS lastError, payload, \
     created_at AS createdAt, updated_at AS updatedAt, completed_at AS completedAt";
+
+pub async fn get_automation_job(
+    db: &D1Database,
+    user_id: &str,
+    job_id: &str,
+) -> ApiResult<Option<AutomationJob>> {
+    let Some(job) = query_first::<AutomationJob>(
+        db,
+        &format!(
+            "SELECT {AUTOMATION_JOB_COLUMNS} FROM automation_jobs \
+             WHERE user_id = ? AND id = ? LIMIT 1"
+        ),
+        &[js_str(user_id), js_str(job_id)],
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    // The original retry route searched the latest 200 jobs; preserve that window.
+    #[derive(Deserialize)]
+    struct JobCutoffRow {
+        id: String,
+        #[serde(rename = "createdAt")]
+        created_at: String,
+    }
+    let cutoff = query_first::<JobCutoffRow>(
+        db,
+        "SELECT id, created_at AS createdAt FROM automation_jobs WHERE user_id = ? \
+         ORDER BY created_at DESC, id DESC LIMIT 1 OFFSET 199",
+        &[js_str(user_id)],
+    )
+    .await?;
+    if let Some(cutoff) = cutoff {
+        if job.created_at < cutoff.created_at
+            || (job.created_at == cutoff.created_at && job.id < cutoff.id)
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(job))
+}
 
 pub async fn list_automation_jobs(
     db: &D1Database,
@@ -2663,28 +2802,126 @@ pub async fn count_automation_jobs(
         .unwrap_or(0))
 }
 
+fn is_orphaned_automation_state(
+    status: &str,
+    available_at: &str,
+    lease_expires_at: Option<&str>,
+    updated_at: &str,
+    now_ms: f64,
+    stale_pending_ms: Option<f64>,
+) -> bool {
+    let stale = stale_pending_ms.unwrap_or(300_000.0).max(0.0);
+    if status == "pending" {
+        return crate::http_client::parse_time_ms(available_at)
+            .map(|available| available <= now_ms - stale)
+            .unwrap_or(false);
+    }
+    if status != "running" {
+        return false;
+    }
+    if let Some(lease) = lease_expires_at {
+        if let Some(ms) = crate::http_client::parse_time_ms(lease) {
+            return ms <= now_ms;
+        }
+    }
+    crate::http_client::parse_time_ms(updated_at)
+        .map(|updated| updated <= now_ms - stale)
+        .unwrap_or(false)
+}
+
 pub fn is_orphaned_automation_job(
     job: &AutomationJob,
     now_ms: f64,
     stale_pending_ms: Option<f64>,
 ) -> bool {
-    let stale = stale_pending_ms.unwrap_or(300_000.0).max(0.0);
-    if job.status == "pending" {
-        return crate::http_client::parse_time_ms(&job.available_at)
-            .map(|available| available <= now_ms - stale)
-            .unwrap_or(false);
+    is_orphaned_automation_state(
+        &job.status,
+        &job.available_at,
+        job.lease_expires_at.as_deref(),
+        &job.updated_at,
+        now_ms,
+        stale_pending_ms,
+    )
+}
+
+#[derive(Debug, Default)]
+pub struct AutomationQueueHealthCounts {
+    pub dead_letter: i64,
+    pub stale_pending: i64,
+}
+
+/// Queue health counts for alerting. Uses the `(user_id, status, ...)` index so
+/// empty queues cost no row scans and does not pull full job payloads.
+pub async fn automation_queue_health_counts(
+    db: &D1Database,
+    user_id: &str,
+    now_ms_value: f64,
+) -> ApiResult<AutomationQueueHealthCounts> {
+    #[derive(Deserialize)]
+    struct JobStateRow {
+        id: String,
+        status: String,
+        #[serde(rename = "availableAt")]
+        available_at: String,
+        #[serde(rename = "leaseExpiresAt")]
+        lease_expires_at: Option<String>,
+        #[serde(rename = "updatedAt")]
+        updated_at: String,
+        #[serde(rename = "createdAt")]
+        created_at: String,
     }
-    if job.status != "running" {
-        return false;
+    #[derive(Deserialize)]
+    struct JobCutoffRow {
+        id: String,
+        #[serde(rename = "createdAt")]
+        created_at: String,
     }
-    if let Some(lease) = job.lease_expires_at.as_deref() {
-        if let Some(ms) = crate::http_client::parse_time_ms(lease) {
-            return ms <= now_ms;
+    let mut candidates: Vec<JobStateRow> = Vec::new();
+    for status in ["dead_letter", "pending", "running"] {
+        let rows = query_all::<JobStateRow>(
+            db,
+            "SELECT id, status, available_at AS availableAt, lease_expires_at AS leaseExpiresAt, \
+                    updated_at AS updatedAt, created_at AS createdAt \
+             FROM automation_jobs WHERE user_id = ? AND status = ?",
+            &[js_str(user_id), js_str(status)],
+        )
+        .await?;
+        candidates.extend(rows);
+    }
+    if candidates.is_empty() {
+        return Ok(AutomationQueueHealthCounts::default());
+    }
+    // Match the original latest-200 job window without scanning completed rows.
+    let cutoff = query_first::<JobCutoffRow>(
+        db,
+        "SELECT id, created_at AS createdAt FROM automation_jobs WHERE user_id = ? \
+         ORDER BY created_at DESC, id DESC LIMIT 1 OFFSET 199",
+        &[js_str(user_id)],
+    )
+    .await?;
+    let within_window = |job: &JobStateRow| match cutoff.as_ref() {
+        None => true,
+        Some(cutoff) => {
+            job.created_at > cutoff.created_at
+                || (job.created_at == cutoff.created_at && job.id >= cutoff.id)
+        }
+    };
+    let mut counts = AutomationQueueHealthCounts::default();
+    for job in candidates.iter().filter(|job| within_window(job)) {
+        if job.status == "dead_letter" {
+            counts.dead_letter += 1;
+        } else if is_orphaned_automation_state(
+            &job.status,
+            &job.available_at,
+            job.lease_expires_at.as_deref(),
+            &job.updated_at,
+            now_ms_value,
+            None,
+        ) {
+            counts.stale_pending += 1;
         }
     }
-    crate::http_client::parse_time_ms(&job.updated_at)
-        .map(|updated| updated <= now_ms - stale)
-        .unwrap_or(false)
+    Ok(counts)
 }
 
 #[derive(Debug, Default)]
@@ -2710,16 +2947,28 @@ pub async fn recover_orphaned_automation_jobs(
     let limit = limit.unwrap_or(100).clamp(1, 200);
     let mut result = RecoveredAutomationJobs::default();
     let fetch_limit = (limit * 3).min(500);
-    let jobs = query_all::<AutomationJob>(
-        db,
-        &format!(
+    let mut jobs: Vec<AutomationJob> = Vec::new();
+    for status in ["pending", "running"] {
+        let sql = format!(
             "SELECT {AUTOMATION_JOB_COLUMNS} FROM automation_jobs \
-             WHERE user_id = ? AND status IN ('pending', 'running') \
+             WHERE user_id = ? AND status = ? \
              ORDER BY created_at ASC, id ASC LIMIT ?"
-        ),
-        &[js_str(user_id), js_int(fetch_limit)],
-    )
-    .await?;
+        );
+        jobs.extend(
+            query_all::<AutomationJob>(
+                db,
+                &sql,
+                &[js_str(user_id), js_str(status), js_int(fetch_limit)],
+            )
+            .await?,
+        );
+    }
+    jobs.sort_by(|a, b| {
+        a.created_at
+            .cmp(&b.created_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    jobs.truncate(fetch_limit as usize);
     let orphaned: Vec<AutomationJob> = jobs
         .into_iter()
         .filter(|job| is_orphaned_automation_job(job, effective_now_ms, stale_pending_ms))
@@ -3474,15 +3723,15 @@ pub async fn list_automation_sent_replies(
     let mut leads_by_id: HashMap<String, Lead> = HashMap::new();
     for chunk in lead_ids.chunks(80) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
-        let sql = format!(
-            "SELECT {LEAD_COLUMNS} FROM leads WHERE user_id = ? AND id IN ({placeholders})"
-        );
-        let mut values = vec![js_str(user_id)];
+        let sql = format!("SELECT {LEAD_COLUMNS} FROM leads WHERE id IN ({placeholders})");
+        let mut values = Vec::with_capacity(chunk.len());
         for id in chunk {
             values.push(js_str(id));
         }
         for lead in query_all::<Lead>(db, &sql, &values).await? {
-            leads_by_id.insert(lead.id.clone(), lead);
+            if lead.user_id == user_id {
+                leads_by_id.insert(lead.id.clone(), lead);
+            }
         }
     }
 
@@ -3639,27 +3888,34 @@ pub async fn find_search_result_history_links(
     if unique_histories.is_empty() || unique_posts.is_empty() {
         return Ok(Vec::new());
     }
+    #[derive(Deserialize)]
+    struct HistoryLinkRow {
+        #[serde(rename = "historyId")]
+        history_id: String,
+        #[serde(rename = "postId")]
+        post_id: String,
+        #[serde(rename = "userId")]
+        user_id: String,
+    }
+    let history_set: HashSet<&str> = unique_histories.iter().map(String::as_str).collect();
     let mut links = Vec::new();
-    for history_chunk in unique_histories.chunks(50) {
-        for post_chunk in unique_posts.chunks(100) {
-            let history_placeholders = vec!["?"; history_chunk.len()].join(", ");
-            let post_placeholders = vec!["?"; post_chunk.len()].join(", ");
-            let sql = format!(
-                "SELECT search_id AS historyId, post_id AS postId \
-                 FROM search_history_results WHERE user_id = ? \
-                 AND search_id IN ({history_placeholders}) AND post_id IN ({post_placeholders})"
-            );
-            let mut values = vec![js_str(user_id)];
-            for id in history_chunk {
-                values.push(js_str(id));
-            }
-            for id in post_chunk {
-                values.push(js_str(id));
-            }
-            for link in query_all::<SearchResultHistoryLink>(db, &sql, &values).await? {
-                if !link.history_id.is_empty() && !link.post_id.is_empty() {
-                    links.push(link);
-                }
+    for post_chunk in unique_posts.chunks(80) {
+        let post_placeholders = vec!["?"; post_chunk.len()].join(", ");
+        let sql = format!(
+            "SELECT search_id AS historyId, post_id AS postId, user_id AS userId \
+             FROM search_history_results WHERE post_id IN ({post_placeholders})"
+        );
+        let values: Vec<JsValue> = post_chunk.iter().map(|id| js_str(id)).collect();
+        for row in query_all::<HistoryLinkRow>(db, &sql, &values).await? {
+            if row.user_id == user_id
+                && history_set.contains(row.history_id.as_str())
+                && !row.history_id.is_empty()
+                && !row.post_id.is_empty()
+            {
+                links.push(SearchResultHistoryLink {
+                    history_id: row.history_id,
+                    post_id: row.post_id,
+                });
             }
         }
     }

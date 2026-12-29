@@ -2510,11 +2510,12 @@ async fn postprocess_search(
         }
     }
 
-    let lead_list = db::list_leads(db, user_id).await?;
-    let lead_by_post: HashMap<String, String> = lead_list
-        .into_iter()
-        .map(|item| (item.lead.post_id, item.lead.id))
+    let entry_post_ids: Vec<String> = entries
+        .iter()
+        .map(|item| item.post.id.clone())
         .collect();
+    let lead_by_post =
+        db::list_lead_post_links_for_posts(db, user_id, &entry_post_ids).await?;
     let with_leads = |items: Vec<SearchResultItem>| -> Vec<SearchResultItem> {
         items
             .into_iter()

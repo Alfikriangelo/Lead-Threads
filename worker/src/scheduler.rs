@@ -12,7 +12,6 @@ use crate::analysis_queue::{
 };
 use crate::api::{date_iso_from_ms, now_ms, ApiError, ApiResult};
 use crate::automation_job_recovery;
-use crate::automation_jobs;
 use crate::automation_reply::{
     self, history_matches_schedule_scope, is_in_schedule_freshness_window,
     is_sendable_lead_status, load_scheduled_automation_send_state, matches_schedule_goal_strictly,
@@ -226,20 +225,11 @@ async fn alert_for_queue_health(
     user_id: &str,
     now_value: f64,
 ) {
-    let Ok(jobs) = db::list_automation_jobs(db, user_id, 200).await else {
+    let Ok(counts) = db::automation_queue_health_counts(db, user_id, now_value).await else {
         return;
     };
-    let dead_letter = jobs
-        .iter()
-        .filter(|job| job.status == "dead_letter")
-        .count() as i64;
-    let stale_pending = jobs
-        .iter()
-        .filter(|job| {
-            (job.status == "pending" || job.status == "running")
-                && automation_jobs::is_orphaned_automation_job(job, now_value, None)
-        })
-        .count() as i64;
+    let dead_letter = counts.dead_letter;
+    let stale_pending = counts.stale_pending;
     if dead_letter > 0 {
         let message = format!(
             "{dead_letter} automation {} dead-lettered. Retry them from the Automation page after fixing the cause.",
@@ -432,10 +422,10 @@ async fn ensure_relevant_leads(
     let mut errors: Vec<String> = Vec::new();
     let mut incomplete = false;
     let mut known_lead_post_ids: HashSet<String> = HashSet::new();
-    match db::list_leads(db, user_id).await {
-        Ok(leads) => {
-            for lead in leads {
-                known_lead_post_ids.insert(lead.lead.post_id.clone());
+    match db::list_lead_post_ids(db, user_id).await {
+        Ok(post_ids) => {
+            for post_id in post_ids {
+                known_lead_post_ids.insert(post_id);
             }
         }
         Err(error) => {
@@ -525,7 +515,8 @@ async fn find_pending_automation_reply_scope(
             post_ids: HashSet::new(),
         });
     }
-    let leads = db::list_leads(db, &schedule.user_id).await?;
+    let leads =
+        db::list_sendable_qualified_leads(db, &schedule.user_id, AUTO_REPLY_MIN_SCORE).await?;
     let lead_by_post: HashMap<String, crate::models::LeadListItem> = leads
         .iter()
         .map(|lead| (lead.lead.post_id.clone(), lead.clone()))
@@ -1319,13 +1310,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         if now_ms() >= analysis_deadline_ms {
             break;
         }
-        let replied_before = if schedule.auto_reply {
-            db::count_automation_sent_replies(&db, &schedule.user_id, "hourly")
-                .await
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let replied_since = date_iso_from_ms(now_ms());
 
         alert_for_queue_health(&db, &schedule.user_id, now_ms()).await;
         let _ = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
@@ -1512,10 +1497,14 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         }
 
         if schedule.auto_reply {
-            let replied_after = db::count_automation_sent_replies(&db, &schedule.user_id, "hourly")
-                .await
-                .unwrap_or(replied_before);
-            let replied = (replied_after - replied_before).max(0);
+            let replied = db::count_automation_sent_replies_since(
+                &db,
+                &schedule.user_id,
+                &replied_since,
+                "hourly",
+            )
+            .await
+            .unwrap_or(0);
             if replied > 0 {
                 total_replied += replied;
                 if let Some(target) = results.iter_mut().find(|item| {

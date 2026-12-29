@@ -11,7 +11,7 @@ command = "worker-build --release"
 [[d1_databases]]
 binding = "DB"
 database_name = "threads-lead-finder"
-database_id = "62ca11e0-00d8-4614-8617-71b815f37d3c"
+database_id = "772bc900-d8fe-4589-adc8-ebb8e33fc877"
 migrations_dir = "migrations"
 
 [triggers]
