@@ -1,4 +1,5 @@
-﻿use serde_json::{json, Map, Value};
+﻿use memchr::{memchr, memchr2};
+use serde_json::{json, Map, Value};
 use worker::*;
 
 use crate::api::{date_iso_from_ms, now_iso, now_ms};
@@ -124,29 +125,52 @@ async fn fetch_text(
 // HTML / JSON extraction helpers
 // ---------------------------------------------------------------------------
 
+fn find_ascii_ci(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from > haystack.len() || needle.len() > haystack.len() - from {
+        return None;
+    }
+    let first = needle[0];
+    let last_start = haystack.len() - needle.len();
+    let mut cursor = from;
+    while cursor <= last_start {
+        let slice = &haystack[cursor..=last_start];
+        let found = if first.is_ascii_alphabetic() {
+            memchr2(first.to_ascii_lowercase(), first.to_ascii_uppercase(), slice)
+        } else {
+            memchr(first, slice)
+        }?;
+        let pos = cursor + found;
+        if haystack[pos + 1..pos + needle.len()]
+            .iter()
+            .zip(&needle[1..])
+            .all(|(haystack_byte, needle_byte)| haystack_byte.eq_ignore_ascii_case(needle_byte))
+        {
+            return Some(pos);
+        }
+        cursor = pos + 1;
+    }
+    None
+}
+
 fn iter_scripts(html: &str) -> Vec<&str> {
     let mut result = Vec::new();
-    let lower = html.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
+    let bytes = html.as_bytes();
     let mut index = 0usize;
     while index < bytes.len() {
-        let Some(relative) = lower[index..].find("<script") else {
+        let Some(start) = find_ascii_ci(bytes, b"<script", index) else {
             break;
         };
-        let start = index + relative;
         let after = start + 7;
         if after < bytes.len() && (bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_') {
             index = after;
             continue;
         }
-        let Some(gt_relative) = lower[after..].find('>') else {
+        let Some(open_end) = memchr(b'>', &bytes[after..]).map(|offset| after + offset + 1) else {
             break;
         };
-        let open_end = after + gt_relative + 1;
-        let Some(close_relative) = lower[open_end..].find("</script>") else {
+        let Some(close) = find_ascii_ci(bytes, b"</script>", open_end) else {
             break;
         };
-        let close = open_end + close_relative;
         result.push(&html[open_end..close]);
         index = close + "</script>".len();
     }
@@ -579,54 +603,85 @@ fn contains_boundary_token(text: &str, token: &str, allow_hash: bool) -> bool {
     false
 }
 
-fn matches_strict_query(text: &str, query: &str) -> bool {
-    if text.is_empty() || query.is_empty() {
-        return false;
-    }
-    let clean_q = query.trim().to_lowercase();
-    if clean_q.is_empty() {
-        return false;
-    }
-    let clean_text = text.to_lowercase();
-    if contains_boundary_token(&clean_text, &clean_q, true) {
-        return true;
-    }
-    let collapsed: String = clean_q
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '_' && *c != '-')
-        .collect();
-    if collapsed.chars().count() >= 3 {
-        let hash_token = format!("#{collapsed}");
-        if contains_boundary_token(&clean_text, &hash_token, false) {
-            return true;
-        }
-    }
-    let tokens: Vec<&str> = clean_q
-        .split_whitespace()
-        .filter(|token| token.chars().count() >= 3)
-        .collect();
-    if tokens.len() == 2 {
-        return tokens
-            .iter()
-            .all(|token| contains_boundary_token(&clean_text, token, true));
-    }
-    if tokens.len() > 2 {
-        let matched = tokens
-            .iter()
-            .filter(|token| contains_boundary_token(&clean_text, token, true))
-            .count();
-        return matched >= 2.min(tokens.len());
-    }
-    false
+#[derive(Debug, Clone)]
+struct QueryMatcher {
+    clean_q: String,
+    hash_token: Option<String>,
+    tokens: Vec<String>,
 }
 
-fn matches_any_query(caption: &str, queries: &[String]) -> bool {
-    if caption.is_empty() {
-        return false;
+impl QueryMatcher {
+    fn new(query: &str) -> Option<Self> {
+        if query.is_empty() {
+            return None;
+        }
+        let clean_q = query.trim().to_lowercase();
+        if clean_q.is_empty() {
+            return None;
+        }
+        let collapsed: String = clean_q
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '_' && *c != '-')
+            .collect();
+        let hash_token = if collapsed.chars().count() >= 3 {
+            Some(format!("#{collapsed}"))
+        } else {
+            None
+        };
+        let tokens = clean_q
+            .split_whitespace()
+            .filter(|token| token.chars().count() >= 3)
+            .map(str::to_string)
+            .collect();
+        Some(QueryMatcher {
+            clean_q,
+            hash_token,
+            tokens,
+        })
     }
+
+    fn matches_lower(&self, text_lower: &str) -> bool {
+        if contains_boundary_token(text_lower, &self.clean_q, true) {
+            return true;
+        }
+        if let Some(hash_token) = &self.hash_token {
+            if contains_boundary_token(text_lower, hash_token, false) {
+                return true;
+            }
+        }
+        if self.tokens.len() == 2 {
+            return self
+                .tokens
+                .iter()
+                .all(|token| contains_boundary_token(text_lower, token, true));
+        }
+        if self.tokens.len() > 2 {
+            let matched = self
+                .tokens
+                .iter()
+                .filter(|token| contains_boundary_token(text_lower, token, true))
+                .count();
+            return matched >= 2.min(self.tokens.len());
+        }
+        false
+    }
+}
+
+fn build_query_matchers(queries: &[String]) -> Vec<QueryMatcher> {
     queries
         .iter()
-        .any(|query| matches_strict_query(caption, query))
+        .filter_map(|query| QueryMatcher::new(query))
+        .collect()
+}
+
+fn matches_any_query(caption: &str, matchers: &[QueryMatcher]) -> bool {
+    if caption.is_empty() || matchers.is_empty() {
+        return false;
+    }
+    let clean_text = caption.to_lowercase();
+    matchers
+        .iter()
+        .any(|matcher| matcher.matches_lower(&clean_text))
 }
 
 fn build_facet_urls(queries: &[String]) -> Vec<(String, String)> {
@@ -767,18 +822,20 @@ async fn package_search_threads(
         }
     }
     let clean = queries[0].clone();
+    let query_matchers = build_query_matchers(&queries);
     let facet_urls = build_facet_urls(&queries);
     let headers = default_headers(cookie);
 
     let mut collected: Vec<NormalizedPost> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut strict_match_count = 0usize;
-    let mut html_results: Vec<String> = Vec::new();
+    let mut init_html = String::new();
+    let mut init_end_cursor: Option<String> = None;
+    let mut init_has_next_page = false;
     let mut aborted = false;
 
-    for (url, _) in &facet_urls {
+    for (url_index, (url, _)) in facet_urls.iter().enumerate() {
         if aborted {
-            html_results.push(String::new());
             continue;
         }
         let Ok(timeout) = remaining_timeout(deadline, 20_000) else {
@@ -800,10 +857,14 @@ async fn package_search_threads(
             }
         };
         if !html.is_empty() {
-            let (items, _, _) = extract_initial_payload(&html);
+            let (items, end_cursor, has_next_page) = extract_initial_payload(&html);
+            if url_index == 0 {
+                init_end_cursor = end_cursor;
+                init_has_next_page = has_next_page;
+            }
             for item in items {
                 if seen.insert(item.id.clone()) {
-                    if matches_any_query(&item.caption, &queries) {
+                    if matches_any_query(&item.caption, &query_matchers) {
                         strict_match_count += 1;
                     }
                     collected.push(item);
@@ -819,12 +880,13 @@ async fn package_search_threads(
                 }
             }
         }
-        html_results.push(html);
+        if url_index == 0 {
+            init_html = html;
+        }
     }
 
     if collected.len() < limit {
         let init_url = facet_urls.first().map(|(url, _)| url.clone()).unwrap_or_default();
-        let init_html = html_results.first().cloned().unwrap_or_default();
         let lsd = extract_json_boundary(&init_html, "[\"LSD\",[],{\"token\":\"")
             .unwrap_or_else(|| "AVp_test_lsd".to_string());
         let fb_dtsg = extract_json_boundary(&init_html, "[\"DTSGInitialData\",[],{\"token\":\"")
@@ -834,8 +896,8 @@ async fn package_search_threads(
         let spin_r = extract_digits_marker(&init_html, "\"__spin_r\":")
             .unwrap_or_else(|| "1046277330".to_string());
         let spin_t = ((now_ms() / 1000.0).floor() as i64).to_string();
-        let (_, end_cursor, mut has_next_page) = extract_initial_payload(&init_html);
-        let mut current_cursor = end_cursor;
+        let mut has_next_page = init_has_next_page;
+        let mut current_cursor = init_end_cursor;
         let mut page = 1usize;
         let max_pages = ((limit.saturating_sub(collected.len()) as f64) / 20.0).ceil() as usize + 3;
         let mut request_headers = default_headers(cookie);
@@ -1014,29 +1076,29 @@ async fn package_search_threads(
         }
     }
 
-    let mut sorted = collected;
-    sorted.sort_by(|a, b| {
-        let a_match = matches_any_query(&a.caption, &queries);
-        let b_match = matches_any_query(&b.caption, &queries);
-        let by_match = b_match.cmp(&a_match);
+    let mut scored: Vec<(NormalizedPost, bool)> = collected
+        .into_iter()
+        .map(|post| {
+            let matched = matches_any_query(&post.caption, &query_matchers);
+            (post, matched)
+        })
+        .collect();
+    scored.sort_by(|(a, a_match), (b, b_match)| {
+        let by_match = b_match.cmp(a_match);
         then_engagement(
             by_match,
             (b.like_count + b.reply_count).cmp(&(a.like_count + a.reply_count)),
         )
     });
-    let final_filtered: Vec<NormalizedPost> = if strict {
-        sorted
-            .iter()
-            .filter(|item| matches_any_query(&item.caption, &queries))
-            .cloned()
+    let has_strict_matches = strict && scored.iter().any(|(_, matched)| *matched);
+    let source: Vec<NormalizedPost> = if has_strict_matches {
+        scored
+            .into_iter()
+            .filter(|(_, matched)| *matched)
+            .map(|(post, _)| post)
             .collect()
     } else {
-        sorted.clone()
-    };
-    let source = if !final_filtered.is_empty() {
-        final_filtered
-    } else {
-        sorted
+        scored.into_iter().map(|(post, _)| post).collect()
     };
     let results: Vec<Value> = source
         .iter()

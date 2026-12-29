@@ -1,4 +1,5 @@
 use futures_util::future::join_all;
+use memchr::{memchr, memchr2};
 use serde_json::{Map, Value};
 use worker::*;
 
@@ -506,24 +507,28 @@ fn walk_json<'a>(value: &'a Value, visit: &mut impl FnMut(&'a Map<String, Value>
 }
 
 fn ascii_find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() || from > haystack.len() {
+    if needle.is_empty() || from > haystack.len() || needle.len() > haystack.len() - from {
         return None;
     }
-    let mut i = from;
-    while i + needle.len() <= haystack.len() {
-        let mut matched = true;
-        for (j, n) in needle.iter().enumerate() {
-            let h = haystack[i + j];
-            let h_lower = h.to_ascii_lowercase();
-            if h_lower != *n {
-                matched = false;
-                break;
-            }
+    let first = needle[0];
+    let last_start = haystack.len() - needle.len();
+    let mut cursor = from;
+    while cursor <= last_start {
+        let slice = &haystack[cursor..=last_start];
+        let found = if first.is_ascii_alphabetic() {
+            memchr2(first.to_ascii_lowercase(), first.to_ascii_uppercase(), slice)
+        } else {
+            memchr(first, slice)
+        }?;
+        let pos = cursor + found;
+        if haystack[pos + 1..pos + needle.len()]
+            .iter()
+            .zip(&needle[1..])
+            .all(|(haystack_byte, needle_byte)| haystack_byte.eq_ignore_ascii_case(needle_byte))
+        {
+            return Some(pos);
         }
-        if matched {
-            return Some(i);
-        }
-        i += 1;
+        cursor = pos + 1;
     }
     None
 }
@@ -546,7 +551,7 @@ fn script_contents(html: &str) -> Vec<&str> {
             cursor = after;
             continue;
         }
-        let Some(open_end) = ascii_find(bytes, b">", after) else {
+        let Some(open_end) = memchr(b'>', &bytes[after..]).map(|offset| after + offset) else {
             break;
         };
         let content_start = open_end + 1;
@@ -563,51 +568,55 @@ fn script_contents(html: &str) -> Vec<&str> {
 
 fn balanced_json_candidates(content: &str) -> Vec<Value> {
     let mut found = Vec::new();
-    let chars: Vec<char> = content.chars().collect();
+    let bytes = content.as_bytes();
     let mut index = 0usize;
     let mut parsed = 0usize;
-    while index < chars.len() && parsed < 40 {
-        let rel = chars[index..].iter().position(|c| *c == '{' || *c == '[');
-        let Some(rel) = rel else {
+    let mut scan_budget = bytes.len().saturating_mul(4).max(4096);
+    while index < bytes.len() && parsed < 40 && scan_budget > 0 {
+        let Some(rel) = memchr2(b'{', b'[', &bytes[index..]) else {
             break;
         };
         let start = index + rel;
-        let open = chars[start];
-        let close = if open == '{' { '}' } else { ']' };
+        let open = bytes[start];
+        let close = if open == b'{' { b'}' } else { b']' };
         let mut depth = 0i64;
         let mut in_string = false;
         let mut escaped = false;
         let mut end: Option<usize> = None;
-        for (offset, ch) in chars[start..].iter().enumerate() {
-            let ch = *ch;
+        let mut cursor = start;
+        while cursor < bytes.len() {
+            if scan_budget == 0 {
+                return found;
+            }
+            scan_budget -= 1;
+            let ch = bytes[cursor];
             if in_string {
                 if escaped {
                     escaped = false;
-                } else if ch == '\\' {
+                } else if ch == b'\\' {
                     escaped = true;
-                } else if ch == '"' {
+                } else if ch == b'"' {
                     in_string = false;
                 }
+                cursor += 1;
                 continue;
             }
-            if ch == '"' {
+            if ch == b'"' {
                 in_string = true;
-                continue;
-            }
-            if ch == open {
+            } else if ch == open {
                 depth += 1;
             } else if ch == close {
                 depth -= 1;
                 if depth == 0 {
-                    end = Some(start + offset);
+                    end = Some(cursor);
                     break;
                 }
             }
+            cursor += 1;
         }
         if let Some(end) = end {
             if end > start {
-                let candidate: String = chars[start..=end].iter().collect();
-                if let Ok(value) = serde_json::from_str::<Value>(&candidate) {
+                if let Ok(value) = serde_json::from_str::<Value>(&content[start..=end]) {
                     found.push(value);
                     parsed += 1;
                 }
@@ -620,17 +629,34 @@ fn balanced_json_candidates(content: &str) -> Vec<Value> {
     found
 }
 
-pub fn extract_json_blobs_from_html(html: &str) -> Vec<Value> {
+fn extract_json_blobs_filtered(html: &str, markers: Option<&[&[u8]]>) -> Vec<Value> {
     let mut blobs = Vec::new();
     if html.is_empty() {
         return blobs;
     }
-    let limited: String = html.chars().take(MAX_HTML_SCAN_CHARS).collect();
+    let limited = if html.len() > MAX_HTML_SCAN_CHARS {
+        let mut end = MAX_HTML_SCAN_CHARS;
+        while end > 0 && !html.is_char_boundary(end) {
+            end -= 1;
+        }
+        &html[..end]
+    } else {
+        html
+    };
     let mut attempts = 0usize;
-    for raw in script_contents(&limited) {
+    for raw in script_contents(limited) {
         let content = raw.trim();
         if content.is_empty() {
             continue;
+        }
+        if let Some(markers) = markers {
+            let bytes = content.as_bytes();
+            if !markers
+                .iter()
+                .any(|marker| memchr::memmem::find(bytes, marker).is_some())
+            {
+                continue;
+            }
         }
         if content.starts_with('{') || content.starts_with('[') {
             if let Ok(value) = serde_json::from_str::<Value>(content) {
@@ -647,29 +673,31 @@ pub fn extract_json_blobs_from_html(html: &str) -> Vec<Value> {
     blobs
 }
 
-pub fn detect_home_feed_auth_or_challenge(html: &str) -> bool {
-    let lower = html.to_lowercase();
-    if lower.contains("checkpoint_title")
-        || lower.contains("checkpoint/block")
-        || has_keyed_marker(&lower, "\"checkpoint\"")
-    {
-        return true;
-    }
-    if has_keyed_marker(&lower, "\"captcha\"")
-        || lower.contains("captcha_required")
-        || lower.contains("challenge_required")
-        || lower.contains("challenge_submit")
-    {
-        return true;
-    }
-    lower.contains("loginandsignuppage")
-        || lower.contains("\"login_form\"")
-        || lower.contains("name=\"password\"")
+pub fn extract_json_blobs_from_html(html: &str) -> Vec<Value> {
+    extract_json_blobs_filtered(html, None)
 }
 
-fn has_keyed_marker(lower: &str, marker: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let needle = marker.as_bytes();
+pub fn detect_home_feed_auth_or_challenge(html: &str) -> bool {
+    let bytes = html.as_bytes();
+    if ascii_find(bytes, b"checkpoint_title", 0).is_some()
+        || ascii_find(bytes, b"checkpoint/block", 0).is_some()
+        || has_keyed_marker(bytes, b"\"checkpoint\"")
+    {
+        return true;
+    }
+    if has_keyed_marker(bytes, b"\"captcha\"")
+        || ascii_find(bytes, b"captcha_required", 0).is_some()
+        || ascii_find(bytes, b"challenge_required", 0).is_some()
+        || ascii_find(bytes, b"challenge_submit", 0).is_some()
+    {
+        return true;
+    }
+    ascii_find(bytes, b"loginandsignuppage", 0).is_some()
+        || ascii_find(bytes, b"\"login_form\"", 0).is_some()
+        || ascii_find(bytes, b"name=\"password\"", 0).is_some()
+}
+
+fn has_keyed_marker(bytes: &[u8], needle: &[u8]) -> bool {
     let mut cursor = 0usize;
     while let Some(pos) = ascii_find(bytes, needle, cursor) {
         let mut after = pos + needle.len();
@@ -693,7 +721,20 @@ pub fn normalize_home_feed_html(
     let mut seen = std::collections::HashSet::new();
     let mut inspected = 0usize;
 
-    for blob in extract_json_blobs_from_html(html) {
+    const HOME_FEED_MARKERS: [&[u8]; 11] = [
+        b"thread_items",
+        b"caption",
+        b"caption_text",
+        b"taken_at",
+        b"text_post_app_info",
+        b"username",
+        b"author_username",
+        b"author_identifier",
+        b"externalPostId",
+        b"post_id",
+        b"message",
+    ];
+    for blob in extract_json_blobs_filtered(html, Some(&HOME_FEED_MARKERS)) {
         walk_json(&blob, &mut |row| {
             inspected += 1;
             if let Some(post) = normalize_threads_web_post(row, retrieved_at) {
@@ -992,14 +1033,13 @@ pub fn normalize_community_search_html(
     let mut seen = std::collections::HashSet::new();
     let mut node_count = 0usize;
 
-    for blob in extract_json_blobs_from_html(html) {
+    const COMMUNITY_MARKERS: [&[u8]; 1] = [b"searchResults"];
+    for blob in extract_json_blobs_filtered(html, Some(&COMMUNITY_MARKERS)) {
         for search_results in collect_search_results_nodes(&blob) {
             node_count += 1;
-            let edges = search_results
-                .get("edges")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let Some(edges) = search_results.get("edges").and_then(Value::as_array) else {
+                continue;
+            };
             for edge in edges {
                 let Some(edge) = edge.as_object() else {
                     continue;
@@ -1010,11 +1050,9 @@ pub fn normalize_community_search_html(
                 let Some(thread) = node.get("thread").and_then(Value::as_object) else {
                     continue;
                 };
-                let items = thread
-                    .get("thread_items")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let Some(items) = thread.get("thread_items").and_then(Value::as_array) else {
+                    continue;
+                };
                 for item in items {
                     let Some(item) = item.as_object() else {
                         continue;

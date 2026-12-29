@@ -551,6 +551,7 @@ dependencies = [
  "hex",
  "hmac",
  "js-sys",
+ "memchr",
  "regex",
  "serde",
  "serde_json",
