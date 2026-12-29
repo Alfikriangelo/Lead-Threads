@@ -1466,7 +1466,10 @@ async fn search_one_keyword(
     }
     if let Some(to) = date_to {
         if let Some(value) = to_unix_seconds(to, true) {
-            params.push(("until".to_string(), value.to_string()));
+            // Meta rejects `until` timestamps later than its current clock,
+            // which happens when the range ends today (WIB end of day is future).
+            let now_seconds = (now_ms() / 1000.0).floor() as i64;
+            params.push(("until".to_string(), value.min(now_seconds).to_string()));
         }
     }
     let param_refs: Vec<(&str, &str)> = params

@@ -417,7 +417,11 @@ async function searchOneKeyword(
     params.set("since", String(toUnixSeconds(input.dateFrom, false)));
   }
   if (input.dateTo) {
-    params.set("until", String(toUnixSeconds(input.dateTo, true)));
+    // Meta rejects `until` timestamps later than its current clock, which
+    // happens when the range ends today (end of day in WIB is still future).
+    const endOfDay = toUnixSeconds(input.dateTo, true);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    params.set("until", String(Math.min(endOfDay, nowSeconds)));
   }
 
   const remainingMs =
