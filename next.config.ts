@@ -10,6 +10,11 @@ const securityHeaders = [
   },
 ];
 
+const workerApiOrigin = process.env.WORKER_API_ORIGIN?.trim().replace(/\/+$/, "");
+const useWorkerApi =
+  Boolean(workerApiOrigin) &&
+  process.env.APP_MODE?.trim().toLowerCase() !== "demo";
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The ckelepel connector loads its optional package at runtime through
@@ -22,6 +27,19 @@ const nextConfig: NextConfig = {
       "./node_modules/undici/**/*",
       "./node_modules/commander/**/*",
     ],
+  },
+  async rewrites() {
+    if (!useWorkerApi || !workerApiOrigin) return [];
+    return {
+      beforeFiles: [
+        {
+          source: "/api/:path*",
+          destination: `${workerApiOrigin}/api/:path*`,
+        },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
   },
   async redirects() {
     return [

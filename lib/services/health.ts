@@ -4,6 +4,7 @@ import {
   getThreadsConfig,
   isMetaThreadsApiEnabled,
   isThreadsConfigured,
+  isWorkerMode,
 } from "@/lib/env";
 import { decryptSecret } from "@/lib/crypto";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
@@ -13,6 +14,7 @@ import {
 } from "@/lib/ai/key-health";
 import type { AutomationMetadata } from "@/lib/domain";
 import { getStore, type DataStore } from "@/lib/store";
+import { workerData } from "@/lib/worker";
 
 export type HealthStatus = "ok" | "warning" | "error";
 
@@ -69,6 +71,12 @@ export async function getWorkspaceHealthForUser(
   userId: string,
   options: { store?: DataStore; now?: () => Date } = {},
 ): Promise<WorkspaceHealthReport> {
+  if (isWorkerMode()) {
+    const data = await workerData<{ health: WorkspaceHealthReport }>(
+      "/api/workspace-health",
+    );
+    return data.health;
+  }
   const store = options.store ?? (await getStore());
   const now = options.now?.() ?? new Date();
   const nowMs = now.getTime();

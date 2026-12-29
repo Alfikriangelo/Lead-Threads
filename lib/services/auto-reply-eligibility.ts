@@ -10,7 +10,9 @@ import {
   type SearchResultItem,
   type SearchSchedule,
 } from "@/lib/domain";
+import { isWorkerMode } from "@/lib/env";
 import { getStore, type DataStore } from "@/lib/store";
+import { workerData } from "@/lib/worker";
 import {
   historyMatchesScheduleScope,
   isInScheduleFreshnessWindow,
@@ -294,6 +296,12 @@ export async function getLeadAutoReplyEligibility(
   leadId: string,
   options: { store?: DataStore; now?: () => Date } = {},
 ): Promise<LeadAutoReplyEligibility> {
+  if (isWorkerMode()) {
+    const data = await workerData<{ eligibility: LeadAutoReplyEligibility }>(
+      `/api/leads/${encodeURIComponent(leadId)}/auto-reply-eligibility`,
+    );
+    return data.eligibility;
+  }
   return (await evaluateLeadAutoReplyEligibility(userId, leadId, options))
     .eligibility;
 }
@@ -320,6 +328,12 @@ export async function retryAutomatedReplyForLead(
     trigger?: "manual" | "hourly";
   } = {},
 ): Promise<RetryAutoReplyResult> {
+  if (isWorkerMode()) {
+    return workerData<RetryAutoReplyResult>(
+      `/api/leads/${encodeURIComponent(leadId)}/auto-reply`,
+      { method: "POST" },
+    );
+  }
   const store = options.store ?? (await getStore());
   const now = options.now ?? (() => new Date());
   const evaluation = await evaluateLeadAutoReplyEligibility(userId, leadId, {

@@ -1,0 +1,1548 @@
+//! Scheduled search automation, analysis queue worker, and run summaries.
+//! Mirrors `lib/services/scheduler.ts`.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use worker::{D1Database, Env};
+
+use crate::analysis_queue::{
+    self, ProcessSearchAnalysisOptions, ScheduledAutomationOptions,
+};
+use crate::api::{date_iso_from_ms, now_ms, ApiError, ApiResult};
+use crate::automation_job_recovery;
+use crate::automation_jobs;
+use crate::automation_reply::{
+    self, history_matches_schedule_scope, is_in_schedule_freshness_window,
+    is_sendable_lead_status, load_scheduled_automation_send_state, matches_schedule_goal_strictly,
+    record_automation_outcome, send_automated_reply_for_scheduled_item, AutomationSendStateRef,
+    AUTO_REPLY_MIN_SCORE,
+};
+use crate::automation_run_reconcile::{
+    reconcile_pending_schedule_runs_for_user, reconcile_schedule_runs_for_history,
+};
+use crate::automation_run_status::{
+    estimate_analysis_backlog_eta_ms, format_backlog_eta, summarize_analysis_progress,
+    AnalysisProgressSnapshot, PENDING_ANALYSIS_NOTES,
+};
+use crate::db;
+use crate::domain;
+use crate::models::{SearchHistoryRecord, SearchResultItem, SearchSchedule, SearchScheduleRun};
+use crate::observability::{
+    raise_alert_safe, record_event_safe, resolve_alert_safe, safe_error_from_api, AlertInput,
+};
+use crate::search_date_range;
+
+/// Stay safely inside the route's 60 second max duration.
+pub const DEFAULT_SCHEDULE_RUN_BUDGET_MS: f64 = 48_000.0;
+/// Background analysis drain budget; leaves headroom under the 60s route limit.
+pub const DEFAULT_QUEUE_DRAIN_BUDGET_MS: f64 = 45_000.0;
+const MIN_SEARCH_START_BUDGET_MS: f64 = 20_000.0;
+/// Time kept after analysis so generated replies can be drafted and published.
+const REPLY_RESERVE_MS: f64 = 18_000.0;
+/// Discovery stops early enough to save leads and send pending replies.
+const SEARCH_REPLY_RESERVE_MS: f64 = 15_000.0;
+/// Minimum time kept for the reply pass after saving leads.
+const MIN_REPLY_SEND_BUDGET_MS: f64 = 10_000.0;
+/// Do not claim an analysis item with less time than this left.
+const MIN_ANALYSIS_ITEM_BUDGET_MS: f64 = 10_000.0;
+/// Discovery leaves at least one analysis slot before the next background handoff.
+const SEARCH_ANALYSIS_RESERVE_MS: f64 = MIN_ANALYSIS_ITEM_BUDGET_MS;
+const RECENT_SCHEDULED_HISTORY_LIMIT: i64 = 100;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRunResult {
+    pub user_id: String,
+    pub status: String,
+    pub fetched_count: i64,
+    pub leads_saved_count: i64,
+    pub replied_count: i64,
+    pub analysis_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledSearchSummary {
+    pub schedules_checked: i64,
+    pub schedules_succeeded: i64,
+    pub schedules_partial: i64,
+    pub schedules_failed: i64,
+    pub total_fetched: i64,
+    pub total_replied: i64,
+    pub results: Vec<ScheduleRunResult>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledQueueHistoryResult {
+    pub user_id: String,
+    pub history_id: String,
+    pub processed: i64,
+    pub remaining: i64,
+    pub done: bool,
+    pub replied: i64,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledQueueSummary {
+    pub schedules_checked: i64,
+    pub histories_processed: i64,
+    pub total_processed: i64,
+    pub total_pending: i64,
+    pub total_replied: i64,
+    pub results: Vec<ScheduledQueueHistoryResult>,
+}
+
+struct RunProgress {
+    fetched_count: i64,
+    leads_saved_count: i64,
+    replied_count: i64,
+    analysis_pending: bool,
+    search_history_id: Option<String>,
+}
+
+impl Default for RunProgress {
+    fn default() -> Self {
+        Self {
+            fetched_count: 0,
+            leads_saved_count: 0,
+            replied_count: 0,
+            analysis_pending: false,
+            search_history_id: None,
+        }
+    }
+}
+
+fn string_list(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn join_errors(errors: &[String]) -> Option<String> {
+    let mut unique: Vec<String> = Vec::new();
+    for error in errors {
+        let trimmed = error.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !unique.iter().any(|item| item == trimmed) {
+            unique.push(trimmed.to_string());
+        }
+    }
+    if unique.is_empty() {
+        return None;
+    }
+    let joined = unique.join(" ");
+    let truncated: String = joined.chars().take(320).collect();
+    Some(truncated)
+}
+
+fn normalize_schedule_for_run(env: &Env, schedule: &SearchSchedule) -> SearchSchedule {
+    let mut normalized = schedule.clone();
+    normalized.keywords = json!(domain::normalize_keywords(&string_list(&schedule.keywords)));
+    normalized.community_ids = json!(domain::normalize_threads_community_ids(&string_list(
+        &schedule.community_ids
+    )));
+    if !domain::is_one_of(&normalized.language, &domain::SEARCH_POST_LANGUAGES) {
+        normalized.language = "all".to_string();
+    }
+    if let Some(source) = domain::normalize_search_source(&normalized.source) {
+        normalized.source = source.to_string();
+    }
+    let max_results = domain::search_max_results(env);
+    let limit = if normalized.limit < 1 {
+        1
+    } else {
+        normalized.limit.min(max_results)
+    };
+    normalized.limit = limit;
+    if !(1..=20).contains(&normalized.max_replies_per_run) {
+        normalized.max_replies_per_run = normalized.max_replies_per_run.clamp(1, 20);
+    }
+    normalized
+}
+
+fn is_active_history(history: &SearchHistoryRecord) -> bool {
+    history.completed_at.is_none() || history.status == "queued" || history.status == "running"
+}
+
+fn is_analysis_deferral_note(message: &str) -> bool {
+    PENDING_ANALYSIS_NOTES
+        .iter()
+        .any(|note| message.contains(note))
+}
+
+async fn save_schedule_run(
+    db: &D1Database,
+    trigger: &str,
+    schedule: &SearchSchedule,
+    status: &str,
+    started_at: f64,
+    finished_at: f64,
+    fetched_count: i64,
+    leads_saved_count: i64,
+    replied_count: i64,
+    analysis_pending: bool,
+    search_history_id: Option<&str>,
+    error_message: Option<&str>,
+) {
+    let run = SearchScheduleRun {
+        id: crate::api::new_id(),
+        user_id: schedule.user_id.clone(),
+        trigger: trigger.to_string(),
+        status: status.to_string(),
+        goal: schedule.goal.clone(),
+        keywords: schedule.keywords.clone(),
+        source: schedule.source.clone(),
+        auto_reply: schedule.auto_reply,
+        started_at: date_iso_from_ms(started_at),
+        finished_at: date_iso_from_ms(finished_at),
+        fetched_count,
+        leads_saved_count,
+        replied_count,
+        analysis_pending,
+        search_history_id: search_history_id.map(str::to_string),
+        error_message: error_message.map(str::to_string),
+    };
+    let _ = db::create_search_schedule_run(db, &run).await;
+}
+
+async fn alert_for_queue_health(
+    db: &D1Database,
+    user_id: &str,
+    now_value: f64,
+) {
+    let Ok(jobs) = db::list_automation_jobs(db, user_id, 200).await else {
+        return;
+    };
+    let dead_letter = jobs
+        .iter()
+        .filter(|job| job.status == "dead_letter")
+        .count() as i64;
+    let stale_pending = jobs
+        .iter()
+        .filter(|job| {
+            (job.status == "pending" || job.status == "running")
+                && automation_jobs::is_orphaned_automation_job(job, now_value, None)
+        })
+        .count() as i64;
+    if dead_letter > 0 {
+        let message = format!(
+            "{dead_letter} automation {} dead-lettered. Retry them from the Automation page after fixing the cause.",
+            if dead_letter == 1 {
+                "job is"
+            } else {
+                "jobs are"
+            }
+        );
+        let metadata = json!({ "count": dead_letter });
+        raise_alert_safe(
+            db,
+            user_id,
+            AlertInput {
+                alert_key: "automation_jobs_dead_letter",
+                severity: "warning",
+                title: "Automation jobs need a retry",
+                message: &message,
+                metadata: Some(&metadata),
+            },
+        )
+        .await;
+    } else {
+        resolve_alert_safe(db, user_id, "automation_jobs_dead_letter").await;
+    }
+    if stale_pending > 0 {
+        let message = format!(
+            "{stale_pending} automation {} stuck pending or past its lease for more than 5 minutes.",
+            if stale_pending == 1 {
+                "job has been"
+            } else {
+                "jobs have been"
+            }
+        );
+        let metadata = json!({ "count": stale_pending });
+        raise_alert_safe(
+            db,
+            user_id,
+            AlertInput {
+                alert_key: "automation_jobs_stale_pending",
+                severity: "warning",
+                title: "Automation jobs are stuck",
+                message: &message,
+                metadata: Some(&metadata),
+            },
+        )
+        .await;
+    } else {
+        resolve_alert_safe(db, user_id, "automation_jobs_stale_pending").await;
+    }
+}
+
+async fn list_scheduled_histories(
+    db: &D1Database,
+    user_id: &str,
+) -> ApiResult<Vec<SearchHistoryRecord>> {
+    let history = db::list_search_history(db, user_id, RECENT_SCHEDULED_HISTORY_LIMIT, 0).await?;
+    Ok(history
+        .into_iter()
+        .filter(|item| item.parameters.get("schedule") == Some(&Value::Bool(true)))
+        .collect())
+}
+
+struct DrainResult {
+    done: bool,
+    #[allow(dead_code)]
+    processed: i64,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn drain_history_analysis(
+    env: &Env,
+    db: &D1Database,
+    user_id: &str,
+    history_id: &str,
+    deadline_ms: f64,
+    automation_deadline_ms: f64,
+    trigger: &str,
+    automation_state: &AutomationSendStateRef,
+) -> ApiResult<DrainResult> {
+    let mut processed = 0i64;
+    let mut done = false;
+    loop {
+        let remaining = deadline_ms - now_ms();
+        if remaining <= 0.0 {
+            break;
+        }
+        let options = ProcessSearchAnalysisOptions {
+            budget_ms: Some(remaining),
+            min_item_budget_ms: Some(MIN_ANALYSIS_ITEM_BUDGET_MS),
+            lease_ms: Some(120_000.0),
+            concurrency: None,
+            now_ms: None,
+            automation: Some(ScheduledAutomationOptions {
+                trigger: trigger.to_string(),
+                allow_disabled_schedule: true,
+                deadline_at: Some(automation_deadline_ms),
+                state: Some(automation_state.clone()),
+            }),
+        };
+        let batch =
+            analysis_queue::process_search_analysis_batch(env, db, user_id, history_id, &options)
+                .await?;
+        let Some(batch) = batch else {
+            done = true;
+            break;
+        };
+        processed += batch.processed;
+        if batch.done {
+            done = true;
+            break;
+        }
+        if batch.deferred || batch.processed == 0 {
+            break;
+        }
+    }
+    if !done {
+        done = match db::get_search_history(db, user_id, history_id).await? {
+            Some(refreshed) => !is_active_history(&refreshed),
+            None => true,
+        };
+    }
+    Ok(DrainResult { done, processed })
+}
+
+fn build_schedule_search_input(
+    env: &Env,
+    schedule: &SearchSchedule,
+    now_value: f64,
+    community_ids: &[String],
+) -> ApiResult<crate::routes::search::SearchInput> {
+    let (date_from, date_to) = search_date_range::get_quick_search_date_range("1w", now_value);
+    let max_results = domain::search_max_results(env);
+    let mut body = Map::new();
+    if !schedule.goal.is_empty() {
+        body.insert("goal".to_string(), json!(schedule.goal));
+    }
+    body.insert("keywords".to_string(), schedule.keywords.clone());
+    body.insert("source".to_string(), json!(schedule.source));
+    body.insert(
+        "limit".to_string(),
+        json!(schedule.limit.min(max_results)),
+    );
+    body.insert("language".to_string(), json!(schedule.language));
+    body.insert("dateFrom".to_string(), json!(date_from));
+    body.insert("dateTo".to_string(), json!(date_to));
+    body.insert("analyze".to_string(), json!(true));
+    if !community_ids.is_empty() {
+        body.insert("communityIds".to_string(), json!(community_ids));
+    }
+    crate::routes::search::parse_search_body(&Value::Object(body), &[], env)
+}
+
+async fn resolve_schedule_community_ids(
+    env: &Env,
+    schedule: &SearchSchedule,
+    user_id: &str,
+) -> Vec<String> {
+    let explicit = string_list(&schedule.community_ids);
+    if !explicit.is_empty() {
+        return explicit;
+    }
+    if schedule.source != "ckelepel_threads" {
+        return Vec::new();
+    }
+    match crate::auth::find_user_by_id(env, user_id).await {
+        Ok(Some(user))
+            if user.email.trim().to_lowercase()
+                == domain::DEFAULT_OWNER_EMAIL.to_lowercase() =>
+        {
+            domain::default_threads_community_ids()
+        }
+        _ => Vec::new(),
+    }
+}
+
+struct EnsureLeadsResult {
+    new_leads: i64,
+    errors: Vec<String>,
+    incomplete: bool,
+}
+
+async fn ensure_relevant_leads(
+    db: &D1Database,
+    user_id: &str,
+    histories: &[SearchHistoryRecord],
+    deadline_ms: f64,
+) -> EnsureLeadsResult {
+    let mut new_leads = 0i64;
+    let mut errors: Vec<String> = Vec::new();
+    let mut incomplete = false;
+    let mut known_lead_post_ids: HashSet<String> = HashSet::new();
+    match db::list_leads(db, user_id).await {
+        Ok(leads) => {
+            for lead in leads {
+                known_lead_post_ids.insert(lead.lead.post_id.clone());
+            }
+        }
+        Err(error) => {
+            errors.push(safe_error_from_api(
+                &error,
+                "Could not load existing leads for the schedule.",
+            ));
+        }
+    }
+    'outer: for history in histories {
+        if now_ms() >= deadline_ms {
+            incomplete = true;
+            break;
+        }
+        let items = match db::get_search_history_results(db, user_id, &history.id).await {
+            Ok(items) => items,
+            Err(error) => {
+                errors.push(safe_error_from_api(
+                    &error,
+                    "Could not load scheduled search results.",
+                ));
+                continue;
+            }
+        };
+        for item in items {
+            if now_ms() >= deadline_ms {
+                incomplete = true;
+                break 'outer;
+            }
+            if !is_in_schedule_freshness_window(item.post.published_at.as_deref(), now_ms()) {
+                continue;
+            }
+            let Some(analysis) = item.analysis.as_ref() else {
+                continue;
+            };
+            if !analysis.is_relevant {
+                continue;
+            }
+            if crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some() {
+                continue;
+            }
+            if !matches_schedule_goal_strictly(history, &item) {
+                continue;
+            }
+            if known_lead_post_ids.contains(&item.post.id) {
+                continue;
+            }
+            match crate::lead_service::save_lead_for_user(
+                db,
+                user_id,
+                &item.post.id,
+                Some(analysis.id.as_str()),
+            )
+            .await
+            {
+                Ok(_) => {
+                    known_lead_post_ids.insert(item.post.id.clone());
+                    new_leads += 1;
+                }
+                Err(error) => {
+                    errors.push(safe_error_from_api(&error, "Could not save a scheduled lead."));
+                }
+            }
+        }
+    }
+    EnsureLeadsResult {
+        new_leads,
+        errors,
+        incomplete,
+    }
+}
+
+struct PendingReplyScope {
+    histories: Vec<SearchHistoryRecord>,
+    post_ids: HashSet<String>,
+}
+
+async fn find_pending_automation_reply_scope(
+    db: &D1Database,
+    schedule: &SearchSchedule,
+    histories: &[SearchHistoryRecord],
+    now_value: f64,
+) -> ApiResult<PendingReplyScope> {
+    if histories.is_empty() {
+        return Ok(PendingReplyScope {
+            histories: Vec::new(),
+            post_ids: HashSet::new(),
+        });
+    }
+    let leads = db::list_leads(db, &schedule.user_id).await?;
+    let lead_by_post: HashMap<String, crate::models::LeadListItem> = leads
+        .iter()
+        .map(|lead| (lead.lead.post_id.clone(), lead.clone()))
+        .collect();
+    let mut candidate_post_ids: Vec<String> = Vec::new();
+    for lead in &leads {
+        if !is_sendable_lead_status(&lead.lead.status) {
+            continue;
+        }
+        if !lead.analysis.is_relevant {
+            continue;
+        }
+        if lead.analysis.score < AUTO_REPLY_MIN_SCORE {
+            continue;
+        }
+        if !is_in_schedule_freshness_window(lead.post.published_at.as_deref(), now_value) {
+            continue;
+        }
+        if crate::heuristic::detect_non_buyer_guard(&lead.post.content).is_some() {
+            continue;
+        }
+        if !crate::threads::is_threads_reply_target(&lead.post.source, &lead.post.external_post_id)
+        {
+            continue;
+        }
+        candidate_post_ids.push(lead.lead.post_id.clone());
+    }
+    if candidate_post_ids.is_empty() {
+        return Ok(PendingReplyScope {
+            histories: Vec::new(),
+            post_ids: HashSet::new(),
+        });
+    }
+    let history_ids: Vec<String> = histories.iter().map(|history| history.id.clone()).collect();
+    let links = db::find_search_result_history_links(
+        db,
+        &schedule.user_id,
+        &history_ids,
+        &candidate_post_ids,
+    )
+    .await?;
+    let history_by_id: HashMap<String, SearchHistoryRecord> = histories
+        .iter()
+        .map(|history| (history.id.clone(), history.clone()))
+        .collect();
+    let mut post_ids: HashSet<String> = HashSet::new();
+    let mut matched_history_ids: HashSet<String> = HashSet::new();
+    for link in links {
+        let Some(history) = history_by_id.get(&link.history_id) else {
+            continue;
+        };
+        let Some(lead) = lead_by_post.get(&link.post_id) else {
+            continue;
+        };
+        let item = SearchResultItem {
+            post: lead.post.clone(),
+            analysis: Some(lead.analysis.clone()),
+            analysis_error: None,
+            analysis_error_code: None,
+            analysis_status: "completed".to_string(),
+            analysis_attempts: 0,
+            analysis_deferred: false,
+            analysis_lease_expires_at: None,
+            lead_id: Some(lead.lead.id.clone()),
+        };
+        if !matches_schedule_goal_strictly(history, &item) {
+            continue;
+        }
+        post_ids.insert(link.post_id);
+        matched_history_ids.insert(link.history_id);
+    }
+    Ok(PendingReplyScope {
+        histories: histories
+            .iter()
+            .filter(|history| matched_history_ids.contains(&history.id))
+            .cloned()
+            .collect(),
+        post_ids,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_scheduled_replies(
+    env: &Env,
+    db: &D1Database,
+    schedule: &SearchSchedule,
+    trigger: &str,
+    histories: &[SearchHistoryRecord],
+    deadline_ms: f64,
+    state: &AutomationSendStateRef,
+    candidate_post_ids: Option<&HashSet<String>>,
+) -> ApiResult<Vec<String>> {
+    if !schedule.auto_reply {
+        return Ok(Vec::new());
+    }
+    if !crate::threads::is_threads_configured(env) {
+        return Ok(vec![
+            "Auto-send is enabled, but sending replies is currently unavailable, so replies were not sent."
+                .to_string(),
+        ]);
+    }
+    let mut remaining_candidates = candidate_post_ids.cloned();
+    if remaining_candidates
+        .as_ref()
+        .map(|set| set.is_empty())
+        .unwrap_or(false)
+    {
+        return Ok(Vec::new());
+    }
+
+    'outer: for history in histories {
+        let (replied, max_replies, halted) = {
+            let guard = state.borrow();
+            (guard.replied, guard.max_replies, guard.halted)
+        };
+        if replied >= max_replies || halted {
+            break;
+        }
+        if remaining_candidates
+            .as_ref()
+            .map(|set| set.is_empty())
+            .unwrap_or(false)
+        {
+            break;
+        }
+        if now_ms() >= deadline_ms {
+            state.borrow_mut().incomplete = true;
+            break;
+        }
+        let items = match db::get_search_history_results(db, &schedule.user_id, &history.id).await {
+            Ok(items) => items,
+            Err(error) => {
+                state.borrow_mut().errors.push(safe_error_from_api(
+                    &error,
+                    "Could not load scheduled search results.",
+                ));
+                continue;
+            }
+        };
+        for item in items {
+            let (replied, max_replies, halted) = {
+                let guard = state.borrow();
+                (guard.replied, guard.max_replies, guard.halted)
+            };
+            if replied >= max_replies {
+                break 'outer;
+            }
+            if halted {
+                break 'outer;
+            }
+            if remaining_candidates
+                .as_ref()
+                .map(|set| set.is_empty())
+                .unwrap_or(false)
+            {
+                break 'outer;
+            }
+            if now_ms() >= deadline_ms {
+                state.borrow_mut().incomplete = true;
+                break 'outer;
+            }
+            if let Some(candidates) = &remaining_candidates {
+                if !candidates.contains(&item.post.id) {
+                    continue;
+                }
+            }
+            if item.analysis_status == "running" || item.analysis_status == "pending" {
+                continue;
+            }
+            if !is_in_schedule_freshness_window(item.post.published_at.as_deref(), now_ms()) {
+                continue;
+            }
+            let Some(analysis) = item.analysis.as_ref() else {
+                continue;
+            };
+            if !analysis.is_relevant {
+                continue;
+            }
+            if crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some() {
+                continue;
+            }
+            if !matches_schedule_goal_strictly(history, &item) {
+                continue;
+            }
+            if analysis.score < AUTO_REPLY_MIN_SCORE {
+                continue;
+            }
+            let outcome = send_automated_reply_for_scheduled_item(
+                env,
+                db,
+                &schedule.user_id,
+                history,
+                &item,
+                schedule,
+                trigger,
+                true,
+                deadline_ms,
+            )
+            .await?;
+            record_automation_outcome(state, &outcome);
+            let kind = outcome.kind();
+            if let Some(candidates) = remaining_candidates.as_mut() {
+                if kind != "incomplete" && kind != "global_error" {
+                    candidates.remove(&item.post.id);
+                }
+            }
+            if kind == "incomplete" || kind == "global_error" {
+                break 'outer;
+            }
+        }
+    }
+    Ok(Vec::new())
+}
+
+async fn finish_discovery_job(
+    db: &D1Database,
+    user_id: &str,
+    job_id: Option<&str>,
+    error_message: Option<&str>,
+) {
+    let Some(job_id) = job_id else {
+        return;
+    };
+    if let Some(message) = error_message {
+        let _ = db::fail_automation_job(
+            db,
+            user_id,
+            job_id,
+            db::FailAutomationJobInput {
+                error: message,
+                retry_delay_ms: None,
+                now_iso: None,
+                dead_letter: None,
+            },
+        )
+        .await;
+    } else {
+        let _ = db::complete_automation_job(db, user_id, job_id).await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_one_schedule_inner(
+    env: &Env,
+    db: &D1Database,
+    schedule: &SearchSchedule,
+    trigger: &str,
+    started_at: f64,
+    deadline_ms: f64,
+    analysis_deadline_ms: f64,
+    state: &AutomationSendStateRef,
+    progress: &mut RunProgress,
+    discovery_job_id: Option<&str>,
+) -> ApiResult<ScheduleRunResult> {
+    let user_id = schedule.user_id.as_str();
+    let effective_community_ids = resolve_schedule_community_ids(env, schedule, user_id).await;
+
+    let _ = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
+        env,
+        db,
+        user_id,
+        now_ms(),
+        analysis_deadline_ms,
+        Some(trigger),
+        Some(state),
+    )
+    .await;
+
+    let mut histories = list_scheduled_histories(db, user_id).await?;
+    let active = histories
+        .iter()
+        .find(|history| is_active_history(history))
+        .cloned();
+    if let Some(active) = active {
+        progress.search_history_id = Some(active.id.clone());
+        let drained = drain_history_analysis(
+            env,
+            db,
+            user_id,
+            &active.id,
+            analysis_deadline_ms,
+            deadline_ms,
+            trigger,
+            state,
+        )
+        .await?;
+        if !drained.done {
+            progress.analysis_pending = true;
+        }
+    }
+
+    let mut queued_new_history_id: Option<String> = None;
+    let search_deadline_ms = if schedule.auto_reply {
+        deadline_ms - SEARCH_REPLY_RESERVE_MS
+    } else {
+        deadline_ms
+    }
+    .min(analysis_deadline_ms - SEARCH_ANALYSIS_RESERVE_MS);
+    if now_ms() < deadline_ms - MIN_SEARCH_START_BUDGET_MS && now_ms() < search_deadline_ms {
+        let search_start = now_ms();
+        let rotation_seed = (search_start / 3_600_000.0).floor() as i64;
+        let search_deadline_at = now_ms() + (search_deadline_ms - search_start).max(0.0);
+        let input =
+            build_schedule_search_input(env, schedule, search_start, &effective_community_ids)?;
+        let outcome = crate::routes::search::run_search_for_scheduler(
+            env,
+            user_id,
+            &input,
+            true,
+            Some(rotation_seed),
+            Some(search_deadline_at),
+        )
+        .await?;
+        progress.fetched_count = outcome.items.len() as i64;
+        progress.search_history_id = Some(outcome.history.id.clone());
+        if outcome.status == "queued" || outcome.status == "running" {
+            queued_new_history_id = Some(outcome.history.id.clone());
+        }
+    }
+
+    histories = list_scheduled_histories(db, user_id).await?;
+    let scoped_histories: Vec<SearchHistoryRecord> = histories
+        .into_iter()
+        .filter(|history| history_matches_schedule_scope(schedule, history))
+        .collect();
+    let lead_deadline_ms = if schedule.auto_reply {
+        deadline_ms - MIN_REPLY_SEND_BUDGET_MS
+    } else {
+        deadline_ms
+    };
+    let lead_result = ensure_relevant_leads(db, user_id, &scoped_histories, lead_deadline_ms).await;
+    let mut errors: Vec<String> = Vec::new();
+    errors.extend(lead_result.errors.clone());
+    if lead_result.incomplete {
+        errors.push(
+            "Some leads will be saved automatically as analysis continues.".to_string(),
+        );
+    }
+
+    let reply_blocked_reasons = send_scheduled_replies(
+        env,
+        db,
+        schedule,
+        trigger,
+        &scoped_histories,
+        deadline_ms,
+        state,
+        None,
+    )
+    .await?;
+
+    if let Some(history_id) = queued_new_history_id {
+        if now_ms() < analysis_deadline_ms {
+            let drained = drain_history_analysis(
+                env,
+                db,
+                user_id,
+                &history_id,
+                analysis_deadline_ms,
+                deadline_ms,
+                trigger,
+                state,
+            )
+            .await?;
+            if !drained.done {
+                progress.analysis_pending = true;
+            }
+        } else {
+            progress.analysis_pending = true;
+        }
+    }
+
+    let (state_replied, state_leads_saved, state_errors, state_incomplete, state_blocked) = {
+        let guard = state.borrow();
+        (
+            guard.replied,
+            guard.leads_saved,
+            guard.errors.clone(),
+            guard.incomplete,
+            guard.blocked_reasons.clone(),
+        )
+    };
+    progress.leads_saved_count = state_leads_saved + lead_result.new_leads;
+    progress.replied_count = state_replied;
+    let state_errors_empty = state_errors.is_empty();
+    errors.extend(state_errors);
+    if state_incomplete {
+        errors.push(
+            "Auto-reply continues automatically as more posts finish analyzing.".to_string(),
+        );
+    }
+    if state_replied == 0 && state_errors_empty {
+        let first_blocked = reply_blocked_reasons
+            .first()
+            .cloned()
+            .or_else(|| state_blocked.first().cloned());
+        if let Some(reason) = first_blocked {
+            errors.push(reason);
+        }
+    }
+    if progress.analysis_pending {
+        errors.push(
+            "Some analyses are still queued and will continue automatically in the background."
+                .to_string(),
+        );
+    }
+
+    let status = if errors.is_empty() { "success" } else { "partial" };
+    let error_message = join_errors(&errors);
+    let analysis_only_deferral =
+        status == "partial" && errors.iter().all(|message| is_analysis_deferral_note(message));
+    let analysis_progress: Option<AnalysisProgressSnapshot> =
+        if let Some(history_id) = progress.search_history_id.as_deref() {
+            match db::get_search_history_results(db, user_id, history_id).await {
+                Ok(items) => Some(summarize_analysis_progress(&items)),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+    let backlog_remaining = analysis_progress
+        .map(|progress| (progress.total - progress.completed).max(0))
+        .unwrap_or(0);
+    let config = crate::ai::get_ai_rate_limit_config(env);
+    let backlog_eta_ms = if progress.analysis_pending && backlog_remaining > 0 {
+        estimate_analysis_backlog_eta_ms(
+            backlog_remaining as f64,
+            Some(config.requests_per_min),
+            Some(config.min_interval_ms),
+        )
+    } else {
+        None
+    };
+
+    let finished_at = now_ms();
+    let finished_iso = date_iso_from_ms(finished_at);
+    db::update_search_schedule_run(
+        db,
+        user_id,
+        db::UpdateSearchScheduleRunPatch {
+            last_run_at: Some(&finished_iso),
+            last_run_status: Some(status),
+            last_run_error: Some(error_message.as_deref()),
+            last_fetched_count: Some(progress.fetched_count),
+            last_replied_count: Some(progress.replied_count),
+        },
+    )
+    .await?;
+    save_schedule_run(
+        db,
+        trigger,
+        schedule,
+        status,
+        started_at,
+        finished_at,
+        progress.fetched_count,
+        progress.leads_saved_count,
+        progress.replied_count,
+        progress.analysis_pending,
+        progress.search_history_id.as_deref(),
+        error_message.as_deref(),
+    )
+    .await;
+    finish_discovery_job(db, user_id, discovery_job_id, None).await;
+
+    let completed = analysis_progress.map(|value| value.completed).unwrap_or(0);
+    let total = analysis_progress.map(|value| value.total).unwrap_or(0);
+    let eta_suffix = match backlog_eta_ms {
+        Some(eta) => format!(
+            ", about {} remaining",
+            format_backlog_eta(Some(eta as f64)).unwrap_or_default()
+        ),
+        None => String::new(),
+    };
+    let level = if analysis_only_deferral {
+        "info"
+    } else if status == "partial" {
+        "warning"
+    } else {
+        "info"
+    };
+    let message = if analysis_only_deferral {
+        format!("Background analysis continues ({completed}/{total} analyzed{eta_suffix}).")
+    } else if let Some(error_message) = &error_message {
+        format!("Automation run finished with notes: {error_message}")
+    } else {
+        "Hourly automation run completed.".to_string()
+    };
+    let mut metadata = Map::new();
+    metadata.insert("trigger".into(), json!(trigger));
+    metadata.insert("status".into(), json!(status));
+    metadata.insert("fetchedCount".into(), json!(progress.fetched_count));
+    metadata.insert(
+        "leadsSavedCount".into(),
+        json!(progress.leads_saved_count),
+    );
+    metadata.insert("repliedCount".into(), json!(progress.replied_count));
+    metadata.insert("analysisPending".into(), json!(progress.analysis_pending));
+    metadata.insert(
+        "analysisOnlyDeferral".into(),
+        json!(analysis_only_deferral),
+    );
+    if let Some(progress_snapshot) = analysis_progress {
+        metadata.insert("completed".into(), json!(progress_snapshot.completed));
+        metadata.insert("total".into(), json!(progress_snapshot.total));
+    }
+    if let Some(eta) = backlog_eta_ms {
+        metadata.insert("backlogRemaining".into(), json!(backlog_remaining));
+        metadata.insert("backlogEtaMs".into(), json!(eta));
+    }
+    let metadata = Value::Object(metadata);
+    record_event_safe(
+        db,
+        user_id,
+        "scheduled_search_run",
+        level,
+        &message,
+        Some(&metadata),
+    )
+    .await;
+    resolve_alert_safe(db, user_id, "scheduled_search_failed").await;
+
+    Ok(ScheduleRunResult {
+        user_id: user_id.to_string(),
+        status: status.to_string(),
+        fetched_count: progress.fetched_count,
+        leads_saved_count: progress.leads_saved_count,
+        replied_count: progress.replied_count,
+        analysis_pending: progress.analysis_pending,
+        error_message,
+    })
+}
+
+async fn run_one_schedule(
+    env: &Env,
+    db: &D1Database,
+    schedule: &SearchSchedule,
+    trigger: &str,
+    budget_ms: f64,
+) -> ScheduleRunResult {
+    let schedule = normalize_schedule_for_run(env, schedule);
+    let user_id = schedule.user_id.clone();
+    let started_at = now_ms();
+    let deadline_ms = started_at + budget_ms;
+    let analysis_deadline_ms =
+        deadline_ms - if schedule.auto_reply { REPLY_RESERVE_MS } else { 0.0 };
+    let mut progress = RunProgress::default();
+
+    let started_iso = date_iso_from_ms(started_at);
+    let updated_at = if schedule.updated_at.trim().is_empty() {
+        "default".to_string()
+    } else {
+        schedule.updated_at.clone()
+    };
+    let dedupe_key = format!(
+        "discovery:{user_id}:{updated_at}:{}",
+        (started_at / 3_600_000.0).floor() as i64
+    );
+    let payload = json!({ "trigger": trigger });
+    let mut discovery_job_id: Option<String> = None;
+    if let Ok(queued) = db::enqueue_automation_job(
+        db,
+        db::EnqueueAutomationJobInput {
+            user_id: &user_id,
+            job_type: "discovery",
+            dedupe_key: &dedupe_key,
+            max_attempts: Some(3),
+            available_at: Some(&started_iso),
+            payload: &payload,
+        },
+    )
+    .await
+    {
+        if queued.status == "pending" || queued.status == "running" {
+            let lease_iso = date_iso_from_ms(started_at + budget_ms.max(60_000.0) + 60_000.0);
+            if let Ok(Some(claimed)) = db::claim_automation_job(
+                db,
+                &user_id,
+                &started_iso,
+                &lease_iso,
+                Some(&["discovery"]),
+                Some(&queued.id),
+            )
+            .await
+            {
+                discovery_job_id = Some(claimed.id);
+            }
+        }
+    }
+
+    let state = automation_reply::create_automation_send_state(schedule.max_replies_per_run);
+    let outcome = run_one_schedule_inner(
+        env,
+        db,
+        &schedule,
+        trigger,
+        started_at,
+        deadline_ms,
+        analysis_deadline_ms,
+        &state,
+        &mut progress,
+        discovery_job_id.as_deref(),
+    )
+    .await;
+    match outcome {
+        Ok(result) => result,
+        Err(error) => {
+            let message = safe_error_from_api(&error, "Scheduled search failed.");
+            let finished_at = now_ms();
+            let finished_iso = date_iso_from_ms(finished_at);
+            let _ = db::update_search_schedule_run(
+                db,
+                &user_id,
+                db::UpdateSearchScheduleRunPatch {
+                    last_run_at: Some(&finished_iso),
+                    last_run_status: Some("failed"),
+                    last_run_error: Some(Some(&message)),
+                    last_fetched_count: Some(progress.fetched_count),
+                    last_replied_count: Some(progress.replied_count),
+                },
+            )
+            .await;
+            save_schedule_run(
+                db,
+                trigger,
+                &schedule,
+                "failed",
+                started_at,
+                finished_at,
+                progress.fetched_count,
+                progress.leads_saved_count,
+                progress.replied_count,
+                progress.analysis_pending,
+                progress.search_history_id.as_deref(),
+                Some(&message),
+            )
+            .await;
+            finish_discovery_job(db, &user_id, discovery_job_id.as_deref(), Some(&message)).await;
+            let metadata = json!({ "trigger": trigger, "status": "failed" });
+            record_event_safe(
+                db,
+                &user_id,
+                "scheduled_search_run",
+                "error",
+                &message,
+                Some(&metadata),
+            )
+            .await;
+            let alert_metadata = json!({ "trigger": trigger });
+            raise_alert_safe(
+                db,
+                &user_id,
+                AlertInput {
+                    alert_key: "scheduled_search_failed",
+                    severity: "error",
+                    title: "Automation run failed",
+                    message: &message,
+                    metadata: Some(&alert_metadata),
+                },
+            )
+            .await;
+            ScheduleRunResult {
+                user_id,
+                status: "failed".to_string(),
+                fetched_count: progress.fetched_count,
+                leads_saved_count: progress.leads_saved_count,
+                replied_count: progress.replied_count,
+                analysis_pending: progress.analysis_pending,
+                error_message: Some(message),
+            }
+        }
+    }
+}
+
+pub async fn run_search_schedule(
+    env: &Env,
+    schedule: &SearchSchedule,
+    trigger: Option<&str>,
+    budget_ms: Option<f64>,
+) -> ApiResult<ScheduleRunResult> {
+    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let budget = budget_ms
+        .unwrap_or(DEFAULT_SCHEDULE_RUN_BUDGET_MS)
+        .max(1_000.0);
+    Ok(run_one_schedule(
+        env,
+        &db,
+        schedule,
+        trigger.unwrap_or("hourly"),
+        budget,
+    )
+    .await)
+}
+
+pub async fn run_scheduled_searches(env: &Env) -> ApiResult<ScheduledSearchSummary> {
+    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let schedules = db::list_schedules_for_cron(&db).await?;
+    let schedule_count = schedules.len() as i64;
+    let sweep_budget_ms = DEFAULT_SCHEDULE_RUN_BUDGET_MS.max(1_000.0);
+    let sweep_deadline_ms = now_ms() + sweep_budget_ms;
+    let mut results: Vec<ScheduleRunResult> = Vec::new();
+    for schedule in schedules {
+        let remaining_ms = sweep_deadline_ms - now_ms();
+        if remaining_ms < 1_000.0 {
+            let message = "Skipped because the hourly automation time budget was reached. This schedule will retry on the next hourly run.";
+            let started_at = now_ms();
+            let started_iso = date_iso_from_ms(started_at);
+            let _ = db::update_search_schedule_run(
+                &db,
+                &schedule.user_id,
+                db::UpdateSearchScheduleRunPatch {
+                    last_run_at: Some(&started_iso),
+                    last_run_status: Some("failed"),
+                    last_run_error: Some(Some(message)),
+                    last_fetched_count: Some(0),
+                    last_replied_count: Some(0),
+                },
+            )
+            .await;
+            save_schedule_run(
+                &db,
+                "hourly",
+                &schedule,
+                "failed",
+                started_at,
+                now_ms(),
+                0,
+                0,
+                0,
+                false,
+                None,
+                Some(message),
+            )
+            .await;
+            results.push(ScheduleRunResult {
+                user_id: schedule.user_id.clone(),
+                status: "failed".to_string(),
+                fetched_count: 0,
+                leads_saved_count: 0,
+                replied_count: 0,
+                analysis_pending: false,
+                error_message: Some(message.to_string()),
+            });
+            continue;
+        }
+        results.push(
+            run_one_schedule(
+                env,
+                &db,
+                &schedule,
+                "hourly",
+                sweep_budget_ms.min(remaining_ms),
+            )
+            .await,
+        );
+    }
+    Ok(ScheduledSearchSummary {
+        schedules_checked: schedule_count,
+        schedules_succeeded: results
+            .iter()
+            .filter(|item| item.status == "success")
+            .count() as i64,
+        schedules_partial: results
+            .iter()
+            .filter(|item| item.status == "partial")
+            .count() as i64,
+        schedules_failed: results
+            .iter()
+            .filter(|item| item.status == "failed")
+            .count() as i64,
+        total_fetched: results.iter().map(|item| item.fetched_count).sum(),
+        total_replied: results.iter().map(|item| item.replied_count).sum(),
+        results,
+    })
+}
+
+pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueueSummary> {
+    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let schedules = db::list_schedules_for_cron(&db).await?;
+    let schedule_count = schedules.len() as i64;
+    let started_at = now_ms();
+    let budget_ms = DEFAULT_QUEUE_DRAIN_BUDGET_MS.max(1_000.0);
+    let deadline_ms = started_at + budget_ms;
+    let analysis_deadline_ms = deadline_ms - REPLY_RESERVE_MS;
+    let mut results: Vec<ScheduledQueueHistoryResult> = Vec::new();
+    let mut total_processed = 0i64;
+    let mut total_pending = 0i64;
+    let mut total_replied = 0i64;
+
+    'outer: for schedule in schedules {
+        if now_ms() >= analysis_deadline_ms {
+            break;
+        }
+        let replied_before = if schedule.auto_reply {
+            db::count_automation_sent_replies(&db, &schedule.user_id, "hourly")
+                .await
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        alert_for_queue_health(&db, &schedule.user_id, now_ms()).await;
+        let _ = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
+            env,
+            &db,
+            &schedule.user_id,
+            now_ms(),
+            analysis_deadline_ms,
+            Some("hourly"),
+            None,
+        )
+        .await;
+
+        let histories = match list_scheduled_histories(&db, &schedule.user_id).await {
+            Ok(histories) => histories,
+            Err(error) => {
+                results.push(ScheduledQueueHistoryResult {
+                    user_id: schedule.user_id.clone(),
+                    history_id: String::new(),
+                    processed: 0,
+                    remaining: 0,
+                    done: false,
+                    replied: 0,
+                    errors: vec![safe_error_from_api(
+                        &error,
+                        "Could not load scheduled search histories.",
+                    )],
+                });
+                continue;
+            }
+        };
+        let scoped_histories: Vec<SearchHistoryRecord> = histories
+            .into_iter()
+            .filter(|history| history_matches_schedule_scope(&schedule, history))
+            .collect();
+
+        let mut skip_analyses_for_reply_priority = false;
+        let mut reply_reconciled_histories: Vec<SearchHistoryRecord> = Vec::new();
+        if schedule.auto_reply
+            && crate::threads::is_threads_configured(env)
+            && now_ms() < analysis_deadline_ms
+        {
+            let reply_priority: ApiResult<()> = async {
+                let reply_state =
+                    load_scheduled_automation_send_state(&db, &schedule, now_ms()).await?;
+                if reply_state.max_replies > 0 && reply_state.replied < reply_state.max_replies {
+                    let pending = find_pending_automation_reply_scope(
+                        &db,
+                        &schedule,
+                        &scoped_histories,
+                        now_ms(),
+                    )
+                    .await?;
+                    if !pending.post_ids.is_empty() {
+                        let state_ref = std::rc::Rc::new(std::cell::RefCell::new(reply_state));
+                        let replied_before_send = state_ref.borrow().replied;
+                        send_scheduled_replies(
+                            env,
+                            &db,
+                            &schedule,
+                            "hourly",
+                            &pending.histories,
+                            deadline_ms,
+                            &state_ref,
+                            Some(&pending.post_ids),
+                        )
+                        .await?;
+                        let (replied_now, incomplete, halted) = {
+                            let guard = state_ref.borrow();
+                            (guard.replied, guard.incomplete, guard.halted)
+                        };
+                        if replied_now > replied_before_send {
+                            reply_reconciled_histories.extend(pending.histories);
+                        }
+                        if incomplete || halted {
+                            skip_analyses_for_reply_priority = true;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            let _ = reply_priority;
+        }
+
+        let active: Vec<SearchHistoryRecord> = if skip_analyses_for_reply_priority {
+            Vec::new()
+        } else {
+            scoped_histories
+                .iter()
+                .filter(|history| is_active_history(history))
+                .cloned()
+                .collect()
+        };
+        for history in active {
+            let remaining_ms = analysis_deadline_ms - now_ms();
+            if remaining_ms <= 0.0 {
+                break 'outer;
+            }
+            let options = ProcessSearchAnalysisOptions {
+                budget_ms: Some(remaining_ms),
+                min_item_budget_ms: Some(MIN_ANALYSIS_ITEM_BUDGET_MS),
+                lease_ms: Some(120_000.0),
+                concurrency: None,
+                now_ms: None,
+                automation: Some(ScheduledAutomationOptions {
+                    trigger: "hourly".to_string(),
+                    allow_disabled_schedule: true,
+                    deadline_at: Some(deadline_ms),
+                    state: None,
+                }),
+            };
+            match analysis_queue::process_search_analysis_batch(
+                env,
+                &db,
+                &schedule.user_id,
+                &history.id,
+                &options,
+            )
+            .await
+            {
+                Ok(None) => continue,
+                Ok(Some(batch)) => {
+                    total_processed += batch.processed;
+                    total_pending += batch.remaining;
+                    results.push(ScheduledQueueHistoryResult {
+                        user_id: schedule.user_id.clone(),
+                        history_id: history.id.clone(),
+                        processed: batch.processed,
+                        remaining: batch.remaining,
+                        done: batch.done,
+                        replied: 0,
+                        errors: Vec::new(),
+                    });
+                    if batch.done && batch.processed > 0 {
+                        let progress = summarize_analysis_progress(&batch.items);
+                        let partial = batch.history.status == "partial";
+                        let level = if partial { "warning" } else { "info" };
+                        let message = if partial {
+                            "Background analysis finished with failed posts. Review the search results to retry them.".to_string()
+                        } else {
+                            format!(
+                                "Background analysis finished automatically for {} queued {}.",
+                                batch.processed,
+                                if batch.processed == 1 { "post" } else { "posts" }
+                            )
+                        };
+                        let mut metadata = Map::new();
+                        metadata.insert("historyId".into(), json!(history.id));
+                        metadata.insert("processed".into(), json!(batch.processed));
+                        metadata.insert("status".into(), json!(batch.history.status));
+                        metadata.insert("completed".into(), json!(progress.completed));
+                        metadata.insert("total".into(), json!(progress.total));
+                        if let Some(eta) = batch.backlog_eta_ms {
+                            metadata.insert("backlogEtaMs".into(), json!(eta));
+                        }
+                        let metadata = Value::Object(metadata);
+                        record_event_safe(
+                            &db,
+                            &schedule.user_id,
+                            "scheduled_analysis_completed",
+                            level,
+                            &message,
+                            Some(&metadata),
+                        )
+                        .await;
+                    }
+                }
+                Err(error) => {
+                    results.push(ScheduledQueueHistoryResult {
+                        user_id: schedule.user_id.clone(),
+                        history_id: history.id.clone(),
+                        processed: 0,
+                        remaining: 0,
+                        done: false,
+                        replied: 0,
+                        errors: vec![safe_error_from_api(
+                            &error,
+                            "Could not continue the queued scheduled analysis.",
+                        )],
+                    });
+                }
+            }
+        }
+
+        if schedule.auto_reply {
+            let replied_after = db::count_automation_sent_replies(&db, &schedule.user_id, "hourly")
+                .await
+                .unwrap_or(replied_before);
+            let replied = (replied_after - replied_before).max(0);
+            if replied > 0 {
+                total_replied += replied;
+                if let Some(target) = results.iter_mut().find(|item| {
+                    item.user_id == schedule.user_id && item.errors.is_empty()
+                }) {
+                    target.replied = replied;
+                }
+            }
+        }
+
+        for history in reply_reconciled_histories {
+            reconcile_schedule_runs_for_history(&db, &schedule.user_id, &history, true).await;
+        }
+        reconcile_pending_schedule_runs_for_user(&db, &schedule.user_id, None).await;
+    }
+
+    Ok(ScheduledQueueSummary {
+        schedules_checked: schedule_count,
+        histories_processed: results
+            .iter()
+            .filter(|item| item.processed > 0)
+            .count() as i64,
+        total_processed,
+        total_pending,
+        total_replied,
+        results,
+    })
+}
+
+

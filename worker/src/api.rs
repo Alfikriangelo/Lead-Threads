@@ -1,0 +1,410 @@
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+use worker::*;
+
+use crate::routes;
+
+#[derive(Debug)]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+    pub status: u16,
+}
+
+impl ApiError {
+    pub fn new(code: &str, message: impl Into<String>, status: u16) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.into(),
+            status,
+        }
+    }
+
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::new("INVALID_REQUEST", message, 400)
+    }
+
+    pub fn validation(message: impl Into<String>) -> Self {
+        Self::new("VALIDATION_ERROR", message, 400)
+    }
+
+    pub fn unauthorized() -> Self {
+        Self::new("UNAUTHENTICATED", "Sign in to continue.", 401)
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::new("FORBIDDEN", message, 403)
+    }
+
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new("NOT_FOUND", message, 404)
+    }
+
+    pub fn conflict(code: &str, message: impl Into<String>) -> Self {
+        Self::new(code, message, 409)
+    }
+
+    pub fn internal(error: impl std::fmt::Display) -> Self {
+        console_error!("[worker] internal error: {}", error);
+        Self::new(
+            "INTERNAL_ERROR",
+            "Something went wrong. Please try again.",
+            500,
+        )
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+pub fn random_bytes(len: usize) -> Vec<u8> {
+    let mut buffer = vec![0u8; len];
+    getrandom::getrandom(&mut buffer).expect("secure random source unavailable");
+    buffer
+}
+
+/// UUID v4-shaped identifier. Kept in the same format as Postgres UUIDs so
+/// migrated rows and newly-created rows are interchangeable.
+pub fn new_id() -> String {
+    let mut bytes = random_bytes(16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = hex::encode(bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+pub fn random_token() -> String {
+    hex::encode(random_bytes(32))
+}
+
+pub fn now_iso() -> String {
+    js_sys::Date::new_0()
+        .to_iso_string()
+        .as_string()
+        .unwrap_or_default()
+}
+
+pub fn date_iso_from_ms(ms: f64) -> String {
+    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms))
+        .to_iso_string()
+        .as_string()
+        .unwrap_or_default()
+}
+
+pub fn now_ms() -> f64 {
+    js_sys::Date::now()
+}
+
+pub fn json_success<T: Serialize>(data: T, status: u16) -> Response {
+    let body = json!({ "success": true, "data": data });
+    Response::builder()
+        .with_status(status)
+        .from_json(&body)
+        .unwrap_or_else(|_| {
+            Response::from_json(&json!({
+                "success": false,
+                "error": {
+                    "code": "INTERNAL_ERROR",
+                    "message": "Could not encode response.",
+                    "requestId": new_id()
+                }
+            }))
+            .expect("static JSON response")
+        })
+}
+
+pub fn json_error(error: ApiError) -> Response {
+    let body = json!({
+        "success": false,
+        "error": {
+            "code": error.code,
+            "message": error.message,
+            "requestId": new_id()
+        }
+    });
+    Response::builder()
+        .with_status(error.status)
+        .from_json(&body)
+        .unwrap_or_else(|_| Response::error("{\"success\":false}", 500).expect("error response"))
+}
+
+pub fn into_response(result: ApiResult<Response>) -> Response {
+    match result {
+        Ok(response) => response,
+        Err(error) => json_error(error),
+    }
+}
+
+pub async fn read_json<T: DeserializeOwned>(mut req: Request) -> ApiResult<T> {
+    let text = req.text().await.map_err(ApiError::internal)?;
+    if text.trim().is_empty() {
+        return serde_json::from_str("{}")
+            .map_err(|_| ApiError::new("INVALID_JSON", "Request body must be valid JSON.", 400));
+    }
+    serde_json::from_str(&text).map_err(|error| {
+        if error.is_data() {
+            ApiError::validation(error.to_string())
+        } else {
+            ApiError::new("INVALID_JSON", "Request body must be valid JSON.", 400)
+        }
+    })
+}
+
+pub fn query_param(req: &Request, key: &str) -> Option<String> {
+    let url = req.url().ok()?;
+    url.query_pairs()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+pub fn parse_pagination(req: &Request) -> ApiResult<(i64, i64)> {
+    let page = match query_param(req, "page") {
+        Some(raw) => raw
+            .parse::<i64>()
+            .map_err(|_| ApiError::bad_request("Page must be a number."))?,
+        None => 1,
+    };
+    let limit = match query_param(req, "limit") {
+        Some(raw) => raw
+            .parse::<i64>()
+            .map_err(|_| ApiError::bad_request("Limit must be a number."))?,
+        None => 20,
+    };
+    if !(1..=10_000).contains(&page) {
+        return Err(ApiError::bad_request("Page must be between 1 and 10000."));
+    }
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::bad_request("Limit must be between 1 and 100."));
+    }
+    Ok((page, limit))
+}
+
+pub fn header_json(headers: &Headers, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .ok()
+        .flatten()
+        .filter(|value| !value.is_empty())
+}
+
+fn apply_cors(mut response: Response, origin: Option<&str>, app_origin: Option<&str>) -> Response {
+    let allow_origin = match app_origin {
+        Some(configured) if !configured.is_empty() => Some(configured.to_string()),
+        _ => origin.map(|value| value.to_string()),
+    };
+    if let Some(allow_origin) = allow_origin {
+        let _ = response
+            .headers_mut()
+            .set("Access-Control-Allow-Origin", &allow_origin);
+        let _ = response.headers_mut().set("Vary", "Origin");
+        let _ = response
+            .headers_mut()
+            .set("Access-Control-Allow-Credentials", "true");
+        let _ = response.headers_mut().set(
+            "Access-Control-Allow-Methods",
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        );
+        let _ = response.headers_mut().set(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Accept, X-Requested-With",
+        );
+        let _ = response
+            .headers_mut()
+            .set("Access-Control-Max-Age", "86400");
+    }
+    response
+}
+
+pub fn build_router() -> Router<'static, ()> {
+    Router::new()
+        .get("/", |_, _| {
+            Ok(json_success(
+                json!({
+                    "service": "lead-threads-worker",
+                    "status": "ok",
+                    "version": env!("CARGO_PKG_VERSION")
+                }),
+                200,
+            ))
+        })
+        .get_async("/api/health", routes::health::health)
+        .get_async("/api/workspace-health", routes::health::workspace_health)
+        // Auth
+        .post_async("/api/auth/signup", routes::auth::signup)
+        .post_async("/api/auth/login", routes::auth::login)
+        .post_async("/api/auth/logout", routes::auth::logout)
+        .get_async("/api/auth/me", routes::auth::me)
+        // Search
+        .post_async("/api/search", routes::search::search)
+        .get_async("/api/auth/threads", routes::auth_threads::start)
+        .get_async(
+            "/api/auth/threads/callback",
+            routes::auth_threads::callback,
+        )
+        .get_async("/api/auth/confirm", routes::auth_threads::confirm)
+        // Profile
+        .patch_async("/api/profile", routes::profile::update)
+        .get_async("/api/connection", routes::reads::connection)
+        .get_async("/api/learning-profile", routes::reads::learning_profile)
+        .get_async("/api/reply-outcomes", routes::reads::reply_outcomes)
+        .get_async(
+            "/api/search-history/links",
+            routes::reads::search_history_links,
+        )
+        .get_async("/api/schedule/runs", routes::reads::schedule_runs)
+        .get_async(
+            "/api/automation/sent-replies",
+            routes::reads::automation_sent_replies,
+        )
+        .get_async("/api/automation/events", routes::reads::automation_events)
+        .get_async("/api/automation/alerts", routes::reads::automation_alerts)
+        .get_async("/api/automation/jobs", routes::reads::automation_jobs)
+        .get_async(
+            "/api/leads/:id/auto-reply-eligibility",
+            routes::reads::lead_auto_reply_eligibility,
+        )
+        // Threads leads
+        .get_async("/api/leads", routes::leads::list)
+        .post_async("/api/leads", routes::leads::create)
+        .get_async("/api/leads/:id", routes::leads::get)
+        .patch_async("/api/leads/:id", routes::leads::update)
+        .delete_async("/api/leads/:id", routes::leads::delete)
+        // Search history
+        .post_async(
+            "/api/search-history/process",
+            routes::search_history::process_next,
+        )
+        .get_async("/api/search-history", routes::search_history::list)
+        .get_async("/api/search-history/:id", routes::search_history::get)
+        .delete_async("/api/search-history/:id", routes::search_history::delete)
+        .post_async(
+            "/api/search-history/:id/process",
+            routes::search_history::process,
+        )
+        .post_async(
+            "/api/search-history/:id/analyze",
+            routes::search_history::analyze_retry,
+        )
+        // Local business leads
+        .get_async("/api/local-leads", routes::local_leads::list)
+        .post_async("/api/local-leads/search", routes::local_leads::search)
+        .patch_async("/api/local-leads/:id", routes::local_leads::update)
+        .delete_async("/api/local-leads/:id", routes::local_leads::delete)
+        // Scheduled search settings
+        .get_async("/api/schedule", routes::schedule::get)
+        .put_async("/api/schedule", routes::schedule::put)
+        .post_async("/api/schedule/run", routes::schedule::run_now)
+        // Manual import
+        .post_async("/api/import", routes::import::create)
+        // Analysis feedback
+        .post_async(
+            "/api/analysis/:id/feedback",
+            routes::analysis::feedback,
+        )
+        // Replies
+        .patch_async("/api/replies/:id", routes::replies::update)
+        .post_async("/api/replies/:id/send", routes::replies::send)
+        .post_async("/api/replies/:id/outcome", routes::replies::outcome)
+        .post_async(
+            "/api/leads/:id/reply-suggestion",
+            routes::replies::suggestion,
+        )
+        .post_async("/api/leads/:id/reply", routes::replies::suggestion)
+        .post_async("/api/leads/:id/analyze", routes::leads::analyze)
+        .post_async(
+            "/api/leads/:id/auto-reply",
+            routes::auto_reply::retry,
+        )
+        // Data sources / workspace
+        .get_async("/api/data-sources", routes::workspace::data_sources)
+        .post_async(
+            "/api/data-sources/:source/disconnect",
+            routes::workspace::disconnect_source,
+        )
+        .post_async(
+            "/api/connections/threads/disconnect",
+            routes::workspace::disconnect_threads_alias,
+        )
+        .delete_async(
+            "/api/workspace/data",
+            routes::workspace::delete_workspace,
+        )
+        // Automation jobs
+        .post_async(
+            "/api/automation/jobs/:id/retry",
+            routes::automation::retry_job,
+        )
+        // Threads home feed session cookie
+        .get_async(
+            "/api/data-sources/threads-home-feed/cookie",
+            routes::home_feed::get,
+        )
+        .put_async(
+            "/api/data-sources/threads-home-feed/cookie",
+            routes::home_feed::put,
+        )
+        .delete_async(
+            "/api/data-sources/threads-home-feed/cookie",
+            routes::home_feed::delete,
+        )
+        // Learning
+        .post_async("/api/learning/retrain", routes::learning::retrain)
+        // Cron jobs
+        .get_async("/api/cron/learn", routes::cron::learn)
+        .post_async("/api/cron/learn", routes::cron::learn)
+        .get_async("/api/cron/schedule", routes::cron::schedule)
+        .post_async("/api/cron/schedule", routes::cron::schedule)
+        .get_async("/api/cron/process", routes::cron::process)
+        .post_async("/api/cron/process", routes::cron::process)
+}
+
+pub async fn handle(req: Request, env: Env) -> Result<Response> {
+    let origin = header_json(req.headers(), "Origin");
+    let app_origin = env
+        .var("APP_ORIGIN")
+        .ok()
+        .map(|value| value.to_string());
+    let preflight = req.method() == Method::Options;
+
+    let response = if preflight {
+        Response::builder().with_status(204).empty()
+    } else {
+        let mut response = match build_router().run(req, env).await {
+            Ok(response) => response,
+            Err(error) => json_error(ApiError::internal(error)),
+        };
+        // Router-level 404/405 responses are plain text; normalize to the API
+        // envelope so clients only ever parse one response shape.
+        if matches!(response.status_code(), 404 | 405)
+            && response
+                .headers()
+                .get("content-type")
+                .ok()
+                .flatten()
+                .map(|value| value.starts_with("text/plain"))
+                .unwrap_or(false)
+        {
+            let (code, message) = if response.status_code() == 404 {
+                ("NOT_FOUND", "Route not found.")
+            } else {
+                ("METHOD_NOT_ALLOWED", "Method not allowed for this route.")
+            };
+            response = json_error(ApiError::new(code, message, response.status_code()));
+        }
+        response
+    };
+
+    Ok(apply_cors(response, origin.as_deref(), app_origin.as_deref()))
+}
+
+pub fn value_or_null(value: Option<String>) -> Value {
+    value.map(Value::String).unwrap_or(Value::Null)
+}

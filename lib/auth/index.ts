@@ -1,9 +1,20 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { ApiError } from "@/lib/api";
 import type { User } from "@/lib/domain";
-import { getAppMode, getSiteUrl, isCookieSecure } from "@/lib/env";
+import {
+  getAppMode,
+  getSiteUrl,
+  isCookieSecure,
+  isWorkerMode,
+} from "@/lib/env";
 import { getStore } from "@/lib/store";
+import {
+  applyWorkerSetCookies,
+  fetchWorkerRaw,
+  workerData,
+} from "@/lib/worker";
 import {
   DEMO_SESSION_COOKIE,
   DEMO_SESSION_DAYS,
@@ -75,6 +86,24 @@ function mapSupabaseAuthError(message: string | undefined): string {
   return "Authentication failed. Please try again.";
 }
 
+function workerFailureMessage(data: unknown, fallback: string): string {
+  if (data && typeof data === "object") {
+    const failure = (data as { error?: { message?: unknown } }).error;
+    if (
+      failure &&
+      typeof failure.message === "string" &&
+      failure.message.trim().length > 0
+    ) {
+      return failure.message;
+    }
+  }
+  return fallback;
+}
+
+function authErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError && error.message ? error.message : fallback;
+}
+
 /** Returns the signed-in user for the active mode, or null. */
 export async function getSessionUser(): Promise<User | null> {
   if (getAppMode() === "demo") {
@@ -82,6 +111,15 @@ export async function getSessionUser(): Promise<User | null> {
     const token = cookieStore.get(DEMO_SESSION_COOKIE)?.value;
     if (!token) return null;
     return getDemoUserBySessionToken(token);
+  }
+
+  if (isWorkerMode()) {
+    try {
+      const data = await workerData<{ user: User | null }>("/api/auth/me");
+      return data.user ?? null;
+    } catch {
+      return null;
+    }
   }
 
   const supabase = await createSupabaseServerClient();
@@ -132,6 +170,34 @@ export async function signInWithPassword(
     return { ok: true };
   }
 
+  if (isWorkerMode()) {
+    try {
+      const response = await fetchWorkerRaw("/api/auth/login", {
+        method: "POST",
+        body: { email, password },
+      });
+      if (!response.ok) {
+        return {
+          ok: false,
+          error: workerFailureMessage(
+            response.data,
+            "Authentication failed. Please try again.",
+          ),
+        };
+      }
+      await applyWorkerSetCookies(response.headers);
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: authErrorMessage(
+          error,
+          "Authentication failed. Please try again.",
+        ),
+      };
+    }
+  }
+
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.signInWithPassword({
     email,
@@ -173,6 +239,38 @@ export async function signUpWithPassword(input: {
     }
   }
 
+  if (isWorkerMode()) {
+    try {
+      const response = await fetchWorkerRaw("/api/auth/signup", {
+        method: "POST",
+        body: {
+          fullName: input.fullName,
+          email: input.email,
+          password: input.password,
+        },
+      });
+      if (!response.ok) {
+        return {
+          ok: false,
+          error: workerFailureMessage(
+            response.data,
+            "Could not create your account. Please try again.",
+          ),
+        };
+      }
+      await applyWorkerSetCookies(response.headers);
+      return { ok: true, needsConfirmation: false };
+    } catch (error) {
+      return {
+        ok: false,
+        error: authErrorMessage(
+          error,
+          "Could not create your account. Please try again.",
+        ),
+      };
+    }
+  }
+
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.signUp({
     email: input.email,
@@ -204,6 +302,25 @@ export async function signOut(): Promise<void> {
     const token = cookieStore.get(DEMO_SESSION_COOKIE)?.value;
     if (token) await deleteDemoSession(token);
     await clearDemoSessionCookie();
+    return;
+  }
+
+  if (isWorkerMode()) {
+    try {
+      const response = await fetchWorkerRaw("/api/auth/logout", {
+        method: "POST",
+      });
+      await applyWorkerSetCookies(response.headers);
+    } catch {
+      const cookieStore = await cookies();
+      cookieStore.set("lt_session", "", {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isCookieSecure(),
+        path: "/",
+        maxAge: 0,
+      });
+    }
     return;
   }
 

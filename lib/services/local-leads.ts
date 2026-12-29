@@ -1,6 +1,6 @@
 import "server-only";
 import { ApiError } from "@/lib/api";
-import { getGoogleMapsApiKey } from "@/lib/env";
+import { getGoogleMapsApiKey, isWorkerMode } from "@/lib/env";
 import {
   GOOGLE_PLACES_FIELD_MASK,
   GOOGLE_PLACES_TEXT_SEARCH_URL,
@@ -18,6 +18,7 @@ import type {
 } from "@/lib/domain";
 import { getStore, type DataStore } from "@/lib/store";
 import type { LocalLeadSearchInput } from "@/lib/validation";
+import { isNotFoundApiError, workerData } from "@/lib/worker";
 
 const GOOGLE_MAPS_TIMEOUT_MS = 20_000;
 
@@ -77,6 +78,12 @@ export async function searchLocalBusinessLeadsForUser(
   input: LocalLeadSearchInput,
   options: SearchLocalLeadsOptions = {},
 ): Promise<LocalLeadSearchResult> {
+  if (isWorkerMode() && !options.store) {
+    return workerData<LocalLeadSearchResult>("/api/local-leads/search", {
+      method: "POST",
+      body: input,
+    });
+  }
   const store = options.store ?? (await getStore());
   const viewport = input.bounds;
   const queryKey = normalizeLocalLeadQuery(input.query);
@@ -229,6 +236,12 @@ export async function searchLocalBusinessLeadsForUser(
 export async function listLocalLeadsForUser(
   userId: string,
 ): Promise<LocalBusinessLeadRecord[]> {
+  if (isWorkerMode()) {
+    const data = await workerData<{ items?: LocalBusinessLeadRecord[] }>(
+      "/api/local-leads",
+    );
+    return data.items ?? [];
+  }
   const store = await getStore();
   return store.listLocalLeads(userId);
 }
@@ -236,6 +249,10 @@ export async function listLocalLeadsForUser(
 export async function listContactedLocalLeadsForUser(
   userId: string,
 ): Promise<LocalBusinessLeadRecord[]> {
+  if (isWorkerMode()) {
+    const leads = await listLocalLeadsForUser(userId);
+    return leads.filter((lead) => lead.contacted);
+  }
   const store = await getStore();
   return store.listContactedLocalLeads(userId);
 }
@@ -245,6 +262,20 @@ export async function updateLocalLeadContactedForUser(
   leadId: string,
   contacted: boolean,
 ): Promise<LocalBusinessLeadRecord> {
+  if (isWorkerMode()) {
+    try {
+      const data = await workerData<{ lead: LocalBusinessLeadRecord }>(
+        `/api/local-leads/${encodeURIComponent(leadId)}`,
+        { method: "PATCH", body: { contacted } },
+      );
+      return data.lead;
+    } catch (error) {
+      if (isNotFoundApiError(error)) {
+        throw new ApiError("NOT_FOUND", "Local lead not found.", 404);
+      }
+      throw error;
+    }
+  }
   const store = await getStore();
   const updated = await store.updateLocalLeadContacted(
     userId,
@@ -261,6 +292,20 @@ export async function deleteLocalLeadForUser(
   userId: string,
   leadId: string,
 ): Promise<void> {
+  if (isWorkerMode()) {
+    try {
+      await workerData<{ deleted: boolean }>(
+        `/api/local-leads/${encodeURIComponent(leadId)}`,
+        { method: "DELETE" },
+      );
+      return;
+    } catch (error) {
+      if (isNotFoundApiError(error)) {
+        throw new ApiError("NOT_FOUND", "Local lead not found.", 404);
+      }
+      throw error;
+    }
+  }
   const store = await getStore();
   const deleted = await store.deleteLocalLead(userId, leadId);
   if (!deleted) {

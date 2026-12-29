@@ -5,6 +5,7 @@ import { DemoStore } from "./demo-store";
 import { createSupabaseAdminClient } from "./supabase/admin";
 import { createSupabaseServerClient } from "./supabase/server";
 import { SupabaseStore } from "./supabase-store";
+import { WorkerStore } from "./worker-store";
 import type { DataStore } from "./types";
 
 export type { DataStore } from "./types";
@@ -14,7 +15,11 @@ export type { DataStore } from "./types";
  * pass the authenticated userId to every method.
  */
 export async function getStore(): Promise<DataStore> {
-  if (getAppMode() === "supabase") {
+  const mode = getAppMode();
+  if (mode === "worker") {
+    return new WorkerStore();
+  }
+  if (mode === "supabase") {
     return new SupabaseStore(await createSupabaseServerClient());
   }
   return new DemoStore();
@@ -26,6 +31,13 @@ export async function getStore(): Promise<DataStore> {
  * same local JSON workspace as getStore().
  */
 export async function getAdminStore(): Promise<DataStore> {
+  if (getAppMode() === "worker") {
+    throw new ApiError(
+      "ADMIN_NOT_AVAILABLE",
+      "Scheduled jobs run in the backend worker.",
+      503,
+    );
+  }
   if (getAppMode() === "supabase") {
     const client = createSupabaseAdminClient();
     if (!client) {

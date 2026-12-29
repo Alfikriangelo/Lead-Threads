@@ -114,7 +114,12 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
           )
         : Promise.resolve({ hasCookie: false, updatedAt: null }),
     ]);
-  const threadsConfigured = isThreadsConfigured();
+  const threadsStatus = dataSources.find(
+    (source) => source.source === "threads",
+  );
+  const threadsConfigured = threadsStatus
+    ? threadsStatus.state !== "not_configured"
+    : isThreadsConfigured();
   const otherSources = dataSources.filter(
     (source) => source.source !== "threads",
   );

@@ -9,9 +9,10 @@ import {
   normalizeDataSource,
   type DataSource,
 } from "@/lib/domain";
-import { getThreadsConfig } from "@/lib/env";
+import { getThreadsConfig, isWorkerMode } from "@/lib/env";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getStore } from "@/lib/store";
+import { workerData } from "@/lib/worker";
 import {
   getThreadsHomeFeedCookieStatusForUser,
   requireHomeFeedOwner,
@@ -107,6 +108,15 @@ async function combinedLiveThreadsStatus(
 export async function listDataSourcesForUser(
   userId: string,
 ): Promise<ConnectorStatus[]> {
+  if (isWorkerMode()) {
+    const data = await workerData<{ items?: ConnectorStatus[] }>(
+      "/api/data-sources",
+    );
+    return (data.items ?? []).filter(
+      (item) =>
+        item.source !== "demo" && item.source !== "threads_home_feed",
+    );
+  }
   const store = await getStore();
   const [connection, user] = await Promise.all([
     store.getConnection(userId, "threads"),
@@ -137,6 +147,30 @@ export async function getDataSourceForUser(
   userId: string,
   source: DataSource,
 ): Promise<ConnectorStatus> {
+  if (isWorkerMode()) {
+    if (source === "threads_home_feed") {
+      const data = await workerData<{ user?: { email?: string | null } | null }>(
+        "/api/auth/me",
+      );
+      if (!isThreadsHomeFeedOwner(data.user)) {
+        throw new ApiError(
+          "SOURCE_NOT_AUTHORIZED",
+          "Threads home feed is only available to the workspace owner.",
+          403,
+        );
+      }
+      const statuses = await listDataSourcesForUser(userId);
+      return (
+        statuses.find((item) => item.source === "ckelepel_threads") ??
+        getSourceConnector(source).getStatus()
+      );
+    }
+    const statuses = await listDataSourcesForUser(userId);
+    return (
+      statuses.find((item) => item.source === source) ??
+      getSourceConnector(source).getStatus()
+    );
+  }
   if (source === "threads_home_feed") {
     const store = await getStore();
     const user = await store.getUser(userId);
@@ -169,6 +203,21 @@ export async function disconnectDataSourceForUser(
       "This source does not have an account connection to disconnect.",
       422,
     );
+  }
+
+  if (isWorkerMode()) {
+    const data = await workerData<{
+      source?: DataSource;
+      disconnected?: boolean;
+      revoked?: boolean;
+    }>(`/api/data-sources/${encodeURIComponent(source)}/disconnect`, {
+      method: "POST",
+    });
+    return {
+      source: data.source ?? source,
+      disconnected: Boolean(data.disconnected),
+      revoked: Boolean(data.revoked),
+    };
   }
 
   const store = await getStore();

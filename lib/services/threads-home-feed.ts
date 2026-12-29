@@ -3,9 +3,10 @@ import { ApiError } from "@/lib/api";
 import { ConnectorError } from "@/lib/connectors/types";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import type { User } from "@/lib/domain";
-import { getThreadsConfig } from "@/lib/env";
+import { getThreadsConfig, isWorkerMode } from "@/lib/env";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import type { DataStore } from "@/lib/store/types";
+import { workerData } from "@/lib/worker";
 
 export type ThreadsHomeFeedCookieStatus = {
   hasCookie: boolean;
@@ -41,6 +42,12 @@ export async function getThreadsHomeFeedCookieStatusForUser(
   store: DataStore,
   user?: User | null,
 ): Promise<ThreadsHomeFeedCookieStatus> {
+  if (isWorkerMode()) {
+    const data = await workerData<{ status: ThreadsHomeFeedCookieStatus }>(
+      "/api/data-sources/threads-home-feed/cookie",
+    );
+    return data.status;
+  }
   const resolvedUser = user === undefined ? await store.getUser(userId) : user;
   requireHomeFeedOwner(resolvedUser);
   const record = await store.getThreadsHomeFeedCookie(userId);
@@ -60,6 +67,13 @@ export async function saveThreadsHomeFeedCookieForUser(input: {
   cookie: string;
   store: DataStore;
 }): Promise<ThreadsHomeFeedCookieStatus> {
+  if (isWorkerMode()) {
+    const data = await workerData<{ status: ThreadsHomeFeedCookieStatus }>(
+      "/api/data-sources/threads-home-feed/cookie",
+      { method: "PUT", body: { cookie: input.cookie } },
+    );
+    return data.status;
+  }
   const user =
     input.user === undefined ? await input.store.getUser(input.userId) : input.user;
   requireHomeFeedOwner(user);
@@ -85,6 +99,13 @@ export async function deleteThreadsHomeFeedCookieForUser(input: {
   user?: User | null;
   store: DataStore;
 }): Promise<ThreadsHomeFeedCookieStatus> {
+  if (isWorkerMode()) {
+    const data = await workerData<{ status: ThreadsHomeFeedCookieStatus }>(
+      "/api/data-sources/threads-home-feed/cookie",
+      { method: "DELETE" },
+    );
+    return data.status;
+  }
   const user =
     input.user === undefined ? await input.store.getUser(input.userId) : input.user;
   requireHomeFeedOwner(user);

@@ -30,3 +30,13 @@ Thumbs.db
 
 # local demo database
 /.data/
+
+# local database backups
+/backups/
+
+# rust worker build output and local wrangler state
+/worker/target/
+/worker/build/
+/worker/.wrangler/
+/worker/.wrangler-dev.toml
+/worker/.wrangler-deploy.toml

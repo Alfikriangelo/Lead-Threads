@@ -28,10 +28,15 @@ import {
   type ReplySendSource,
   type ReplySuggestionRecord,
 } from "@/lib/domain";
-import { getThreadsConfig, isThreadsConfigured } from "@/lib/env";
+import {
+  getThreadsConfig,
+  isThreadsConfigured,
+  isWorkerMode,
+} from "@/lib/env";
 import { calibrateAnalysisWithLearning } from "@/lib/learning";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { getStore, type DataStore } from "@/lib/store";
+import { workerData } from "@/lib/worker";
 import type {
   ImportInput,
   LeadListQuery,
@@ -344,6 +349,48 @@ export async function getReplySendReadinessForUser(
       postSendable: false,
       reason:
         "This Threads post is missing a valid public permalink, so its reply target cannot be verified. Copy the reply and post it yourself.",
+    };
+  }
+  if (isWorkerMode()) {
+    const data = await workerData<{
+      items?: Array<{ source: string; state: string; message?: string }>;
+    }>("/api/data-sources");
+    const threads = (data.items ?? []).find(
+      (item) => item.source === "threads",
+    );
+    if (!threads || threads.state === "not_configured") {
+      return {
+        ready: false,
+        postSendable: true,
+        reason:
+          "Direct send is currently unavailable. Copy the reply and post it yourself.",
+      };
+    }
+    if (threads.state === "not_connected") {
+      return {
+        ready: false,
+        postSendable: true,
+        reason:
+          "Connect your Threads account in Settings to send replies directly from here.",
+      };
+    }
+    if (threads.state === "expired") {
+      return {
+        ready: false,
+        postSendable: true,
+        reason:
+          "Your Threads connection has expired. Reconnect Threads in Settings to send replies directly.",
+      };
+    }
+    if (threads.state === "connected") {
+      return { ready: true, postSendable: true, reason: null };
+    }
+    return {
+      ready: false,
+      postSendable: true,
+      reason:
+        threads.message ??
+        "Direct send is currently unavailable. Copy the reply and post it yourself.",
     };
   }
   if (!isThreadsConfigured()) {

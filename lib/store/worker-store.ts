@@ -1,0 +1,639 @@
+import "server-only";
+import { ApiError } from "@/lib/api";
+import type {
+  AutomationAlertRecord,
+  AutomationEventRecord,
+  AutomationJobRecord,
+  AutomationSentReply,
+  ConnectedAccount,
+  LeadDetail,
+  LeadListItem,
+  LocalBusinessLeadRecord,
+  ReplyOutcomeRecord,
+  SearchHistoryRecord,
+  SearchResultItem,
+  SearchSchedule,
+  SearchScheduleRun,
+  User,
+  UserLearningProfile,
+} from "@/lib/domain";
+import {
+  isNotFoundApiError,
+  workerData,
+} from "@/lib/worker";
+import type { DataStore, ListAutomationSentRepliesOptions } from "./types";
+
+type PagedItems<T> = {
+  items?: T[];
+  total?: number;
+  hasMore?: boolean;
+};
+
+type RawConnection = {
+  provider?: string;
+  providerUserId?: string;
+  username?: string;
+  tokenExpiresAt?: string | null;
+  connectionStatus?: string;
+};
+
+function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
+function clampOffset(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.floor(value));
+}
+
+function clampText(value: string | undefined, max: number): string | undefined {
+  if (!value) return undefined;
+  return value.slice(0, max);
+}
+
+/**
+ * DataStore backed by the Rust Cloudflare Worker API. Only server-rendered
+ * page reads and service lookups are bridged here; mutations are performed by
+ * the browser calling the Worker through the Next.js `/api/*` rewrite.
+ */
+export class WorkerStore implements DataStore {
+  private unavailable(): Promise<never> {
+    return Promise.reject(
+      new ApiError(
+        "WORKER_STORE_UNAVAILABLE",
+        "This operation is not available in worker mode.",
+        501,
+      ),
+    );
+  }
+
+  async getUser(_userId: string): Promise<User | null> {
+    const data = await workerData<{ user: User | null }>("/api/auth/me");
+    return data.user ?? null;
+  }
+
+  async updateUserFullName(
+    _userId: string,
+    fullName: string,
+  ): Promise<User | null> {
+    const data = await workerData<{ user: User | null }>("/api/profile", {
+      method: "PATCH",
+      body: { fullName },
+    });
+    return data.user ?? null;
+  }
+
+  async getConnection(
+    userId: string,
+    _provider: "threads",
+  ): Promise<ConnectedAccount | null> {
+    const data = await workerData<{ connection: RawConnection | null }>(
+      "/api/connection",
+    );
+    if (!data.connection) return null;
+    const raw = data.connection;
+    const status =
+      raw.connectionStatus === "expired" ||
+      raw.connectionStatus === "disconnected"
+        ? raw.connectionStatus
+        : "connected";
+    return {
+      id: "",
+      userId,
+      provider: "threads",
+      providerUserId: raw.providerUserId ?? "",
+      username: raw.username ?? "",
+      // Sanitized bridge response: never exposes or decrypts token material.
+      accessTokenEncrypted: "",
+      tokenExpiresAt: raw.tokenExpiresAt ?? null,
+      connectionStatus: status,
+      createdAt: "",
+      updatedAt: "",
+    };
+  }
+
+  saveConnection(): ReturnType<DataStore["saveConnection"]> {
+    return this.unavailable();
+  }
+  setConnectionStatus(): Promise<void> {
+    return this.unavailable();
+  }
+  deleteConnection(): Promise<void> {
+    return this.unavailable();
+  }
+  getThreadsHomeFeedCookie(): ReturnType<DataStore["getThreadsHomeFeedCookie"]> {
+    return this.unavailable();
+  }
+  saveThreadsHomeFeedCookie(): ReturnType<DataStore["saveThreadsHomeFeedCookie"]> {
+    return this.unavailable();
+  }
+  deleteThreadsHomeFeedCookie(): Promise<void> {
+    return this.unavailable();
+  }
+  createSearchHistory(): ReturnType<DataStore["createSearchHistory"]> {
+    return this.unavailable();
+  }
+
+  async listSearchHistory(
+    _userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<SearchHistoryRecord[]> {
+    const safeLimit = Math.max(1, Math.floor(limit) || 1);
+    const safeOffset = Math.max(0, Math.floor(offset) || 0);
+    if (safeLimit <= 100 && safeOffset % safeLimit === 0) {
+      const page = Math.floor(safeOffset / safeLimit) + 1;
+      const data = await workerData<PagedItems<SearchHistoryRecord>>(
+        "/api/search-history",
+        { searchParams: { page, limit: safeLimit } },
+      );
+      return data.items ?? [];
+    }
+    const collected: SearchHistoryRecord[] = [];
+    let total = 0;
+    const pageSize = 100;
+    for (let page = 1; page <= 10_000; page += 1) {
+      const data = await workerData<PagedItems<SearchHistoryRecord>>(
+        "/api/search-history",
+        { searchParams: { page, limit: pageSize } },
+      );
+      total = data.total ?? 0;
+      const batch = data.items ?? [];
+      collected.push(...batch);
+      if (
+        batch.length < pageSize ||
+        page * pageSize >= total ||
+        collected.length >= safeOffset + safeLimit
+      ) {
+        break;
+      }
+    }
+    return collected.slice(safeOffset, safeOffset + safeLimit);
+  }
+
+  async countSearchHistory(_userId: string): Promise<number> {
+    const data = await workerData<PagedItems<SearchHistoryRecord>>(
+      "/api/search-history",
+      { searchParams: { page: 1, limit: 1 } },
+    );
+    return data.total ?? 0;
+  }
+
+  async getSearchHistory(
+    _userId: string,
+    historyId: string,
+  ): Promise<SearchHistoryRecord | null> {
+    try {
+      const data = await workerData<{ history: SearchHistoryRecord }>(
+        `/api/search-history/${encodeURIComponent(historyId)}`,
+      );
+      return data.history ?? null;
+    } catch (error) {
+      if (isNotFoundApiError(error)) return null;
+      throw error;
+    }
+  }
+
+  findLatestActiveSearchHistory(): ReturnType<
+    DataStore["findLatestActiveSearchHistory"]
+  > {
+    return this.unavailable();
+  }
+  updateSearchHistory(): ReturnType<DataStore["updateSearchHistory"]> {
+    return this.unavailable();
+  }
+  setSearchHistoryResults(): Promise<void> {
+    return this.unavailable();
+  }
+
+  async getSearchHistoryResults(
+    _userId: string,
+    historyId: string,
+  ): Promise<SearchResultItem[]> {
+    try {
+      const data = await workerData<{ items: SearchResultItem[] }>(
+        `/api/search-history/${encodeURIComponent(historyId)}`,
+      );
+      return data.items ?? [];
+    } catch (error) {
+      if (isNotFoundApiError(error)) return [];
+      throw error;
+    }
+  }
+
+  async findSearchResultHistoryLinks(
+    _userId: string,
+    historyIds: string[],
+    postIds: string[],
+  ): Promise<Array<{ historyId: string; postId: string }>> {
+    if (historyIds.length === 0 || postIds.length === 0) return [];
+    const data = await workerData<{
+      items?: Array<{ historyId: string; postId: string }>;
+    }>("/api/search-history/links", {
+      searchParams: {
+        historyIds: historyIds.join(","),
+        postIds: postIds.join(","),
+      },
+    });
+    return data.items ?? [];
+  }
+
+  updateSearchResultStatus(): Promise<void> {
+    return this.unavailable();
+  }
+  claimNextSearchResultAnalysis(): ReturnType<
+    DataStore["claimNextSearchResultAnalysis"]
+  > {
+    return this.unavailable();
+  }
+  findSeenExternalPostIds(): ReturnType<DataStore["findSeenExternalPostIds"]> {
+    return this.unavailable();
+  }
+  markPostsSeen(): Promise<void> {
+    return this.unavailable();
+  }
+  deleteSearchHistory(): ReturnType<DataStore["deleteSearchHistory"]> {
+    return this.unavailable();
+  }
+  upsertLocalLeads(): ReturnType<DataStore["upsertLocalLeads"]> {
+    return this.unavailable();
+  }
+
+  async listLocalLeads(_userId: string): Promise<LocalBusinessLeadRecord[]> {
+    const data = await workerData<{ items: LocalBusinessLeadRecord[] }>(
+      "/api/local-leads",
+    );
+    return data.items ?? [];
+  }
+
+  async listContactedLocalLeads(
+    userId: string,
+  ): Promise<LocalBusinessLeadRecord[]> {
+    const leads = await this.listLocalLeads(userId);
+    return leads.filter((lead) => lead.contacted);
+  }
+
+  updateLocalLeadContacted(): ReturnType<
+    DataStore["updateLocalLeadContacted"]
+  > {
+    return this.unavailable();
+  }
+  deleteLocalLead(): ReturnType<DataStore["deleteLocalLead"]> {
+    return this.unavailable();
+  }
+  listLocalLeadSearchAreas(): ReturnType<
+    DataStore["listLocalLeadSearchAreas"]
+  > {
+    return this.unavailable();
+  }
+  recordLocalLeadSearchArea(): ReturnType<
+    DataStore["recordLocalLeadSearchArea"]
+  > {
+    return this.unavailable();
+  }
+  upsertPost(): ReturnType<DataStore["upsertPost"]> {
+    return this.unavailable();
+  }
+  getPost(): ReturnType<DataStore["getPost"]> {
+    return this.unavailable();
+  }
+  upsertAnalysis(): ReturnType<DataStore["upsertAnalysis"]> {
+    return this.unavailable();
+  }
+  getAnalysis(): ReturnType<DataStore["getAnalysis"]> {
+    return this.unavailable();
+  }
+  getAnalysisByPost(): ReturnType<DataStore["getAnalysisByPost"]> {
+    return this.unavailable();
+  }
+  setAnalysisFeedback(): ReturnType<DataStore["setAnalysisFeedback"]> {
+    return this.unavailable();
+  }
+  listFeedbackExamples(): ReturnType<DataStore["listFeedbackExamples"]> {
+    return this.unavailable();
+  }
+
+  async getUserLearningProfile(
+    _userId: string,
+  ): Promise<UserLearningProfile | null> {
+    const data = await workerData<{ profile: UserLearningProfile | null }>(
+      "/api/learning-profile",
+    );
+    return data.profile ?? null;
+  }
+
+  saveUserLearningProfile(): ReturnType<DataStore["saveUserLearningProfile"]> {
+    return this.unavailable();
+  }
+  listUserIdsWithFeedback(): ReturnType<DataStore["listUserIdsWithFeedback"]> {
+    return this.unavailable();
+  }
+
+  async getSearchSchedule(_userId: string): Promise<SearchSchedule | null> {
+    const data = await workerData<{ schedule: SearchSchedule | null }>(
+      "/api/schedule",
+    );
+    return data.schedule ?? null;
+  }
+
+  saveSearchSchedule(): ReturnType<DataStore["saveSearchSchedule"]> {
+    return this.unavailable();
+  }
+  updateSearchScheduleRun(): ReturnType<DataStore["updateSearchScheduleRun"]> {
+    return this.unavailable();
+  }
+  listEnabledSearchSchedules(): ReturnType<
+    DataStore["listEnabledSearchSchedules"]
+  > {
+    return this.unavailable();
+  }
+  createSearchScheduleRun(): ReturnType<DataStore["createSearchScheduleRun"]> {
+    return this.unavailable();
+  }
+  updateSearchScheduleRunRecord(): ReturnType<
+    DataStore["updateSearchScheduleRunRecord"]
+  > {
+    return this.unavailable();
+  }
+
+  async listSearchScheduleRuns(
+    _userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<SearchScheduleRun[]> {
+    const data = await workerData<PagedItems<SearchScheduleRun>>(
+      "/api/schedule/runs",
+      {
+        searchParams: {
+          limit: clampInt(limit, 20, 1, 100),
+          offset: clampOffset(offset),
+        },
+      },
+    );
+    return data.items ?? [];
+  }
+
+  async countSearchScheduleRuns(_userId: string): Promise<number> {
+    const data = await workerData<PagedItems<SearchScheduleRun>>(
+      "/api/schedule/runs",
+      { searchParams: { limit: 1, offset: 0 } },
+    );
+    return data.total ?? 0;
+  }
+
+  countSearchHistoryAutomationOutcomes(): ReturnType<
+    DataStore["countSearchHistoryAutomationOutcomes"]
+  > {
+    return this.unavailable();
+  }
+
+  async listAutomationSentReplies(
+    _userId: string,
+    options: ListAutomationSentRepliesOptions = {},
+  ): Promise<AutomationSentReply[]> {
+    const data = await workerData<PagedItems<AutomationSentReply>>(
+      "/api/automation/sent-replies",
+      {
+        searchParams: {
+          trigger: options.trigger ?? "all",
+          limit: clampInt(options.limit, 10, 1, 100),
+          offset: clampOffset(options.offset),
+        },
+      },
+    );
+    return data.items ?? [];
+  }
+
+  async countAutomationSentReplies(
+    _userId: string,
+    trigger: ListAutomationSentRepliesOptions["trigger"] = "all",
+  ): Promise<number> {
+    const data = await workerData<PagedItems<AutomationSentReply>>(
+      "/api/automation/sent-replies",
+      {
+        searchParams: {
+          trigger: trigger ?? "all",
+          limit: 1,
+          offset: 0,
+        },
+      },
+    );
+    return data.total ?? 0;
+  }
+
+  countAutomationSentRepliesSince(): ReturnType<
+    DataStore["countAutomationSentRepliesSince"]
+  > {
+    return this.unavailable();
+  }
+  createLead(): ReturnType<DataStore["createLead"]> {
+    return this.unavailable();
+  }
+  findLeadByPost(): ReturnType<DataStore["findLeadByPost"]> {
+    return this.unavailable();
+  }
+
+  async listLeads(_userId: string): Promise<LeadListItem[]> {
+    const items: LeadListItem[] = [];
+    const limit = 100;
+    for (let page = 1; page <= 10_000; page += 1) {
+      const data = await workerData<
+        PagedItems<LeadListItem> & { hasMore?: boolean }
+      >("/api/leads", { searchParams: { page, limit } });
+      const batch = data.items ?? [];
+      items.push(...batch);
+      if (!data.hasMore || batch.length === 0) break;
+    }
+    return items;
+  }
+
+  async getLeadDetail(
+    _userId: string,
+    leadId: string,
+  ): Promise<LeadDetail | null> {
+    try {
+      const data = await workerData<{ lead: LeadDetail }>(
+        `/api/leads/${encodeURIComponent(leadId)}`,
+      );
+      return data.lead ?? null;
+    } catch (error) {
+      if (isNotFoundApiError(error)) return null;
+      throw error;
+    }
+  }
+
+  updateLead(): ReturnType<DataStore["updateLead"]> {
+    return this.unavailable();
+  }
+  deleteLead(): ReturnType<DataStore["deleteLead"]> {
+    return this.unavailable();
+  }
+  createReply(): ReturnType<DataStore["createReply"]> {
+    return this.unavailable();
+  }
+  updateReply(): ReturnType<DataStore["updateReply"]> {
+    return this.unavailable();
+  }
+  getReply(): ReturnType<DataStore["getReply"]> {
+    return this.unavailable();
+  }
+  markReplySent(): ReturnType<DataStore["markReplySent"]> {
+    return this.unavailable();
+  }
+  recordAutomationEvent(): ReturnType<DataStore["recordAutomationEvent"]> {
+    return this.unavailable();
+  }
+
+  async listAutomationEvents(
+    _userId: string,
+    options: Parameters<DataStore["listAutomationEvents"]>[1] = {},
+  ): Promise<AutomationEventRecord[]> {
+    const data = await workerData<PagedItems<AutomationEventRecord>>(
+      "/api/automation/events",
+      {
+        searchParams: {
+          limit: clampInt(options?.limit, 20, 1, 200),
+          offset: clampOffset(options?.offset),
+          level: clampText(options?.level, 20),
+          kind: clampText(options?.kind, 80),
+        },
+      },
+    );
+    return data.items ?? [];
+  }
+
+  async countAutomationEvents(
+    _userId: string,
+    options: Parameters<DataStore["countAutomationEvents"]>[1] = {},
+  ): Promise<number> {
+    const data = await workerData<PagedItems<AutomationEventRecord>>(
+      "/api/automation/events",
+      {
+        searchParams: {
+          limit: 1,
+          offset: 0,
+          level: clampText(options?.level, 20),
+          kind: clampText(options?.kind, 80),
+        },
+      },
+    );
+    return data.total ?? 0;
+  }
+
+  recordAutomationAlert(): ReturnType<DataStore["recordAutomationAlert"]> {
+    return this.unavailable();
+  }
+
+  async listAutomationAlerts(
+    _userId: string,
+    options: { includeResolved?: boolean; limit?: number } = {},
+  ): Promise<AutomationAlertRecord[]> {
+    const data = await workerData<PagedItems<AutomationAlertRecord>>(
+      "/api/automation/alerts",
+      {
+        searchParams: {
+          limit: clampInt(options?.limit, 20, 1, 200),
+          includeResolved: options?.includeResolved ? "true" : undefined,
+        },
+      },
+    );
+    return data.items ?? [];
+  }
+
+  resolveAutomationAlert(): ReturnType<DataStore["resolveAutomationAlert"]> {
+    return this.unavailable();
+  }
+  claimAutomationReply(): ReturnType<DataStore["claimAutomationReply"]> {
+    return this.unavailable();
+  }
+  completeAutomationReply(): Promise<void> {
+    return this.unavailable();
+  }
+  releaseAutomationReply(): Promise<void> {
+    return this.unavailable();
+  }
+  getAutomationReplyClaim(): ReturnType<
+    DataStore["getAutomationReplyClaim"]
+  > {
+    return this.unavailable();
+  }
+  enqueueAutomationJob(): ReturnType<DataStore["enqueueAutomationJob"]> {
+    return this.unavailable();
+  }
+  claimAutomationJob(): ReturnType<DataStore["claimAutomationJob"]> {
+    return this.unavailable();
+  }
+  completeAutomationJob(): ReturnType<DataStore["completeAutomationJob"]> {
+    return this.unavailable();
+  }
+  failAutomationJob(): ReturnType<DataStore["failAutomationJob"]> {
+    return this.unavailable();
+  }
+  retryAutomationJob(): ReturnType<DataStore["retryAutomationJob"]> {
+    return this.unavailable();
+  }
+
+  async listAutomationJobs(
+    _userId: string,
+    options: Parameters<DataStore["listAutomationJobs"]>[1] = {},
+  ): Promise<AutomationJobRecord[]> {
+    const data = await workerData<PagedItems<AutomationJobRecord>>(
+      "/api/automation/jobs",
+      {
+        searchParams: {
+          limit: clampInt(options?.limit, 50, 1, 200),
+          offset: clampOffset(options?.offset),
+          status: options?.status,
+          type: options?.type,
+        },
+      },
+    );
+    return data.items ?? [];
+  }
+
+  async countAutomationJobs(
+    _userId: string,
+    status?: Parameters<DataStore["countAutomationJobs"]>[1],
+  ): Promise<number> {
+    const data = await workerData<PagedItems<AutomationJobRecord>>(
+      "/api/automation/jobs",
+      { searchParams: { limit: 1, offset: 0, status } },
+    );
+    return data.total ?? 0;
+  }
+
+  recoverOrphanedAutomationJobs(): ReturnType<
+    DataStore["recoverOrphanedAutomationJobs"]
+  > {
+    return this.unavailable();
+  }
+  upsertReplyOutcome(): ReturnType<DataStore["upsertReplyOutcome"]> {
+    return this.unavailable();
+  }
+  getReplyOutcome(): ReturnType<DataStore["getReplyOutcome"]> {
+    return this.unavailable();
+  }
+
+  async listReplyOutcomes(
+    _userId: string,
+    options: { limit?: number; offset?: number } = {},
+  ): Promise<ReplyOutcomeRecord[]> {
+    const data = await workerData<PagedItems<ReplyOutcomeRecord>>(
+      "/api/reply-outcomes",
+      {
+        searchParams: {
+          limit: clampInt(options?.limit, 50, 1, 200),
+          offset: clampOffset(options?.offset),
+        },
+      },
+    );
+    return data.items ?? [];
+  }
+
+  async deleteWorkspaceData(_userId: string): Promise<void> {
+    await workerData<{ deleted: boolean }>("/api/workspace/data", {
+      method: "DELETE",
+    });
+  }
+}

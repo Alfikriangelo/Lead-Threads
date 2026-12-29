@@ -5,7 +5,7 @@
 
 import { CONTACT_EMAIL, SITE_NAME } from "./site";
 
-export type AppMode = "demo" | "supabase";
+export type AppMode = "demo" | "supabase" | "worker";
 
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 export const DEFAULT_GROQ_FALLBACK_MODELS = [
@@ -45,8 +45,18 @@ export function isSupabaseConfigured(): boolean {
   return Boolean(getSupabaseUrl() && getSupabaseAnonKey());
 }
 
+/** Base URL of the Rust Cloudflare Worker backend when configured. */
+export function getWorkerApiOrigin(): string | undefined {
+  return read("WORKER_API_ORIGIN")?.replace(/\/+$/, "");
+}
+
+export function isWorkerMode(): boolean {
+  return getAppMode() === "worker";
+}
+
 export function getAppMode(): AppMode {
   if (read("APP_MODE")?.toLowerCase() === "demo") return "demo";
+  if (getWorkerApiOrigin()) return "worker";
   return isSupabaseConfigured() ? "supabase" : "demo";
 }
 
