@@ -116,12 +116,12 @@ async fn signup_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
     let id = new_id();
     let now = now_iso();
     let values = [
-        wasm_bindgen::JsValue::from_str(&id),
-        wasm_bindgen::JsValue::from_str(&email),
-        wasm_bindgen::JsValue::from_str(&password_hash),
-        wasm_bindgen::JsValue::from_str(full_name),
-        wasm_bindgen::JsValue::from_str(&now),
-        wasm_bindgen::JsValue::from_str(&now),
+        worker::JsValue::from_str(&id),
+        worker::JsValue::from_str(&email),
+        worker::JsValue::from_str(&password_hash),
+        worker::JsValue::from_str(full_name),
+        worker::JsValue::from_str(&now),
+        worker::JsValue::from_str(&now),
     ];
     let result = db
         .prepare(

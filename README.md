@@ -265,6 +265,8 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `SUPABASE_SECRET_KEY` / `SUPABASE_DB_URL` | empty | Server/admin use only (applying migrations, admin tasks, and scheduled jobs across users); never exposed to the browser |
 | `CRON_SECRET` | empty | Shared secret for `/api/cron/learn`, `/api/cron/schedule`, and `/api/cron/process`; stored in Supabase Vault as `lead_threads_cron_secret` and sent by pg_cron/pg_net as `Authorization: Bearer <CRON_SECRET>` |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
+| `RUST_ENGINE_ENABLED` | empty | Set `true` to use the shared Rust engine on Vercel (`api/engine.rs`) through same-origin `/api/*` rewrites |
+| `WORKER_API_ORIGIN` | empty | Optional origin of a separately deployed Worker backend; ignored while `RUST_ENGINE_ENABLED` is enabled |
 | `GROQ_API_KEY` | empty | Primary Groq key enabling analysis and reply drafting; when both `GROQ_API_KEY` and `GROQ_API_KEYS` are empty the deterministic local analyzer is used |
 | `GROQ_API_KEYS` | empty | Optional comma-separated extra Groq keys tried in order after `GROQ_API_KEY` when a key is rate-limited or rejected |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
@@ -344,7 +346,17 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261227000004_local_lead_search_areas.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261228000001_local_lead_contacted.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261230000001_unschedule_pg_cron_worker_triggers.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261230000002_engine_schema.sql
    ```
+
+   The final migration creates the dedicated `engine` schema used by the
+   shared Rust search engine. It mirrors the Cloudflare D1 tables, indexes,
+   defaults, and constraints in Postgres (`TEXT` ISO timestamps, `INTEGER`
+   booleans, JSON-as-text arrays) so the same Rust SQL and JSON models work on
+   both backends. The engine connects with `search_path=engine,public`.
 
    The first migration creates `profiles`, `connected_accounts`,
    `search_history`, `posts`, `lead_analysis`, `leads`, and
@@ -412,6 +424,27 @@ final production origin before `npm run build`. Trailing slashes are stripped.
 
 Check whether the v2.2 migration has been applied to a live project before
 running live smoke tests; the runtime expects those columns.
+
+### Shared Rust engine deployment
+
+One Rust search engine serves both manual/API traffic and hourly automation:
+
+- **Manual/API:** `api/engine.rs` is a Vercel Rust Function (`lead-threads-engine`
+  package at the repository root). Set `RUST_ENGINE_ENABLED=true` on Vercel;
+  the Next.js app rewrites `/api/*` to `/api/engine` and the store calls it on
+  the same origin using `SUPABASE_DB_URL` against the `engine` schema. Keep
+  `SUPABASE_URL` and `SUPABASE_ANON_KEY` in the Vercel environment as well.
+  Do not set `WORKER_API_ORIGIN` when using same-origin Rust engine mode.
+- **Hourly automation:** `.github/workflows/learn.yml` builds the Rust batch
+  binary (`cargo build --release -p lead-threads-batch --bin batch`) and runs
+  `batch check` followed by `batch hourly` (learning, scheduled searches, and
+  queued analysis/reply drain) on GitHub Actions. Configure the same
+  `SUPABASE_DB_URL`, Groq, Threads/Meta, and encryption secrets/variables in
+  the GitHub repository settings. `batch` also accepts individual
+  `check`, `learn`, `schedule`, and `process` commands.
+- **Database import (optional):** to copy data from the Supabase backup JSON,
+  run `node scripts/supabase-to-engine.mjs <backup-json-dir> <output.sql>` and
+  apply the generated SQL to the `engine` schema.
 
 ### Groq setup
 
@@ -648,6 +681,12 @@ workflow `.github/workflows/learn.yml` remains available for manual
 
 ### Hourly automation scheduler
 
+With the shared Rust engine deployment, the hourly work runs in the GitHub
+Actions Rust batch (`.github/workflows/learn.yml`, `batch hourly`), and
+`supabase/migrations/20261230000001_unschedule_pg_cron_worker_triggers.sql`
+retires the older pg_cron jobs. The endpoint descriptions below remain valid
+for the Supabase/Worker compatibility modes.
+
 Each user can configure one hourly schedule from Settings or
 `GET/PUT /api/schedule`: enabled toggle, natural-language goal and/or keywords,
 source (`demo`, `threads`, or `ckelepel_threads`), post language, result limit
@@ -838,6 +877,11 @@ Important caveats before activation:
 ## Project layout
 
 ```text
+Cargo.toml                    Rust workspace and Vercel Rust handler declaration
+api/engine.rs                 Vercel Rust Function entrypoint for `/api/*`
+batch/                        Rust batch binary (`check`, `learn`, `schedule`, `process`, `hourly`)
+runtime/                      Native `worker` compatibility crate (HTTP, auth, Postgres D1 shim)
+worker/                       Shared Rust search engine, analysis, scheduler, and API routes
 app/
   layout.tsx                  Root metadata, fonts, global CSS
   page.tsx                    Landing page (Coming soon, "Open app" CTA)
@@ -881,7 +925,8 @@ lib/
   store/                      Store interface, demo JSON store, Supabase store
   services/                   Search, lead, local-leads, data-source workflows
 proxy.ts                      Next 16 proxy: refreshes Supabase sessions
-supabase/migrations/          Ordered schema, RLS, automation, community-search, and local-business-lead migrations
+supabase/migrations/          Ordered schema, RLS, automation, community-search, local-business-lead, and engine schema migrations
+scripts/supabase-to-engine.mjs  Converts Supabase backup JSON to engine-schema SQL
 tests/                        node:test unit and integration tests
 next.config.ts                Redirects and security headers
 ```

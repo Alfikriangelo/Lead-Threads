@@ -2,7 +2,13 @@ node_modules
 .next
 .git
 .vercel
-worker
+worker/target
+worker/build
+worker/.wrangler
+worker/.wrangler-dev.toml
+worker/.wrangler-deploy.toml
+target
+runtime/target
 backups
 screenshots
 shots

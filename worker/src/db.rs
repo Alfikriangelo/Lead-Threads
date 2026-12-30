@@ -2,7 +2,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use wasm_bindgen::JsValue;
 use worker::*;
 
 use crate::api::{new_id, now_iso, ApiError, ApiResult};
@@ -373,7 +372,7 @@ fn lead_page_from_clause(
         .filter(|value| !value.is_empty());
     if let Some(query) = query {
         clause.push_str(
-            " AND instr(lower(\
+            " AND strpos(lower(\
                 COALESCE(p.content, '') || ' ' || COALESCE(p.author_identifier, '') || ' ' || COALESCE(l.notes, '') \
                 || ' ' || COALESCE(a.classification, '') || ' ' || COALESCE(a.intent, '') || ' ' || COALESCE(a.explanation, '') \
                 || ' ' || replace(replace(replace(replace(COALESCE(a.requirements, '[]'), '[', ' '), ']', ' '), '\"', ' '), ',', ' ')\
@@ -2599,11 +2598,12 @@ pub async fn set_search_history_results(
         ];
         statements.push(
             db.prepare(
-                "INSERT OR IGNORE INTO search_history_results \
+                "INSERT INTO search_history_results \
                  (search_id, post_id, user_id, position, analysis_status, analysis_error_code, \
                   analysis_error_message, analysis_attempts, updated_at, analysis_deferred, \
                   lease_expires_at) \
-                 SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, NULL FROM posts WHERE id = ? AND user_id = ?",
+                 SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, NULL FROM posts WHERE id = ? AND user_id = ? \
+                 ON CONFLICT DO NOTHING",
             )
             .bind(&values)
             .map_err(ApiError::internal)?,
@@ -2751,9 +2751,10 @@ pub async fn enqueue_automation_job(
     let available_at = input.available_at.unwrap_or(&timestamp);
     let _ = execute(
         db,
-        "INSERT OR IGNORE INTO automation_jobs \
+        "INSERT INTO automation_jobs \
          (id, user_id, type, dedupe_key, status, attempts, max_attempts, available_at, payload, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?) \
+         ON CONFLICT DO NOTHING",
         &[
             js_str(&id),
             js_str(input.user_id),

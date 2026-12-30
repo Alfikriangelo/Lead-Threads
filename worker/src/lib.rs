@@ -33,32 +33,36 @@ mod search_date_range;
 mod search_plan;
 mod threads;
 
+use serde_json::Value;
 use worker::*;
 
-#[event(fetch)]
-pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+/// Native HTTP entrypoint for the shared Rust search engine.
+pub async fn handle_request(req: Request, env: Env) -> Result<Response> {
     api::handle(req, env).await
 }
 
-/// Cloudflare Cron Triggers mirror the original pg_cron schedule:
-/// - `6 * * * *`: hourly learning profile refresh
-/// - `7 * * * *`: hourly scheduled search automation
-/// - `* * * * *`: queue worker draining scheduled analyses and auto-replies
-#[event(scheduled)]
-pub async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
-    let cron = event.cron();
-    let result: std::result::Result<(), api::ApiError> = match cron.as_str() {
-        "6 * * * *" => match env.d1("DB") {
-            Ok(db) => learning::run_scheduled_learning(&env, &db).await.map(|_| ()),
-            Err(error) => Err(api::ApiError::internal(error)),
-        },
-        "7 * * * *" => scheduler::run_scheduled_searches(&env).await.map(|_| ()),
-        "* * * * *" => scheduler::run_scheduled_analysis_queue(&env)
-            .await
-            .map(|_| ()),
-        _ => Ok(()),
-    };
-    if let Err(error) = result {
-        console_error!("scheduled job failed ({}): {}", cron, error.message);
-    }
+/// Hourly learning profile refresh.
+pub async fn run_learning(env: &Env) -> Result<Value> {
+    let db = env
+        .d1("DB")
+        .map_err(|error| Error::new(error.to_string()))?;
+    learning::run_scheduled_learning(env, &db)
+        .await
+        .map_err(|error| Error::new(error.message))
+}
+
+/// Hourly scheduled search automation.
+pub async fn run_scheduled_searches(env: &Env) -> Result<Value> {
+    let summary = scheduler::run_scheduled_searches(env)
+        .await
+        .map_err(|error| Error::new(error.message))?;
+    serde_json::to_value(summary).map_err(Error::from)
+}
+
+/// Analysis/reply queue drain.
+pub async fn run_scheduled_analysis_queue(env: &Env) -> Result<Value> {
+    let summary = scheduler::run_scheduled_analysis_queue(env)
+        .await
+        .map_err(|error| Error::new(error.message))?;
+    serde_json::to_value(summary).map_err(Error::from)
 }

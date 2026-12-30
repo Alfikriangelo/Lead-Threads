@@ -1,7 +1,8 @@
--- pg_cron triggers are retired now that Cloudflare Cron Triggers run the Worker
--- directly (6 * * * * learn, 7 * * * * schedule, * * * * * queue process).
--- Keeping the pg_cron jobs active duplicated every minute/hourly invocation
--- through pg_net against the Vercel URLs that proxy to the Worker.
+-- pg_cron triggers are retired now that the shared Rust engine runs scheduled
+-- automation from GitHub Actions (.github/workflows/learn.yml: hourly learn +
+-- schedule + queue process against the engine schema). Keeping the pg_cron
+-- jobs active duplicated every minute/hourly invocation through pg_net against
+-- the old Vercel Worker proxy URLs.
 --
 -- The earlier migrations (20261225000003 and 20261226000002) still create these
 -- jobs on fresh databases, so this migration removes them deterministically.

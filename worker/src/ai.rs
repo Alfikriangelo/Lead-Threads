@@ -748,7 +748,7 @@ fn rate_limit_delay(env: &Env, failure_count: i64, retry_after_ms: Option<f64>) 
         return 0.0;
     }
     let exponential = base * 2f64.powf((failure_count - 1).max(0) as f64);
-    let jitter = (js_sys::Math::random() * base.min(250.0)).floor();
+    let jitter = (crate::api::random_unit_f64() * base.min(250.0)).floor();
     exponential + jitter
 }
 

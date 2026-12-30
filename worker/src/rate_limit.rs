@@ -9,7 +9,7 @@ thread_local! {
 /// the Next.js implementation's per-instance protection.
 pub fn enforce(user_id: &str, action: &str, limit: i64, window_ms: f64) -> bool {
     let key = format!("{user_id}:{action}");
-    let now = js_sys::Date::now();
+    let now = crate::api::now_ms();
     BUCKETS.with(|buckets| {
         let mut map = buckets.borrow_mut();
         if map.len() > 5_000 {

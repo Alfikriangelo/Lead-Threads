@@ -645,7 +645,7 @@ async fn send_scheduled_replies(
 
     'outer: for history in histories {
         let (replied, max_replies, halted) = {
-            let guard = state.borrow();
+            let guard = state.lock().expect("automation state poisoned");
             (guard.replied, guard.max_replies, guard.halted)
         };
         if replied >= max_replies || halted {
@@ -659,13 +659,13 @@ async fn send_scheduled_replies(
             break;
         }
         if now_ms() >= deadline_ms {
-            state.borrow_mut().incomplete = true;
+            state.lock().expect("automation state poisoned").incomplete = true;
             break;
         }
         let items = match db::get_search_history_results(db, &schedule.user_id, &history.id).await {
             Ok(items) => items,
             Err(error) => {
-                state.borrow_mut().errors.push(safe_error_from_api(
+                state.lock().expect("automation state poisoned").errors.push(safe_error_from_api(
                     &error,
                     "Could not load scheduled search results.",
                 ));
@@ -674,7 +674,7 @@ async fn send_scheduled_replies(
         };
         for item in items {
             let (replied, max_replies, halted) = {
-                let guard = state.borrow();
+                let guard = state.lock().expect("automation state poisoned");
                 (guard.replied, guard.max_replies, guard.halted)
             };
             if replied >= max_replies {
@@ -691,7 +691,7 @@ async fn send_scheduled_replies(
                 break 'outer;
             }
             if now_ms() >= deadline_ms {
-                state.borrow_mut().incomplete = true;
+                state.lock().expect("automation state poisoned").incomplete = true;
                 break 'outer;
             }
             if let Some(candidates) = &remaining_candidates {
@@ -925,7 +925,7 @@ async fn run_one_schedule_inner(
     }
 
     let (state_replied, state_leads_saved, state_errors, state_incomplete, state_blocked) = {
-        let guard = state.borrow();
+        let guard = state.lock().expect("automation state poisoned");
         (
             guard.replied,
             guard.leads_saved,
@@ -1551,8 +1551,8 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
                     )
                     .await?;
                     if !pending.post_ids.is_empty() {
-                        let state_ref = std::rc::Rc::new(std::cell::RefCell::new(reply_state));
-                        let replied_before_send = state_ref.borrow().replied;
+                        let state_ref = std::sync::Arc::new(std::sync::Mutex::new(reply_state));
+                        let replied_before_send = state_ref.lock().expect("automation state poisoned").replied;
                         send_scheduled_replies(
                             env,
                             &db,
@@ -1565,7 +1565,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
                         )
                         .await?;
                         let (replied_now, incomplete, halted) = {
-                            let guard = state_ref.borrow();
+                            let guard = state_ref.lock().expect("automation state poisoned");
                             (guard.replied, guard.incomplete, guard.halted)
                         };
                         if replied_now > replied_before_send {
@@ -1745,5 +1745,3 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         results,
     })
 }
-
-

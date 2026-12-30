@@ -45,8 +45,31 @@ export function isSupabaseConfigured(): boolean {
   return Boolean(getSupabaseUrl() && getSupabaseAnonKey());
 }
 
-/** Base URL of the Rust Cloudflare Worker backend when configured. */
+/**
+ * Explicit opt-in for the same-origin Vercel Rust Function deployment.
+ * When enabled, Next rewrites `/api/*` to `/api/engine` and the store talks to
+ * the Rust engine through this deployment instead of a separate Worker origin.
+ */
+export function isRustEngineMode(): boolean {
+  const value = read("RUST_ENGINE_ENABLED")?.toLowerCase();
+  return value === "true" || value === "1";
+}
+
+function normalizeOrigin(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+/** Base URL of the Rust engine backend (Cloudflare Worker or same-origin Vercel function). */
 export function getWorkerApiOrigin(): string | undefined {
+  if (isRustEngineMode()) {
+    const vercelHost =
+      read("VERCEL_PROJECT_PRODUCTION_URL") ?? read("VERCEL_URL");
+    if (vercelHost) return normalizeOrigin(vercelHost);
+    const site = read("NEXT_PUBLIC_SITE_URL");
+    if (site) return normalizeOrigin(site);
+    return "http://localhost:3000";
+  }
   return read("WORKER_API_ORIGIN")?.replace(/\/+$/, "");
 }
 
@@ -56,7 +79,7 @@ export function isWorkerMode(): boolean {
 
 export function getAppMode(): AppMode {
   if (read("APP_MODE")?.toLowerCase() === "demo") return "demo";
-  if (getWorkerApiOrigin()) return "worker";
+  if (isRustEngineMode() || getWorkerApiOrigin()) return "worker";
   return isSupabaseConfigured() ? "supabase" : "demo";
 }
 

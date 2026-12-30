@@ -1,7 +1,6 @@
+use pbkdf2::pbkdf2_hmac;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
 use worker::*;
 
 use crate::api::{
@@ -21,63 +20,13 @@ const PBKDF2_ITERATIONS: u32 = 100_000;
 const PBKDF2_SALT_BYTES: usize = 16;
 const PBKDF2_OUTPUT_BYTES: usize = 32;
 
-fn js_error(error: JsValue) -> ApiError {
-    ApiError::internal(format!("{error:?}"))
-}
-
 async fn derive_pbkdf2_sha256(
     password: &str,
     salt: &[u8],
     iterations: u32,
 ) -> ApiResult<Vec<u8>> {
-    let crypto: web_sys::Crypto =
-        js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("crypto"))
-            .map_err(js_error)?
-            .unchecked_into();
-    let subtle = crypto.subtle();
-    let key_data: js_sys::Object =
-        js_sys::Uint8Array::from(password.as_bytes()).unchecked_into();
-    let usages = js_sys::Array::new();
-    usages.push(&JsValue::from_str("deriveBits"));
-    let key = JsFuture::from(
-        subtle
-            .import_key_with_str("raw", &key_data, "PBKDF2", false, &usages)
-            .map_err(js_error)?,
-    )
-    .await
-    .map_err(js_error)?
-    .unchecked_into::<web_sys::CryptoKey>();
-    let params = js_sys::Object::new();
-    js_sys::Reflect::set(
-        &params,
-        &JsValue::from_str("name"),
-        &JsValue::from_str("PBKDF2"),
-    )
-    .map_err(js_error)?;
-    let salt_value: JsValue = js_sys::Uint8Array::from(salt).into();
-    js_sys::Reflect::set(&params, &JsValue::from_str("salt"), &salt_value).map_err(js_error)?;
-    js_sys::Reflect::set(
-        &params,
-        &JsValue::from_str("iterations"),
-        &JsValue::from_f64(iterations as f64),
-    )
-    .map_err(js_error)?;
-    js_sys::Reflect::set(
-        &params,
-        &JsValue::from_str("hash"),
-        &JsValue::from_str("SHA-256"),
-    )
-    .map_err(js_error)?;
-    let derived = JsFuture::from(
-        subtle
-            .derive_bits_with_object(&params, &key, (PBKDF2_OUTPUT_BYTES * 8) as u32)
-            .map_err(js_error)?,
-    )
-    .await
-    .map_err(js_error)?;
-    let bytes = js_sys::Uint8Array::new(&derived);
     let mut output = vec![0u8; PBKDF2_OUTPUT_BYTES];
-    bytes.copy_to(&mut output);
+    pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, iterations, &mut output);
     Ok(output)
 }
 
@@ -188,8 +137,8 @@ pub async fn current_session(req: &Request, env: &Env) -> ApiResult<Option<(User
     let token_hash = hash_token(&token);
     let now = now_iso();
     let values = [
-        wasm_bindgen::JsValue::from_str(&token_hash),
-        wasm_bindgen::JsValue::from_str(&now),
+        worker::JsValue::from_str(&token_hash),
+        worker::JsValue::from_str(&now),
     ];
     let row: Option<User> = db
         .prepare(
@@ -225,7 +174,7 @@ pub async fn create_session(env: &Env, user_id: &str) -> ApiResult<String> {
     let expires = date_iso_from_ms(now_ms() + SESSION_LIFETIME_MS);
 
     // Opportunistically prune expired sessions.
-    let prune = [wasm_bindgen::JsValue::from_str(&now)];
+    let prune = [worker::JsValue::from_str(&now)];
     let _ = db
         .prepare("DELETE FROM sessions WHERE expires_at <= ?")
         .bind(&prune)
@@ -234,11 +183,11 @@ pub async fn create_session(env: &Env, user_id: &str) -> ApiResult<String> {
         .await;
 
     let values = [
-        wasm_bindgen::JsValue::from_str(&id),
-        wasm_bindgen::JsValue::from_str(user_id),
-        wasm_bindgen::JsValue::from_str(&token_hash),
-        wasm_bindgen::JsValue::from_str(&expires),
-        wasm_bindgen::JsValue::from_str(&now),
+        worker::JsValue::from_str(&id),
+        worker::JsValue::from_str(user_id),
+        worker::JsValue::from_str(&token_hash),
+        worker::JsValue::from_str(&expires),
+        worker::JsValue::from_str(&now),
     ];
     db.prepare(
         "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) \
@@ -258,7 +207,7 @@ pub async fn delete_session(req: &Request, env: &Env) -> ApiResult<()> {
     };
     let db = env.d1("DB").map_err(ApiError::internal)?;
     let hash = hash_token(&token);
-    let values = [wasm_bindgen::JsValue::from_str(&hash)];
+    let values = [worker::JsValue::from_str(&hash)];
     db.prepare("DELETE FROM sessions WHERE token_hash = ?")
         .bind(&values)
         .map_err(ApiError::internal)?
@@ -273,7 +222,7 @@ pub async fn find_user_with_secret_by_email(
     email: &str,
 ) -> ApiResult<Option<UserWithSecret>> {
     let db = env.d1("DB").map_err(ApiError::internal)?;
-    let values = [wasm_bindgen::JsValue::from_str(&email.to_lowercase())];
+    let values = [worker::JsValue::from_str(&email.to_lowercase())];
     db.prepare(
         "SELECT id, email, full_name AS fullName, password_hash AS passwordHash, \
                 created_at AS createdAt, updated_at AS updatedAt \
@@ -288,7 +237,7 @@ pub async fn find_user_with_secret_by_email(
 
 pub async fn find_user_by_id(env: &Env, user_id: &str) -> ApiResult<Option<User>> {
     let db = env.d1("DB").map_err(ApiError::internal)?;
-    let values = [wasm_bindgen::JsValue::from_str(user_id)];
+    let values = [worker::JsValue::from_str(user_id)];
     db.prepare(
         "SELECT id, email, full_name AS fullName, created_at AS createdAt, updated_at AS updatedAt \
          FROM users WHERE id = ? LIMIT 1",

@@ -252,9 +252,7 @@ fn parse_google_place(raw: &Value) -> Option<LocalLeadUpsert> {
         .or_else(|| clean_text_value(record.get("internationalPhoneNumber"), 80));
     let website_uri = sanitize_http_url(record.get("websiteUri"), 1000);
     let google_maps_url = sanitize_http_url(record.get("googleMapsUri"), 1000).unwrap_or_else(|| {
-        let encoded = js_sys::encode_uri_component(&place_id)
-            .as_string()
-            .unwrap_or_else(|| place_id.clone());
+        let encoded = crate::api::encode_uri_component(&place_id);
         format!("https://www.google.com/maps/place/?q=place_id:{encoded}")
     });
     let location = record.get("location").and_then(Value::as_object);

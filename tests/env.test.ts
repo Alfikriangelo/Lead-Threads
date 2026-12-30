@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
   DEFAULT_THREADS_SCOPES,
+  getAppMode,
   getDemoRequestEmailConfig,
   getGoogleMapsApiKey,
+  getWorkerApiOrigin,
   isGoogleMapsConfigured,
   isMetaThreadsApiEnabled,
+  isRustEngineMode,
   isThreadsConfigured,
 } from "@/lib/env";
 
@@ -19,6 +22,14 @@ const ENV_KEYS = [
   "DEMO_REQUEST_FROM_EMAIL",
   "DEMO_REQUEST_TO_EMAIL",
   "DEMO_REQUEST_FORMSUBMIT_TOKEN",
+  "APP_MODE",
+  "RUST_ENGINE_ENABLED",
+  "WORKER_API_ORIGIN",
+  "VERCEL_PROJECT_PRODUCTION_URL",
+  "VERCEL_URL",
+  "NEXT_PUBLIC_SITE_URL",
+  "SUPABASE_URL",
+  "SUPABASE_ANON_KEY",
 ] as const;
 
 function setEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>) {
@@ -31,6 +42,74 @@ function setEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>) {
 
 afterEach(() => {
   setEnv({});
+});
+
+describe("Rust engine configuration", () => {
+  it("is disabled by default and keeps Supabase/demo mode selection", () => {
+    setEnv({});
+    assert.equal(isRustEngineMode(), false);
+    assert.equal(getWorkerApiOrigin(), undefined);
+    assert.equal(getAppMode(), "demo");
+    setEnv({
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_ANON_KEY: "anon-key",
+    });
+    assert.equal(getAppMode(), "supabase");
+  });
+
+  it("derives the same-origin API origin when enabled", () => {
+    setEnv({
+      RUST_ENGINE_ENABLED: "true",
+      VERCEL_PROJECT_PRODUCTION_URL: "lead-threads.vercel.app",
+    });
+    assert.equal(isRustEngineMode(), true);
+    assert.equal(getWorkerApiOrigin(), "https://lead-threads.vercel.app");
+    assert.equal(getAppMode(), "worker");
+
+    setEnv({
+      RUST_ENGINE_ENABLED: "1",
+      VERCEL_PROJECT_PRODUCTION_URL: "https://preview.vercel.app/",
+      NEXT_PUBLIC_SITE_URL: "https://site.example",
+    });
+    assert.equal(getWorkerApiOrigin(), "https://preview.vercel.app");
+
+    setEnv({
+      RUST_ENGINE_ENABLED: "true",
+      VERCEL_URL: "abc.vercel.app",
+    });
+    assert.equal(getWorkerApiOrigin(), "https://abc.vercel.app");
+
+    setEnv({
+      RUST_ENGINE_ENABLED: "true",
+      NEXT_PUBLIC_SITE_URL: "site.example/",
+    });
+    assert.equal(getWorkerApiOrigin(), "https://site.example");
+
+    setEnv({ RUST_ENGINE_ENABLED: "true" });
+    assert.equal(getWorkerApiOrigin(), "http://localhost:3000");
+
+    setEnv({
+      RUST_ENGINE_ENABLED: "true",
+      APP_MODE: "demo",
+    });
+    assert.equal(getAppMode(), "demo");
+  });
+
+  it("prefers Rust engine mode over WORKER_API_ORIGIN and ignores non-matching flags", () => {
+    setEnv({
+      RUST_ENGINE_ENABLED: "true",
+      WORKER_API_ORIGIN: "https://worker.example/",
+      VERCEL_URL: "abc.vercel.app",
+    });
+    assert.equal(getWorkerApiOrigin(), "https://abc.vercel.app");
+
+    setEnv({ WORKER_API_ORIGIN: "https://worker.example/" });
+    assert.equal(getWorkerApiOrigin(), "https://worker.example");
+
+    setEnv({ RUST_ENGINE_ENABLED: "yes" });
+    assert.equal(isRustEngineMode(), false);
+    assert.equal(getWorkerApiOrigin(), undefined);
+  });
 });
 
 describe("Meta Threads API feature flag", () => {

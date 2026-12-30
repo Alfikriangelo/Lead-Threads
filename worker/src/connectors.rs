@@ -163,7 +163,7 @@ fn parse_cursor_offset(cursor: Option<&str>) -> Result<i64, ConnectorError> {
 }
 
 fn now_ms() -> f64 {
-    js_sys::Date::now()
+    crate::api::now_ms()
 }
 
 // ---------------------------------------------------------------------------
@@ -343,9 +343,7 @@ fn iso_from_ms(ms: f64) -> Option<String> {
     if !ms.is_finite() {
         return None;
     }
-    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
-    let iso = date.to_iso_string();
-    iso.as_string()
+    crate::api::iso_from_ms(ms)
 }
 
 fn extract_published_at(row: &Map<String, Value>) -> Option<String> {
@@ -425,8 +423,8 @@ fn extract_permalink(row: &Map<String, Value>, author: Option<&str>) -> Option<S
     }
     let code = optional_string(row.get("code"))?;
     let author = author?;
-    let encoded_author = js_sys::encode_uri_component(author).as_string()?;
-    let encoded_code = js_sys::encode_uri_component(&code).as_string()?;
+    let encoded_author = crate::api::encode_uri_component(author);
+    let encoded_code = crate::api::encode_uri_component(&code);
     Some(format!(
         "https://www.threads.com/@{encoded_author}/post/{encoded_code}"
     ))

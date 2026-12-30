@@ -84,22 +84,69 @@ pub fn random_token() -> String {
     hex::encode(random_bytes(32))
 }
 
+const MAX_JS_DATE_MS: f64 = 8.64e15;
+
+fn clipped_epoch_ms(ms: f64) -> Option<i64> {
+    if ms.is_finite() && (-MAX_JS_DATE_MS..=MAX_JS_DATE_MS).contains(&ms) {
+        Some(ms.trunc() as i64)
+    } else {
+        None
+    }
+}
+
+pub fn iso_from_ms(ms: f64) -> Option<String> {
+    clipped_epoch_ms(ms)
+        .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+        .map(|date| {
+            use chrono::SecondsFormat;
+            date.to_rfc3339_opts(SecondsFormat::Millis, true)
+        })
+}
+
 pub fn now_iso() -> String {
-    js_sys::Date::new_0()
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default()
+    use chrono::SecondsFormat;
+    chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 pub fn date_iso_from_ms(ms: f64) -> String {
-    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms))
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default()
+    iso_from_ms(ms).unwrap_or_default()
 }
 
 pub fn now_ms() -> f64 {
-    js_sys::Date::now()
+    chrono::Utc::now().timestamp_millis() as f64
+}
+
+pub fn wib_date_string_from_ms(ms: f64) -> String {
+    let Some(epoch_ms) = clipped_epoch_ms(ms) else {
+        return "1970-01-01".to_string();
+    };
+    let wib_ms = epoch_ms.saturating_add(7 * 3600 * 1000);
+    let Some(date) = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(wib_ms) else {
+        return "1970-01-01".to_string();
+    };
+    date.format("%Y-%m-%d").to_string()
+}
+
+pub fn random_unit_f64() -> f64 {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes).expect("secure random source unavailable");
+    let value = u64::from_le_bytes(bytes) >> 11;
+    value as f64 / (1u64 << 53) as f64
+}
+
+pub fn encode_uri_component(value: &str) -> String {
+    use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    const ENCODE_URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'!')
+        .remove(b'~')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+    utf8_percent_encode(value, ENCODE_URI_COMPONENT).to_string()
 }
 
 pub fn json_success<T: Serialize>(data: T, status: u16) -> Response {

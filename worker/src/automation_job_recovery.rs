@@ -167,7 +167,7 @@ pub async fn recover_orphaned_automation_jobs_for_user(
         None => match load_scheduled_automation_send_state(db, &schedule, now_ms_value).await {
             Ok(state) => {
                 // The loaded state is a snapshot; wrap it for shared outcome accounting.
-                std::rc::Rc::new(std::cell::RefCell::new(state))
+                std::sync::Arc::new(std::sync::Mutex::new(state))
             }
             Err(_) => create_automation_send_state(schedule.max_replies_per_run),
         },

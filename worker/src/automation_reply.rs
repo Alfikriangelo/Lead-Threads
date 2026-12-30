@@ -1,8 +1,7 @@
 //! Scheduled automation reply gates and immediate analysis handling.
 //! Mirrors `lib/services/automation-reply.ts`.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Map, Value};
 use worker::{D1Database, Env};
@@ -43,10 +42,10 @@ pub struct AutomationSendState {
     pub halted: bool,
 }
 
-pub type AutomationSendStateRef = Rc<RefCell<AutomationSendState>>;
+pub type AutomationSendStateRef = Arc<Mutex<AutomationSendState>>;
 
 pub fn create_automation_send_state(max_replies_per_run: i64) -> AutomationSendStateRef {
-    Rc::new(RefCell::new(AutomationSendState {
+    Arc::new(Mutex::new(AutomationSendState {
         max_replies: max_replies_per_run.max(0),
         ..AutomationSendState::default()
     }))
@@ -714,7 +713,7 @@ pub fn record_automation_outcome(
     state: &AutomationSendStateRef,
     outcome: &AutomatedReplyOutcome,
 ) {
-    let mut state = state.borrow_mut();
+    let mut state = state.lock().expect("automation state poisoned");
     match outcome {
         AutomatedReplyOutcome::Sent => state.replied += 1,
         AutomatedReplyOutcome::Blocked { reason } => {
@@ -831,12 +830,12 @@ pub async fn handle_scheduled_analysis_item(
         .await
         {
             Ok(lead) => {
-                context.state.borrow_mut().leads_saved += 1;
+                context.state.lock().expect("automation state poisoned").leads_saved += 1;
                 lead
             }
             Err(error) => {
                 let message = safe_error_from_api(&error, "Could not save a scheduled lead.");
-                context.state.borrow_mut().errors.push(message.clone());
+                context.state.lock().expect("automation state poisoned").errors.push(message.clone());
                 fail_analysis_job(db, user_id, analysis_job_id.as_deref(), &message).await;
                 let metadata = json!({ "postId": item.post.id, "historyId": history.id });
                 record_event_safe(
@@ -855,7 +854,7 @@ pub async fn handle_scheduled_analysis_item(
     let _ = lead;
 
     let (halted, budget_done) = {
-        let state = context.state.borrow();
+        let state = context.state.lock().expect("automation state poisoned");
         (state.halted, state.replied >= state.max_replies)
     };
     if halted || budget_done {

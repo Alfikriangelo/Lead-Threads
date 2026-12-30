@@ -279,7 +279,7 @@ async fn build_immediate_automation_context(
         .unwrap_or_else(|| "hourly".to_string());
     let state = match automation.and_then(|options| options.state.clone()) {
         Some(state) => state,
-        None => std::rc::Rc::new(std::cell::RefCell::new(
+        None => std::sync::Arc::new(std::sync::Mutex::new(
             load_scheduled_automation_send_state(db, &schedule, now_value).await?,
         )),
     };

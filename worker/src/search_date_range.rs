@@ -3,12 +3,7 @@
 use crate::http_client::parse_time_ms;
 
 pub fn get_wib_date_string(now_ms: f64) -> String {
-    let wib_ms = now_ms + 7.0 * 3600.0 * 1000.0;
-    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(wib_ms));
-    let year = date.get_utc_full_year();
-    let month = date.get_utc_month() + 1;
-    let day = date.get_utc_date();
-    format!("{year:04}-{month:02}-{day:02}")
+    crate::api::wib_date_string_from_ms(now_ms)
 }
 
 fn parse_iso_date(date: &str) -> (i32, u32, u32) {

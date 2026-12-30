@@ -34,6 +34,10 @@ Thumbs.db
 # local database backups
 /backups/
 
+# Rust engine workspace build output
+/target/
+/runtime/target/
+
 # rust worker build output and local wrangler state
 /worker/target/
 /worker/build/

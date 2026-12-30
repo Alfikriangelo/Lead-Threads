@@ -1,51 +1,81 @@
-name: Hourly Automation (manual fallback)
+name: Hourly Automation (Rust engine)
 
 on:
-  # Hourly execution is scheduled in Supabase Postgres with pg_cron + pg_net
-  # (supabase/migrations/20261225000003_hourly_pg_cron.sql). GitHub scheduled
-  # workflows were not firing reliably for this repository, so keep this
-  # workflow as a manual backup trigger only.
+  # Hourly shared Rust engine batch: feedback learning, scheduled searches,
+  # and the queued analysis/reply drain. Runs against Supabase Postgres using
+  # the same `engine` schema as the Vercel Rust API function.
+  schedule:
+    - cron: "7 * * * *"
   workflow_dispatch:
+    inputs:
+      commands:
+        description: "Batch commands to run (hourly, or space-separated: check learn schedule process)"
+        required: false
+        default: "hourly"
 
 concurrency:
   group: hourly-automation
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
-  automate:
+  batch:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: Check automation secret
-        id: secret_check
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check database secret
         env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          if [ -z "$CRON_SECRET" ]; then
-            echo "::error::Repository secret CRON_SECRET is missing. Add the same value configured for the production deployment."
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Repository secret SUPABASE_DB_URL is missing. Add the Postgres connection string for the shared engine schema."
             exit 1
           fi
-      - name: Trigger scheduled learning
-        if: steps.secret_check.outcome == 'success'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Build Rust batch runner
+        run: cargo build --release -p lead-threads-batch --bin batch
+
+      - name: Run Rust engine batch
         env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+          APP_ENV: production
+          APP_ORIGIN: ${{ vars.APP_ORIGIN || 'https://lead-threads.vercel.app' }}
+          NEXT_PUBLIC_SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL || 'https://lead-threads.vercel.app' }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+          GROQ_FALLBACK_MODELS: ${{ vars.GROQ_FALLBACK_MODELS }}
+          AI_FALLBACK_HEURISTIC_ON_429: ${{ vars.AI_FALLBACK_HEURISTIC_ON_429 }}
+          AI_REQUEST_TIMEOUT_MS: ${{ vars.AI_REQUEST_TIMEOUT_MS }}
+          AI_ANALYSIS_CAP_PER_SEARCH: ${{ vars.AI_ANALYSIS_CAP_PER_SEARCH }}
+          AI_RETRY_BASE_DELAY_MS: ${{ vars.AI_RETRY_BASE_DELAY_MS }}
+          THREADS_META_API_ENABLED: ${{ vars.THREADS_META_API_ENABLED }}
+          THREADS_APP_ID: ${{ secrets.THREADS_APP_ID }}
+          THREADS_APP_SECRET: ${{ secrets.THREADS_APP_SECRET }}
+          THREADS_REDIRECT_URI: ${{ vars.THREADS_REDIRECT_URI }}
+          THREADS_SCOPES: ${{ vars.THREADS_SCOPES }}
+          TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
+          THREADS_CKELEPEL_ENABLED: ${{ vars.THREADS_CKELEPEL_ENABLED }}
+          THREADS_CKELEPEL_AUTHORIZATION_STATUS: ${{ vars.THREADS_CKELEPEL_AUTHORIZATION_STATUS }}
+          THREADS_CKELEPEL_REVIEW_REFERENCE: ${{ secrets.THREADS_CKELEPEL_REVIEW_REFERENCE }}
+          SEARCH_MAX_KEYWORDS: ${{ vars.SEARCH_MAX_KEYWORDS }}
+          SEARCH_MAX_RESULTS: ${{ vars.SEARCH_MAX_RESULTS }}
+          COOKIE_SECURE: "true"
         run: |
-          curl --fail-with-body --silent --show-error --max-time 75 \
-            -X POST "https://lead-threads.vercel.app/api/cron/learn" \
-            -H "Authorization: Bearer $CRON_SECRET"
-      - name: Trigger hourly search automation
-        if: always() && steps.secret_check.outcome == 'success'
-        env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: |
-          curl --fail-with-body --silent --show-error --max-time 75 \
-            -X POST "https://lead-threads.vercel.app/api/cron/schedule" \
-            -H "Authorization: Bearer $CRON_SECRET"
-      - name: Drain queued scheduled analyses
-        if: always() && steps.secret_check.outcome == 'success'
-        env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: |
-          curl --fail-with-body --silent --show-error --max-time 75 \
-            -X POST "https://lead-threads.vercel.app/api/cron/process" \
-            -H "Authorization: Bearer $CRON_SECRET"
+          ./target/release/batch check
+          ./target/release/batch ${{ inputs.commands || 'hourly' }}

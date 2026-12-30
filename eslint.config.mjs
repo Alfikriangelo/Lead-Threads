@@ -11,5 +11,11 @@ export default defineConfig([
     "build/**",
     "next-env.d.ts",
     "screenshots/**",
+    "backups/**",
+    "target/**",
+    "worker/build/**",
+    "worker/target/**",
+    "worker/.wrangler/**",
+    "runtime/target/**",
   ]),
 ]);

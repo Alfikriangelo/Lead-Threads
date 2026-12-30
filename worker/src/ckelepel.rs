@@ -1942,12 +1942,7 @@ pub(crate) fn matches_query_terms(content: &str, terms: &[String]) -> bool {
 }
 
 fn wib_date_string(ms: f64) -> String {
-    let wib_ms = ms + 7.0 * 3600.0 * 1000.0;
-    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(wib_ms));
-    let year = date.get_utc_full_year();
-    let month = date.get_utc_month() + 1;
-    let day = date.get_utc_date();
-    format!("{year:04}-{month:02}-{day:02}")
+    crate::api::wib_date_string_from_ms(ms)
 }
 
 pub fn is_within_wib_date_range(
