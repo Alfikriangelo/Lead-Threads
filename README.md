@@ -350,10 +350,12 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261230000001_unschedule_pg_cron_worker_triggers.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261230000002_engine_schema.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql
    ```
 
-   The final migration creates the dedicated `engine` schema used by the
-   shared Rust search engine. It mirrors the Cloudflare D1 tables, indexes,
+   The `20261230000002_engine_schema.sql` migration creates the dedicated
+   `engine` schema used by the shared Rust search engine. It mirrors the Cloudflare D1 tables, indexes,
    defaults, and constraints in Postgres (`TEXT` ISO timestamps, `INTEGER`
    booleans, JSON-as-text arrays) so the same Rust SQL and JSON models work on
    both backends. The engine connects with `search_path=engine,public`.
@@ -435,13 +437,19 @@ One Rust search engine serves both manual/API traffic and hourly automation:
   the same origin using `SUPABASE_DB_URL` against the `engine` schema. Keep
   `SUPABASE_URL` and `SUPABASE_ANON_KEY` in the Vercel environment as well.
   Do not set `WORKER_API_ORIGIN` when using same-origin Rust engine mode.
-- **Hourly automation:** `.github/workflows/learn.yml` builds the Rust batch
-  binary (`cargo build --release -p lead-threads-batch --bin batch`) and runs
-  `batch check` followed by `batch hourly` (learning, scheduled searches, and
-  queued analysis/reply drain) on GitHub Actions. Configure the same
-  `SUPABASE_DB_URL`, Groq, Threads/Meta, and encryption secrets/variables in
-  the GitHub repository settings. `batch` also accepts individual
-  `check`, `learn`, `schedule`, and `process` commands.
+- **Hourly automation:** Supabase `pg_cron` + `pg_net` calls the Vercel Rust
+  routes `/api/cron/learn` (minute 6), `/api/cron/schedule` (minute 7), and
+  `/api/cron/process` (every minute), so scheduled searches, queued analysis
+  drain, and auto-replies run through the same Rust engine on Vercel. Store
+  `CRON_SECRET` in Supabase Vault as `lead_threads_cron_secret` and apply
+  `supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql`.
+  `.github/workflows/learn.yml` remains as a manual `workflow_dispatch`
+  fallback that builds the Rust batch binary (`cargo build --release
+  -p lead-threads-batch --bin batch`) and runs `batch check` followed by
+  `batch hourly`; `batch` also accepts individual `check`, `learn`, `schedule`,
+  and `process` commands. Configure the same `SUPABASE_DB_URL`, Groq,
+  Threads/Meta, and encryption secrets/variables in the GitHub repository
+  settings for manual fallback runs.
 - **Database import (optional):** to copy data from the Supabase backup JSON,
   run `node scripts/supabase-to-engine.mjs <backup-json-dir> <output.sql>` and
   apply the generated SQL to the `engine` schema.
@@ -681,11 +689,13 @@ workflow `.github/workflows/learn.yml` remains available for manual
 
 ### Hourly automation scheduler
 
-With the shared Rust engine deployment, the hourly work runs in the GitHub
-Actions Rust batch (`.github/workflows/learn.yml`, `batch hourly`), and
+With the shared Rust engine deployment, Supabase `pg_cron` + `pg_net` calls
+the Vercel Rust routes `/api/cron/learn`, `/api/cron/schedule`, and
+`/api/cron/process` on the same schedules as before. The earlier
 `supabase/migrations/20261230000001_unschedule_pg_cron_worker_triggers.sql`
-retires the older pg_cron jobs. The endpoint descriptions below remain valid
-for the Supabase/Worker compatibility modes.
+migration is kept for history; `supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql`
+restores the jobs idempotently. `.github/workflows/learn.yml` (`batch hourly`)
+remains available for manual `workflow_dispatch` runs only.
 
 Each user can configure one hourly schedule from Settings or
 `GET/PUT /api/schedule`: enabled toggle, natural-language goal and/or keywords,
@@ -768,8 +778,11 @@ bearer token from Supabase Vault, so a missing secret or failed HTTP call is
 visible in `cron.job_run_details` and `net._http_response` instead of silently
 returning 401. `20261225000003_hourly_pg_cron.sql` schedules the hourly learn
 and sweep jobs; `20261226000002_queue_pg_cron.sql` schedules the queue worker
-every minute. The GitHub Actions workflow remains as a manual
-`workflow_dispatch` fallback with a secret check and `curl --fail-with-body`.
+every minute; and `20261230000003_reinstate_pg_cron_engine_triggers.sql`
+restores those jobs for the Vercel Rust engine routes after an earlier
+migration moved them to GitHub Actions. The GitHub Actions workflow remains as
+a manual `workflow_dispatch` fallback with a secret check and `curl
+--fail-with-body`.
 
 ### Threads setup
 

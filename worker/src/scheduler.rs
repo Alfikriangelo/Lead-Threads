@@ -52,11 +52,13 @@ const MIN_ANALYSIS_ITEM_BUDGET_MS: f64 = 10_000.0;
 /// Discovery leaves at least one analysis slot before the next background handoff.
 const SEARCH_ANALYSIS_RESERVE_MS: f64 = MIN_ANALYSIS_ITEM_BUDGET_MS;
 const RECENT_SCHEDULED_HISTORY_LIMIT: i64 = 100;
-/// Cloudflare Workers Free gives ~2s CPU and ~50 subrequests per invocation.
-/// Cron invocations therefore process a small slice and leave the rest for the
-/// next tick (pending result rows / active histories / automation jobs).
+/// Cron invocations process bounded slices inside their wall-clock budget and
+/// leave any remainder for the next minute tick (pending result rows / active
+/// histories / automation jobs). The item cap keeps a single Vercel Rust
+/// invocation from fanning out unbounded work while still allowing the minute
+/// queue worker to drain a multi-post backlog well inside the 45s budget.
 const CRON_MAX_SCHEDULES_PER_RUN: usize = 1;
-const CRON_ANALYSIS_ITEMS_PER_RUN: i64 = 1;
+const CRON_ANALYSIS_ITEMS_PER_RUN: i64 = 10;
 const CRON_MAX_REPLIES_PER_INVOCATION: i64 = 1;
 
 #[derive(Debug, Clone, Serialize)]

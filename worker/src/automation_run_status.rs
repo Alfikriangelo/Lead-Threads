@@ -167,7 +167,7 @@ pub fn present_automation_run(
             error_message: run_error_message.map(str::to_string),
             analysis_progress: "pending".to_string(),
             analysis_note: Some(
-                "Background analysis in progress. Finishes automatically within a minute."
+                "Background analysis in progress. Continues automatically in the background."
                     .to_string(),
             ),
             analysis_progress_text,

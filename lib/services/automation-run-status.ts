@@ -145,7 +145,7 @@ export function presentAutomationRun(
       errorMessage: run.errorMessage,
       analysisProgress: "pending",
       analysisNote:
-        "Background analysis in progress. Finishes automatically within a minute.",
+        "Background analysis in progress. Continues automatically in the background.",
       analysisProgressText,
       analysisEtaText,
       analysisResolved: false,
