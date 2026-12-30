@@ -872,6 +872,12 @@ pub async fn home_feed_search(
                 "Threads home feed took too long to respond. Please try again.",
             ))
         }
+        Err(error) if error == "redirect_loop" => {
+            return Err(ConnectorError::new(
+                "token_expired",
+                "Your saved Threads session cookie was rejected. Save a fresh cookie in Settings.",
+            ))
+        }
         Err(_) => {
             return Err(ConnectorError::new(
                 "provider_error",
@@ -1123,6 +1129,12 @@ async fn fetch_community_page(
                 "Threads Communities took too long to respond. Please try again.",
             ))
         }
+        Err(error) if error == "redirect_loop" => {
+            return Err(ConnectorError::new(
+                "token_expired",
+                "Your saved Threads session cookie was rejected. Save a fresh cookie in Settings.",
+            ))
+        }
         Err(_) => {
             return Err(ConnectorError::new(
                 "provider_error",
@@ -1264,7 +1276,14 @@ pub async fn community_search(
                 fetch_community_page(community, keyword, cookie_ref, deadline).await
             }
         });
-        outcomes.extend(join_all(futures).await);
+        let chunk_outcomes = join_all(futures).await;
+        let cookie_rejected = chunk_outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, Err(error) if error.code == "token_expired"));
+        outcomes.extend(chunk_outcomes);
+        if cookie_rejected {
+            break;
+        }
     }
 
     let successes: Vec<&CommunityPage> = outcomes.iter().filter_map(|o| o.as_ref().ok()).collect();

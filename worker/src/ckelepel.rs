@@ -840,6 +840,7 @@ async fn package_search_threads(
     let mut init_has_next_page = false;
     let mut aborted = false;
     let mut any_response_ok = false;
+    let mut redirect_loop_count = 0usize;
 
     const FACET_BATCH_SIZE: usize = 4;
     for (batch_index, chunk) in facet_urls.chunks(FACET_BATCH_SIZE).enumerate() {
@@ -859,6 +860,7 @@ async fn package_search_threads(
         });
         let batch_results = join_all(batch_futures).await;
         let mut all_timed_out = true;
+        let mut batch_redirect_loops = 0usize;
         for (offset, res) in batch_results.into_iter().enumerate() {
             let url_index = batch_index * FACET_BATCH_SIZE + offset;
             let html = match res {
@@ -874,6 +876,10 @@ async fn package_search_threads(
                 Err(error) => {
                     if !is_timeout_error(&error) {
                         all_timed_out = false;
+                    }
+                    if error == "redirect_loop" {
+                        redirect_loop_count += 1;
+                        batch_redirect_loops += 1;
                     }
                     String::new()
                 }
@@ -910,6 +916,22 @@ async fn package_search_threads(
         if all_timed_out && collected.is_empty() && !any_response_ok {
             return Err(timeout_error());
         }
+        if batch_redirect_loops == chunk.len() && collected.is_empty() && !any_response_ok {
+            break;
+        }
+    }
+
+    if redirect_loop_count > 0 && collected.is_empty() && !any_response_ok {
+        if cookie.is_some() {
+            return Err(ConnectorError::new(
+                "token_expired",
+                "Your saved Threads session cookie was rejected. Save a fresh cookie in Settings.",
+            ));
+        }
+        return Err(ConnectorError::new(
+            "provider_error",
+            "Live Threads search was redirected unexpectedly. Please try again.",
+        ));
     }
 
     if collected.len() < limit {
@@ -2114,7 +2136,7 @@ pub async fn ckelepel_search(
         .map(|given| (now_ms() + timeout_ms as f64).min(given))
         .unwrap_or_else(|| now_ms() + timeout_ms as f64);
 
-    let invoke_search = |strict: bool| {
+    let invoke_search = |strict: bool, cookie: Option<&str>| {
         let keywords = cleaned_keywords.clone();
         let cookie = cookie.map(str::to_string);
         async move {
@@ -2136,7 +2158,9 @@ pub async fn ckelepel_search(
             .await
             {
                 Ok(raw) => Ok(raw),
-                Err(error) if error.code == "timeout" => Err(error),
+                Err(error) if matches!(error.code.as_str(), "timeout" | "token_expired") => {
+                    Err(error)
+                }
                 Err(_) => Err(ConnectorError::new(
                     "provider_error",
                     "Live Threads search could not complete the search.",
@@ -2153,7 +2177,17 @@ pub async fn ckelepel_search(
     // keeping broader matches from the same HTTP crawl, avoiding a duplicate
     // 20-second sequential re-fetch of the exact same URLs. Local term
     // validation (`matches_query_terms`) still filters the merged pool below.
-    let raw = invoke_search(false).await?;
+    let raw = match invoke_search(false, cookie).await {
+        Ok(raw) => raw,
+        Err(error) if error.code == "token_expired" && cookie.is_some() => {
+            notes.push(
+                "Your saved Threads session cookie was rejected; public Threads search ran without it. Save a fresh cookie in Settings to include home-feed and Threads Communities posts."
+                    .to_string(),
+            );
+            invoke_search(false, None).await?
+        }
+        Err(error) => return Err(error),
+    };
     let (combined_posts, diags) = normalize_ckelepel_results(&raw, &retrieved_at)?;
     diagnostics.extend(diags);
 

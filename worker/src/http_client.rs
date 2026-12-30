@@ -74,6 +74,8 @@ pub async fn request_with_timeout(
     let response = builder.send().await.map_err(|error| {
         if error.is_timeout() {
             "timeout".to_string()
+        } else if error.is_redirect() {
+            "redirect_loop".to_string()
         } else {
             error.to_string()
         }
