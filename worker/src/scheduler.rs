@@ -59,6 +59,9 @@ const RECENT_SCHEDULED_HISTORY_LIMIT: i64 = 100;
 /// queue worker to drain a multi-post backlog well inside the 45s budget.
 const CRON_MAX_SCHEDULES_PER_RUN: usize = 1;
 const CRON_ANALYSIS_ITEMS_PER_RUN: i64 = 10;
+/// Reserve most of each queue tick for active scheduled histories so abandoned
+/// manual searches cannot starve hourly automation.
+const CRON_MANUAL_SWEEP_ITEMS_PER_RUN: i64 = 4;
 const CRON_MAX_REPLIES_PER_INVOCATION: i64 = 1;
 
 #[derive(Debug, Clone, Serialize)]
@@ -1469,6 +1472,9 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
     // hourly schedules always keep their analysis/reply budget.
     let manual_sweep_deadline_ms = (started_at + GLOBAL_ANALYSIS_SWEEP_BUDGET_MS)
         .min(analysis_deadline_ms);
+    let mut manual_analysis_items =
+        CRON_MANUAL_SWEEP_ITEMS_PER_RUN.min(remaining_analysis_items);
+    let manual_items_before = manual_analysis_items;
     drain_generic_active_histories(
         env,
         &db,
@@ -1477,9 +1483,12 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         &mut results,
         &mut total_processed,
         &mut total_pending,
-        &mut remaining_analysis_items,
+        &mut manual_analysis_items,
     )
     .await;
+    remaining_analysis_items = (remaining_analysis_items
+        - (manual_items_before - manual_analysis_items).max(0))
+    .max(0);
 
     'outer: for schedule in schedules.into_iter().take(CRON_MAX_SCHEDULES_PER_RUN) {
         if now_ms() >= analysis_deadline_ms {
