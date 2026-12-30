@@ -42,6 +42,9 @@ pub struct ProcessSearchAnalysisOptions {
     pub concurrency: Option<i64>,
     pub now_ms: Option<f64>,
     pub automation: Option<ScheduledAutomationOptions>,
+    /// Hard cap on claimed items per invocation so a single request or cron
+    /// tick never exceeds Cloudflare Workers free CPU/subrequest budgets.
+    pub max_items: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -622,10 +625,20 @@ pub async fn process_search_analysis_batch(
             .unwrap_or(DEFAULT_ANALYSIS_BATCH_CONCURRENCY)
     };
     let concurrency = requested_concurrency.clamp(1, MAX_ANALYSIS_BATCH_CONCURRENCY);
+    let max_items = options.max_items.map(|value| value.max(0));
 
     while deadline_at - current_time() >= min_item_budget_ms {
+        if let Some(max_items) = max_items {
+            if processed >= max_items {
+                break;
+            }
+        }
+        let claim_slots = match max_items {
+            Some(max_items) => (max_items - processed).clamp(0, concurrency) as usize,
+            None => concurrency as usize,
+        };
         let mut claimed: Vec<(Post, i64)> = Vec::new();
-        for _ in 0..concurrency {
+        for _ in 0..claim_slots {
             if deadline_at - current_time() < min_item_budget_ms {
                 break;
             }

@@ -4,6 +4,8 @@
 //! analysis, and reply generation using Rust `regex`. The two JS patterns
 //! that used lookarounds are evaluated with small helpers instead.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::{Regex, RegexSet};
@@ -13,6 +15,50 @@ use crate::post_language::detect_post_language;
 
 pub const PORTFOLIO_URL: &str = "https://alfikriportfolio.vercel.app/";
 const REPLY_MAX_CHARS: usize = 500;
+/// Bounded per-isolate caches for deterministic heuristic results. Isolates
+/// are reused across requests, so caching here avoids repeating expensive
+/// regex work while keeping memory bounded (the cache is cleared on overflow).
+const HEURISTIC_CACHE_MAX_ENTRIES: usize = 256;
+
+thread_local! {
+    /// Keyed by normalized text.
+    static NON_BUYER_GUARD_CACHE: RefCell<BTreeMap<String, Option<NonBuyerGuard>>> =
+        RefCell::new(BTreeMap::new());
+    /// Keyed by raw post content; stores analysis without generated reply.
+    static HEURISTIC_BASE_CACHE: RefCell<BTreeMap<String, AiAnalysis>> =
+        RefCell::new(BTreeMap::new());
+    /// Keyed by raw post content; stores prefilter result (reply-free).
+    static PREFILTER_CACHE: RefCell<BTreeMap<String, Option<AiAnalysis>>> =
+        RefCell::new(BTreeMap::new());
+}
+
+fn insert_bounded<V>(map: &mut BTreeMap<String, V>, key: &str, value: V) {
+    if map.len() >= HEURISTIC_CACHE_MAX_ENTRIES {
+        map.clear();
+    }
+    map.insert(key.to_string(), value);
+}
+
+fn cached_guard(text: &str) -> Option<NonBuyerGuard> {
+    if let Some(cached) = NON_BUYER_GUARD_CACHE.with(|cell| cell.borrow().get(text).cloned()) {
+        return cached;
+    }
+    let result = detect_non_buyer_guard_normalized(text);
+    NON_BUYER_GUARD_CACHE.with(|cell| insert_bounded(&mut cell.borrow_mut(), text, result.clone()));
+    result
+}
+
+fn cached_base_analysis(content: &str) -> AiAnalysis {
+    if let Some(cached) = HEURISTIC_BASE_CACHE.with(|cell| cell.borrow().get(content).cloned()) {
+        return cached;
+    }
+    let text = normalize_text(content);
+    let analysis = analyze_heuristic_normalized(content, None, &text, false);
+    HEURISTIC_BASE_CACHE.with(|cell| {
+        insert_bounded(&mut cell.borrow_mut(), content, analysis.clone())
+    });
+    analysis
+}
 
 fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|error| panic!("invalid heuristic regex ({error}): {pattern}"))
@@ -601,7 +647,7 @@ fn has_first_person_buyer_need(text: &str) -> bool {
 
 pub fn detect_non_buyer_guard(content: &str) -> Option<NonBuyerGuard> {
     let text = normalize_text(content);
-    detect_non_buyer_guard_normalized(&text)
+    cached_guard(&text)
 }
 
 fn detect_non_buyer_guard_normalized(text: &str) -> Option<NonBuyerGuard> {
@@ -1279,11 +1325,23 @@ pub fn generate_heuristic_reply(category: &str, content: &str, author: Option<&s
 // ---------------------------------------------------------------------------
 
 pub fn analyze_heuristic(content: &str, author: Option<&str>) -> AiAnalysis {
-    let text = normalize_text(content);
-    analyze_heuristic_normalized(content, author, &text)
+    let mut analysis = cached_base_analysis(content);
+    if analysis.is_relevant && analysis.suggested_reply.is_none() {
+        analysis.suggested_reply = Some(generate_heuristic_reply(
+            &analysis.classification,
+            content,
+            author,
+        ));
+    }
+    analysis
 }
 
-fn analyze_heuristic_normalized(content: &str, author: Option<&str>, text: &str) -> AiAnalysis {
+fn analyze_heuristic_normalized(
+    content: &str,
+    author: Option<&str>,
+    text: &str,
+    include_reply: bool,
+) -> AiAnalysis {
     let detection = detect_category(text);
     let category = detection.category;
     let is_relevant = category != "Not Relevant" && category != "General Business Discussion";
@@ -1443,24 +1501,36 @@ fn analyze_heuristic_normalized(content: &str, author: Option<&str>, text: &str)
         score: if is_relevant { score } else { score.min(49) },
         priority,
         explanation,
-        suggested_reply: if is_relevant {
+        suggested_reply: if is_relevant && include_reply {
             Some(generate_heuristic_reply(category, content, author))
         } else {
             None
         },
     };
-    match detect_non_buyer_guard_normalized(text) {
+    match cached_guard(text) {
         Some(guard) => apply_non_buyer_guard(analysis, guard),
         None => analysis,
     }
 }
 
 pub fn prefilter_non_relevant(content: &str, author: Option<&str>) -> Option<AiAnalysis> {
-    let text = normalize_text(content);
-    let analysis = analyze_heuristic_normalized(content, author, &text);
+    let _ = author;
+    if let Some(cached) = PREFILTER_CACHE.with(|cell| cell.borrow().get(content).cloned()) {
+        return cached;
+    }
+    let result = compute_prefilter_non_relevant(content);
+    PREFILTER_CACHE.with(|cell| {
+        insert_bounded(&mut cell.borrow_mut(), content, result.clone())
+    });
+    result
+}
+
+fn compute_prefilter_non_relevant(content: &str) -> Option<AiAnalysis> {
+    let analysis = cached_base_analysis(content);
     if analysis.is_relevant {
         return None;
     }
+    let text = normalize_text(content);
     if negative_need().is_match(&text) {
         return Some(analysis);
     }
@@ -1476,6 +1546,7 @@ pub fn prefilter_non_relevant(content: &str, author: Option<&str>) -> Option<AiA
     ) {
         return Some(analysis);
     }
+    let inventory_signals = inventory_signal_count(&text);
     let has_signal = business_terms().is_match(&text)
         || website_term().is_match(&text)
         || ecommerce().is_match(&text)
@@ -1483,8 +1554,8 @@ pub fn prefilter_non_relevant(content: &str, author: Option<&str>) -> Option<AiA
         || developer_term().is_match(&text)
         || developer_need().is_match(&text)
         || inventory_app().is_match(&text)
-        || inventory_signal_count(&text) >= 2
-        || (prefilter_signal_soft().is_match(&text) && inventory_signal_count(&text) >= 1)
+        || inventory_signals >= 2
+        || (inventory_signals >= 1 && prefilter_signal_soft().is_match(&text))
         || prefilter_signal_custom().is_match(&text);
     if !has_signal {
         return Some(analysis);
@@ -1618,5 +1689,57 @@ pub fn analyze_goal_heuristic(
         priority: priority.to_string(),
         explanation,
         suggested_reply: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(analysis: &AiAnalysis) -> String {
+        format!("{analysis:?}")
+    }
+
+    #[test]
+    fn bounded_cache_clears_on_overflow() {
+        let mut map = BTreeMap::new();
+        for i in 0..(HEURISTIC_CACHE_MAX_ENTRIES + 44) {
+            insert_bounded(&mut map, &i.to_string(), i);
+        }
+        assert!(!map.is_empty());
+        assert!(map.len() <= HEURISTIC_CACHE_MAX_ENTRIES);
+    }
+
+    #[test]
+    fn guard_cache_matches_uncached_result() {
+        let content = "Saya butuh jasa pembuatan website untuk toko online saya, budget 5 juta.";
+        let normalized = normalize_text(content);
+        let expected = detect_non_buyer_guard_normalized(&normalized);
+        assert_eq!(detect_non_buyer_guard(content), expected);
+        assert_eq!(detect_non_buyer_guard(content), expected);
+    }
+
+    #[test]
+    fn prefilter_cache_does_not_drop_generated_reply() {
+        let content = "I need a website for my business";
+        assert!(prefilter_non_relevant(content, Some("@budi")).is_none());
+        let first = analyze_heuristic(content, Some("@budi"));
+        let second = analyze_heuristic(content, Some("@budi"));
+        assert_eq!(snapshot(&first), snapshot(&second));
+        assert!(first.is_relevant);
+        let reply = first.suggested_reply.expect("relevant analysis has reply");
+        assert!(reply.contains("budi"));
+    }
+
+    #[test]
+    fn prefilter_cache_matches_repeated_calls() {
+        let content = "I don't need a website for my business, just asking.";
+        let first = prefilter_non_relevant(content, Some("@budi"));
+        let second = prefilter_non_relevant(content, Some("@budi"));
+        match (first, second) {
+            (Some(a), Some(b)) => assert_eq!(snapshot(&a), snapshot(&b)),
+            (None, None) => {}
+            other => panic!("prefilter cache changed result: {other:?}"),
+        }
     }
 }

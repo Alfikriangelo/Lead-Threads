@@ -52,6 +52,12 @@ const MIN_ANALYSIS_ITEM_BUDGET_MS: f64 = 10_000.0;
 /// Discovery leaves at least one analysis slot before the next background handoff.
 const SEARCH_ANALYSIS_RESERVE_MS: f64 = MIN_ANALYSIS_ITEM_BUDGET_MS;
 const RECENT_SCHEDULED_HISTORY_LIMIT: i64 = 100;
+/// Cloudflare Workers Free gives ~2s CPU and ~50 subrequests per invocation.
+/// Cron invocations therefore process a small slice and leave the rest for the
+/// next tick (pending result rows / active histories / automation jobs).
+const CRON_MAX_SCHEDULES_PER_RUN: usize = 1;
+const CRON_ANALYSIS_ITEMS_PER_RUN: i64 = 1;
+const CRON_MAX_REPLIES_PER_INVOCATION: i64 = 1;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -312,10 +318,15 @@ async fn drain_history_analysis(
     automation_deadline_ms: f64,
     trigger: &str,
     automation_state: &AutomationSendStateRef,
+    max_items: Option<i64>,
 ) -> ApiResult<DrainResult> {
     let mut processed = 0i64;
     let mut done = false;
+    let mut items_left = max_items.unwrap_or(i64::MAX).max(0);
     loop {
+        if items_left <= 0 {
+            break;
+        }
         let remaining = deadline_ms - now_ms();
         if remaining <= 0.0 {
             break;
@@ -332,6 +343,7 @@ async fn drain_history_analysis(
                 deadline_at: Some(automation_deadline_ms),
                 state: Some(automation_state.clone()),
             }),
+            max_items: Some(items_left),
         };
         let batch =
             analysis_queue::process_search_analysis_batch(env, db, user_id, history_id, &options)
@@ -341,11 +353,12 @@ async fn drain_history_analysis(
             break;
         };
         processed += batch.processed;
+        items_left -= batch.processed.max(0);
         if batch.done {
             done = true;
             break;
         }
-        if batch.deferred || batch.processed == 0 {
+        if batch.deferred || batch.processed == 0 || items_left <= 0 {
             break;
         }
     }
@@ -775,39 +788,45 @@ async fn run_one_schedule_inner(
     discovery_job_id: Option<&str>,
 ) -> ApiResult<ScheduleRunResult> {
     let user_id = schedule.user_id.as_str();
+    let background_cron = trigger == "hourly";
     let effective_community_ids = resolve_schedule_community_ids(env, schedule, user_id).await;
 
-    let _ = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
-        env,
-        db,
-        user_id,
-        now_ms(),
-        analysis_deadline_ms,
-        Some(trigger),
-        Some(state),
-    )
-    .await;
-
-    let mut histories = list_scheduled_histories(db, user_id).await?;
-    let active = histories
-        .iter()
-        .find(|history| is_active_history(history))
-        .cloned();
-    if let Some(active) = active {
-        progress.search_history_id = Some(active.id.clone());
-        let drained = drain_history_analysis(
+    let mut had_active_history = false;
+    if !background_cron {
+        let _ = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
             env,
             db,
             user_id,
-            &active.id,
+            now_ms(),
             analysis_deadline_ms,
-            deadline_ms,
-            trigger,
-            state,
+            Some(trigger),
+            Some(state),
         )
-        .await?;
-        if !drained.done {
-            progress.analysis_pending = true;
+        .await;
+
+        let histories = list_scheduled_histories(db, user_id).await?;
+        let active = histories
+            .iter()
+            .find(|history| is_active_history(history))
+            .cloned();
+        if let Some(active) = active {
+            had_active_history = true;
+            progress.search_history_id = Some(active.id.clone());
+            let drained = drain_history_analysis(
+                env,
+                db,
+                user_id,
+                &active.id,
+                analysis_deadline_ms,
+                deadline_ms,
+                trigger,
+                state,
+                Some(CRON_ANALYSIS_ITEMS_PER_RUN),
+            )
+            .await?;
+            if !drained.done {
+                progress.analysis_pending = true;
+            }
         }
     }
 
@@ -840,55 +859,68 @@ async fn run_one_schedule_inner(
         }
     }
 
-    histories = list_scheduled_histories(db, user_id).await?;
-    let scoped_histories: Vec<SearchHistoryRecord> = histories
-        .into_iter()
-        .filter(|history| history_matches_schedule_scope(schedule, history))
-        .collect();
-    let lead_deadline_ms = if schedule.auto_reply {
-        deadline_ms - MIN_REPLY_SEND_BUDGET_MS
-    } else {
-        deadline_ms
-    };
-    let lead_result = ensure_relevant_leads(db, user_id, &scoped_histories, lead_deadline_ms).await;
     let mut errors: Vec<String> = Vec::new();
-    errors.extend(lead_result.errors.clone());
-    if lead_result.incomplete {
-        errors.push(
-            "Some leads will be saved automatically as analysis continues.".to_string(),
-        );
-    }
+    let mut reply_blocked_reasons: Vec<String> = Vec::new();
+    let mut lead_result_new_leads = 0i64;
+    if background_cron {
+        // Hourly cron only runs discovery; the per-minute queue drains pending
+        // analyses and sends replies so this invocation stays inside free limits.
+        if queued_new_history_id.is_some() || had_active_history {
+            progress.analysis_pending = true;
+        }
+    } else {
+        let histories = list_scheduled_histories(db, user_id).await?;
+        let scoped_histories: Vec<SearchHistoryRecord> = histories
+            .into_iter()
+            .filter(|history| history_matches_schedule_scope(schedule, history))
+            .collect();
+        let lead_deadline_ms = if schedule.auto_reply {
+            deadline_ms - MIN_REPLY_SEND_BUDGET_MS
+        } else {
+            deadline_ms
+        };
+        let lead_result =
+            ensure_relevant_leads(db, user_id, &scoped_histories, lead_deadline_ms).await;
+        lead_result_new_leads = lead_result.new_leads;
+        errors.extend(lead_result.errors.clone());
+        if lead_result.incomplete {
+            errors.push(
+                "Some leads will be saved automatically as analysis continues.".to_string(),
+            );
+        }
 
-    let reply_blocked_reasons = send_scheduled_replies(
-        env,
-        db,
-        schedule,
-        trigger,
-        &scoped_histories,
-        deadline_ms,
-        state,
-        None,
-    )
-    .await?;
+        reply_blocked_reasons = send_scheduled_replies(
+            env,
+            db,
+            schedule,
+            trigger,
+            &scoped_histories,
+            deadline_ms,
+            state,
+            None,
+        )
+        .await?;
 
-    if let Some(history_id) = queued_new_history_id {
-        if now_ms() < analysis_deadline_ms {
-            let drained = drain_history_analysis(
-                env,
-                db,
-                user_id,
-                &history_id,
-                analysis_deadline_ms,
-                deadline_ms,
-                trigger,
-                state,
-            )
-            .await?;
-            if !drained.done {
+        if let Some(history_id) = queued_new_history_id {
+            if now_ms() < analysis_deadline_ms {
+                let drained = drain_history_analysis(
+                    env,
+                    db,
+                    user_id,
+                    &history_id,
+                    analysis_deadline_ms,
+                    deadline_ms,
+                    trigger,
+                    state,
+                    Some(CRON_ANALYSIS_ITEMS_PER_RUN),
+                )
+                .await?;
+                if !drained.done {
+                    progress.analysis_pending = true;
+                }
+            } else {
                 progress.analysis_pending = true;
             }
-        } else {
-            progress.analysis_pending = true;
         }
     }
 
@@ -902,7 +934,7 @@ async fn run_one_schedule_inner(
             guard.blocked_reasons.clone(),
         )
     };
-    progress.leads_saved_count = state_leads_saved + lead_result.new_leads;
+    progress.leads_saved_count = state_leads_saved + lead_result_new_leads;
     progress.replied_count = state_replied;
     let state_errors_empty = state_errors.is_empty();
     errors.extend(state_errors);
@@ -1254,49 +1286,12 @@ pub async fn run_scheduled_searches(env: &Env) -> ApiResult<ScheduledSearchSumma
     let sweep_budget_ms = DEFAULT_SCHEDULE_RUN_BUDGET_MS.max(1_000.0);
     let sweep_deadline_ms = now_ms() + sweep_budget_ms;
     let mut results: Vec<ScheduleRunResult> = Vec::new();
-    for schedule in schedules {
+    for schedule in schedules.into_iter().take(CRON_MAX_SCHEDULES_PER_RUN) {
         let remaining_ms = sweep_deadline_ms - now_ms();
         if remaining_ms < 1_000.0 {
-            let message = "Skipped because the hourly automation time budget was reached. This schedule will retry on the next hourly run.";
-            let started_at = now_ms();
-            let started_iso = date_iso_from_ms(started_at);
-            let _ = db::update_search_schedule_run(
-                &db,
-                &schedule.user_id,
-                db::UpdateSearchScheduleRunPatch {
-                    last_run_at: Some(&started_iso),
-                    last_run_status: Some("failed"),
-                    last_run_error: Some(Some(message)),
-                    last_fetched_count: Some(0),
-                    last_replied_count: Some(0),
-                },
-            )
-            .await;
-            save_schedule_run(
-                &db,
-                "hourly",
-                &schedule,
-                "failed",
-                started_at,
-                now_ms(),
-                0,
-                0,
-                0,
-                false,
-                None,
-                Some(message),
-            )
-            .await;
-            results.push(ScheduleRunResult {
-                user_id: schedule.user_id.clone(),
-                status: "failed".to_string(),
-                fetched_count: 0,
-                leads_saved_count: 0,
-                replied_count: 0,
-                analysis_pending: false,
-                error_message: Some(message.to_string()),
-            });
-            continue;
+            // Leave the remaining schedule untouched (including updated_at)
+            // so it stays at the front of the next hourly cron tick.
+            break;
         }
         results.push(
             run_one_schedule(
@@ -1337,14 +1332,29 @@ async fn drain_generic_active_histories(
     results: &mut Vec<ScheduledQueueHistoryResult>,
     total_processed: &mut i64,
     total_pending: &mut i64,
+    remaining_items: &mut i64,
 ) {
+    if *remaining_items <= 0 {
+        return;
+    }
     let histories = db::list_active_search_histories(db, 100)
         .await
         .unwrap_or_default();
-    for history in histories {
-        if exclude_scheduled && history.parameters.get("schedule") == Some(&Value::Bool(true)) {
-            continue;
-        }
+    let mut histories: Vec<SearchHistoryRecord> = histories
+        .into_iter()
+        .filter(|history| {
+            !(exclude_scheduled
+                && history.parameters.get("schedule") == Some(&Value::Bool(true)))
+        })
+        .collect();
+    if histories.is_empty() {
+        return;
+    }
+    // Rotate by minute so one long-running history cannot starve the rest.
+    let offset = ((now_ms() / 60_000.0).floor() as i64)
+        .rem_euclid(histories.len() as i64) as usize;
+    histories.rotate_left(offset);
+    for history in histories.into_iter().take(1) {
         let remaining_ms = deadline_ms - now_ms();
         if remaining_ms <= 0.0 {
             break;
@@ -1356,6 +1366,7 @@ async fn drain_generic_active_histories(
             concurrency: None,
             now_ms: None,
             automation: None,
+            max_items: Some((*remaining_items).max(0)),
         };
         match analysis_queue::process_search_analysis_batch(
             env,
@@ -1369,6 +1380,7 @@ async fn drain_generic_active_histories(
             Ok(Some(batch)) => {
                 *total_processed += batch.processed;
                 *total_pending += batch.remaining;
+                *remaining_items -= batch.processed.max(0);
                 results.push(ScheduledQueueHistoryResult {
                     user_id: history.user_id.clone(),
                     history_id: history.id.clone(),
@@ -1432,9 +1444,16 @@ async fn drain_generic_active_histories(
 
 pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueueSummary> {
     let db = env.d1("DB").map_err(ApiError::internal)?;
-    let schedules = db::list_schedules_for_cron(&db, CRON_SCHEDULE_LOAD_LIMIT).await?;
+    let mut schedules = db::list_schedules_for_cron(&db, CRON_SCHEDULE_LOAD_LIMIT).await?;
     let schedule_count = schedules.len() as i64;
     let started_at = now_ms();
+    if !schedules.is_empty() {
+        // Queue ticks do not update search_schedules.updated_at, so rotate the
+        // starting schedule every minute to share ticks fairly across users.
+        let offset = ((started_at / 60_000.0).floor() as i64)
+            .rem_euclid(schedules.len() as i64) as usize;
+        schedules.rotate_left(offset);
+    }
     let budget_ms = DEFAULT_QUEUE_DRAIN_BUDGET_MS.max(1_000.0);
     let deadline_ms = started_at + budget_ms;
     let analysis_deadline_ms = deadline_ms - REPLY_RESERVE_MS;
@@ -1443,6 +1462,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
     let mut total_pending = 0i64;
     let mut total_replied = 0i64;
 
+    let mut remaining_analysis_items = CRON_ANALYSIS_ITEMS_PER_RUN;
     // Recover abandoned manual searches first, but cap this pass so enabled
     // hourly schedules always keep their analysis/reply budget.
     let manual_sweep_deadline_ms = (started_at + GLOBAL_ANALYSIS_SWEEP_BUDGET_MS)
@@ -1455,17 +1475,18 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         &mut results,
         &mut total_processed,
         &mut total_pending,
+        &mut remaining_analysis_items,
     )
     .await;
 
-    'outer: for schedule in schedules {
+    'outer: for schedule in schedules.into_iter().take(CRON_MAX_SCHEDULES_PER_RUN) {
         if now_ms() >= analysis_deadline_ms {
             break;
         }
         let replied_since = date_iso_from_ms(now_ms());
 
         alert_for_queue_health(&db, &schedule.user_id, now_ms()).await;
-        let _ = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
+        let recovery = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
             env,
             &db,
             &schedule.user_id,
@@ -1475,6 +1496,11 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
             None,
         )
         .await;
+        if recovery.analysis_executed > 0 {
+            // A recovered job may already have saved a lead / sent a reply;
+            // leave remaining queue work for the next minute tick.
+            remaining_analysis_items = 0;
+        }
 
         let histories = match list_scheduled_histories(&db, &schedule.user_id).await {
             Ok(histories) => histories,
@@ -1503,11 +1529,19 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         let mut reply_reconciled_histories: Vec<SearchHistoryRecord> = Vec::new();
         if schedule.auto_reply
             && crate::threads::is_threads_configured(env)
+            && remaining_analysis_items > 0
             && now_ms() < analysis_deadline_ms
         {
             let reply_priority: ApiResult<()> = async {
-                let reply_state =
+                let mut reply_state =
                     load_scheduled_automation_send_state(&db, &schedule, now_ms()).await?;
+                if reply_state.replied < reply_state.max_replies {
+                    // Send at most one reply per minute tick so each invocation
+                    // stays well under Workers Free CPU/subrequest limits.
+                    reply_state.max_replies = (reply_state.replied
+                        + CRON_MAX_REPLIES_PER_INVOCATION)
+                        .min(reply_state.max_replies);
+                }
                 if reply_state.max_replies > 0 && reply_state.replied < reply_state.max_replies {
                     let pending = find_pending_automation_reply_scope(
                         &db,
@@ -1536,9 +1570,14 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
                         };
                         if replied_now > replied_before_send {
                             reply_reconciled_histories.extend(pending.histories);
+                            // One send per tick is enough work for a free-tier
+                            // invocation; analyze new items on the next minute.
+                            skip_analyses_for_reply_priority = true;
+                            remaining_analysis_items = 0;
                         }
                         if incomplete || halted {
                             skip_analyses_for_reply_priority = true;
+                            remaining_analysis_items = 0;
                         }
                     }
                 }
@@ -1557,7 +1596,10 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
                 .cloned()
                 .collect()
         };
-        for history in active {
+        for history in active.into_iter().take(1) {
+            if remaining_analysis_items <= 0 {
+                break;
+            }
             let remaining_ms = analysis_deadline_ms - now_ms();
             if remaining_ms <= 0.0 {
                 break 'outer;
@@ -1574,6 +1616,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
                     deadline_at: Some(deadline_ms),
                     state: None,
                 }),
+                max_items: Some(remaining_analysis_items),
             };
             match analysis_queue::process_search_analysis_batch(
                 env,
@@ -1588,6 +1631,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
                 Ok(Some(batch)) => {
                     total_processed += batch.processed;
                     total_pending += batch.remaining;
+                    remaining_analysis_items -= batch.processed.max(0);
                     results.push(ScheduledQueueHistoryResult {
                         user_id: schedule.user_id.clone(),
                         history_id: history.id.clone(),
@@ -1673,7 +1717,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         reconcile_pending_schedule_runs_for_user(&db, &schedule.user_id, None).await;
     }
 
-    if now_ms() < analysis_deadline_ms {
+    if now_ms() < analysis_deadline_ms && remaining_analysis_items > 0 {
         // Pick up anything still active, including scheduled histories whose
         // schedule was disabled or deleted while their analysis was running.
         drain_generic_active_histories(
@@ -1684,6 +1728,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
             &mut results,
             &mut total_processed,
             &mut total_pending,
+            &mut remaining_analysis_items,
         )
         .await;
     }

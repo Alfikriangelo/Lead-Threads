@@ -14,6 +14,11 @@ use crate::db;
 use crate::models::AutomationJob;
 use crate::observability::{record_event_safe, safe_error_from_api, safe_error_text};
 
+/// Cloudflare Workers Free allows ~50 subrequests and ~2s CPU per invocation.
+/// Recover and execute at most one orphaned job per tick; remaining jobs keep
+/// their expired lease and are picked up on the next minute/hour tick.
+const ORPHAN_RECOVERY_JOB_LIMIT: i64 = 1;
+
 #[derive(Debug, Clone, Default)]
 pub struct RecoveredAutomationJobsSummary {
     pub requeued: i64,
@@ -106,7 +111,7 @@ pub async fn recover_orphaned_automation_jobs_for_user(
         user_id,
         Some(&now_iso),
         None,
-        None,
+        Some(ORPHAN_RECOVERY_JOB_LIMIT),
     )
     .await
     {
@@ -136,7 +141,11 @@ pub async fn recover_orphaned_automation_jobs_for_user(
 
     let schedule = db::get_search_schedule(db, user_id).await.ok().flatten();
     let Some(schedule) = schedule else {
-        for job in &summary.analysis_jobs {
+        for job in summary
+            .analysis_jobs
+            .iter()
+            .take(ORPHAN_RECOVERY_JOB_LIMIT as usize)
+        {
             complete_or_fail_safely(db, user_id, &job.id, None).await;
         }
         record_recovery_event(
@@ -165,7 +174,7 @@ pub async fn recover_orphaned_automation_jobs_for_user(
     };
 
     let jobs = summary.analysis_jobs.clone();
-    for job in &jobs {
+    for job in jobs.iter().take(ORPHAN_RECOVERY_JOB_LIMIT as usize) {
         if now_ms_value >= deadline_at {
             break;
         }
