@@ -113,7 +113,7 @@ pub fn search_max_keywords(env: &Env) -> i64 {
 }
 
 pub fn search_max_results(env: &Env) -> i64 {
-    read_positive_int_clamped(env, "SEARCH_MAX_RESULTS", 50, 1, 100)
+    read_positive_int_clamped(env, "SEARCH_MAX_RESULTS", 200, 1, 200)
 }
 
 pub fn normalize_email(raw: &str) -> Option<String> {

@@ -51,7 +51,7 @@ pub async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     let cron = event.cron();
     let result: std::result::Result<(), api::ApiError> = match cron.as_str() {
         "6 * * * *" => match env.d1("DB") {
-            Ok(db) => learning::run_scheduled_learning(&db).await.map(|_| ()),
+            Ok(db) => learning::run_scheduled_learning(&env, &db).await.map(|_| ()),
             Err(error) => Err(api::ApiError::internal(error)),
         },
         "7 * * * *" => scheduler::run_scheduled_searches(&env).await.map(|_| ()),

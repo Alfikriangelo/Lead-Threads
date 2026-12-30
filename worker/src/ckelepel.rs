@@ -14,7 +14,7 @@ use crate::threads::{
 const THREADS_GRAPHQL_ENDPOINT: &str = "https://www.threads.com/graphql/query";
 const SEARCH_DOC_ID: &str = "28488931787378929";
 const REPLIES_DOC_ID: &str = "27798529199846702";
-const MAX_SEARCH_CANDIDATE_LIMIT: i64 = 300;
+const MAX_SEARCH_CANDIDATE_LIMIT: i64 = 600;
 const PACKAGE_FALLBACK_WINDOW_MS: f64 = 120_000.0;
 
 fn default_headers(cookie: Option<&str>) -> Vec<(&'static str, String)> {

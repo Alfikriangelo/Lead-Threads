@@ -1113,7 +1113,7 @@ fn normalize_schedule(mut schedule: SearchSchedule) -> SearchSchedule {
         schedule.language = "all".to_string();
     }
     let raw_limit = if schedule.limit == 0 { 20 } else { schedule.limit };
-    schedule.limit = raw_limit.clamp(1, 100);
+    schedule.limit = raw_limit.clamp(1, 200);
     let raw_replies = if schedule.max_replies_per_run == 0 {
         3
     } else {

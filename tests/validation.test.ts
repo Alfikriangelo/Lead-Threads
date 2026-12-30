@@ -456,9 +456,17 @@ describe("schedule validation", () => {
       searchScheduleSchema.safeParse({
         keywords: ["website"],
         source: "demo",
-        limit: 51,
+        limit: 201,
       }).success,
       false,
+    );
+    assert.equal(
+      searchScheduleSchema.safeParse({
+        keywords: ["website"],
+        source: "demo",
+        limit: 200,
+      }).success,
+      true,
     );
     assert.equal(
       searchScheduleSchema.safeParse({

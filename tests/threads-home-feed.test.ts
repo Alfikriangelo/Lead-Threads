@@ -614,7 +614,7 @@ describe("Threads home-feed connector", () => {
     assert.equal(third.nextCursor, undefined);
     assert.match(third.note ?? "", /current home-feed snapshot/i);
 
-    for (const cursor of ["abc", "300"]) {
+    for (const cursor of ["abc", "600"]) {
       await assert.rejects(
         connector.search({ ...baseInput, cursor }),
         (error: unknown) =>

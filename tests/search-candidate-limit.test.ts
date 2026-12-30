@@ -142,7 +142,9 @@ describe("search candidate pool", () => {
     assert.equal(getSearchCandidateLimit(10), 30);
     assert.equal(getSearchCandidateLimit(50), 150);
     assert.equal(getSearchCandidateLimit(80), 240);
-    assert.equal(getSearchCandidateLimit(120), 300);
+    assert.equal(getSearchCandidateLimit(120), 360);
+    assert.equal(getSearchCandidateLimit(200), 600);
+    assert.equal(getSearchCandidateLimit(250), 600);
     assert.equal(getSearchCandidateLimit(0), 3);
     assert.equal(getSearchCandidateLimit(Number.NaN), 3);
   });

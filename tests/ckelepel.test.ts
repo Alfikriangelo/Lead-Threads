@@ -214,7 +214,7 @@ describe("Ckelepel connector gating", () => {
       "invalid_request",
     );
     await expectCode(
-      { keywords: ["website"], limit: 10, cursor: "300" },
+      { keywords: ["website"], limit: 10, cursor: "600" },
       "invalid_request",
     );
     assert.equal(loaderCalls, 0);

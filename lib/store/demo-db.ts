@@ -306,7 +306,7 @@ function normalizeDatabase(raw: unknown): DemoDatabase {
               : "all",
             limit: Math.max(
               1,
-              numeric(item.limit, 20, 100),
+              numeric(item.limit, 20, 200),
             ),
             autoReply: item.autoReply === true,
             maxRepliesPerRun: Math.max(

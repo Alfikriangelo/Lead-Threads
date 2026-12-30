@@ -79,6 +79,6 @@ pub async fn learn(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn learn_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     verify_cron(&req, &ctx.env)?;
     let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
-    let summary = learning::run_scheduled_learning(&db).await?;
+    let summary = learning::run_scheduled_learning(&ctx.env, &db).await?;
     Ok(json_success(summary, 200))
 }

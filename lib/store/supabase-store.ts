@@ -259,7 +259,7 @@ function mapSearchSchedule(row: Row): SearchSchedule {
   const keywords = Array.isArray(row.keywords)
     ? row.keywords.filter((item): item is string => typeof item === "string")
     : [];
-  const limit = Math.min(100, Math.max(1, Math.floor(asNumber(row.result_limit) || 20)));
+  const limit = Math.min(200, Math.max(1, Math.floor(asNumber(row.result_limit) || 20)));
   const maxRepliesPerRun = Math.min(
     20,
     Math.max(1, Math.floor(asNumber(row.max_replies_per_run) || 3)),

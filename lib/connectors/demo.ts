@@ -69,7 +69,7 @@ export class DemoConnector extends AuthorizedDataConnector {
       }
       offset = parsed;
     }
-    const limit = Math.max(1, Math.min(input.limit || 20, 300));
+    const limit = Math.max(1, Math.min(input.limit || 20, 600));
     const matched = DEMO_POSTS.filter((post) => {
       if (!input.keywords.some((keyword) => matchesKeyword(post, keyword))) {
         return false;

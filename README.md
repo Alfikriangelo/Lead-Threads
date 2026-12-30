@@ -71,9 +71,9 @@ hardening, and the fail-closed third-party connector adapter).
   category or multiple selected categories, partial-result and per-post AI
   failure states, source diagnostics, and saved search history including
   empty, partial, failed, and rate-limited runs. A search fetches a larger
-  connector candidate pool (up to 300, three times the requested limit) before
-  filtering previously seen and learned-suppressed posts, so limits up to 50
-  still return up to 50 fresh matches when enough exist. Sources with cursor
+  connector candidate pool (up to 600, three times the requested limit) before
+  filtering previously seen and learned-suppressed posts, so limits up to 200
+  still return up to 200 fresh matches when enough exist. Sources with cursor
   pagination expose a Load more results button that fetches the next page
   without skipping unconsumed fresh candidates.
 - **Lead management.** Save leads from search results or manual import,
@@ -277,7 +277,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `AI_RETRY_BASE_DELAY_MS` | `500` | Base delay for 429 exponential backoff in milliseconds, clamped from 0 to 10000 |
 | `AI_FALLBACK_HEURISTIC_ON_429` | `true` | When AI inference fails (rate limit, provider error, timeout, or invalid response), fall back to the labeled local heuristic so every post keeps a relevant/not-relevant classification. Set `false` to return errors so failed analyses stay retryable |
 | `SEARCH_MAX_KEYWORDS` | `20` | Maximum keywords and generated goal queries per search, clamped from 1 to 20 |
-| `SEARCH_MAX_RESULTS` | `50` | Maximum result limit per search, clamped from 1 to 100 |
+| `SEARCH_MAX_RESULTS` | `200` | Maximum result limit per search, clamped from 1 to 200 |
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
 | `THREADS_APP_ID`, `THREADS_APP_SECRET` | empty | Optional Meta Threads API OAuth app credentials; used only when `THREADS_META_API_ENABLED=true` and all credentials are present |
 | `THREADS_REDIRECT_URI` | `${NEXT_PUBLIC_SITE_URL}/api/auth/threads/callback` | OAuth redirect URI for the optional Meta Threads API connector |
@@ -539,7 +539,7 @@ set.
 - When only keywords are given, no planner runs and behavior is unchanged.
 - Default limit is `min(20, SEARCH_MAX_RESULTS)`; requests above
   `SEARCH_MAX_RESULTS` fail validation. Connector candidate fetches are capped
-  at 300 posts. When a source supports pagination, the response includes
+  at 600 posts. When a source supports pagination, the response includes
   `nextCursor` and `hasMore`; passing that cursor back returns the next fresh
   page while advancing from consumed candidates rather than the full fetched
   batch. Sources without pagination reject a cursor with 422
@@ -623,7 +623,12 @@ feedback:
   unrelated post — there must be shared evidence.
 - **Positive feedback** feeds preferred keywords, topics, and categories back
   into AI prompts as soft calibration evidence and can recover near-miss
-  classifications during analysis.
+  classifications during analysis. The worker also uses the configured LLM to
+  extract the sentences, phrases, or concrete features from relevant feedback
+  that most likely caused it to be marked relevant, stores them as
+  `relevanceCauses` in the learned profile (with a deterministic fallback when
+  no AI key is available), and includes them in the analysis calibration
+  context.
 
 A SHA-256 feedback fingerprint (sorted `analysisId:feedback` pairs) gates each
 learning run: when nothing changed since the last stored profile for that user,
@@ -646,7 +651,7 @@ workflow `.github/workflows/learn.yml` remains available for manual
 Each user can configure one hourly schedule from Settings or
 `GET/PUT /api/schedule`: enabled toggle, natural-language goal and/or keywords,
 source (`demo`, `threads`, or `ckelepel_threads`), post language, result limit
-(up to `SEARCH_MAX_RESULTS`, default 50), auto-send toggle, and maximum
+(up to `SEARCH_MAX_RESULTS`, default 200), auto-send toggle, and maximum
 auto-sent replies per run (1 to 20, default 3). Settings are stored in
 `search_schedules` (`supabase/migrations/20261225000001_search_schedules.sql`).
 When no goal or keyword is set, validation rejects the schedule.
@@ -809,7 +814,7 @@ Important caveats before activation:
   `{ limit, expand: true, strict: true }` first and a
   `{ limit, expand: true, strict: false }` fallback when strict results are too
   few to fill the requested page. The adapter validates keywords, limit, and
-  date-range format, supports numeric offset cursors up to the 300-candidate
+  date-range format, supports numeric offset cursors up to the 600-candidate
   cap, rejects unknown options, maps only normalized fields, rejects malformed
   records safely, deduplicates strict and loose batches before slicing, enforces
   a timeout, and never emits SQLite writes, cookies, tokens, proxies, or
@@ -928,8 +933,8 @@ controls, Groq retry/timeout behavior with injected dependencies, connector
 gate fail-closed behavior and no-loader/package invocation, Ckelepel response
 normalization, malformed record diagnostics, deduplication, timeouts, demo
 store ownership and deletion, stored search history results, search
-orchestration partial failures, candidate-pool backfill up to the 50-result
-limit and 300-candidate pool, strict-first/loose-fallback connector behavior,
+orchestration partial failures, candidate-pool backfill up to the 200-result
+limit and 600-candidate pool, strict-first/loose-fallback connector behavior,
 numeric cursor pagination, goal planning with query rotation and expanded
 bilingual synonyms, goal criteria matching, analysis prioritization, feedback
 learning including manual retraining,

@@ -11,7 +11,7 @@ use crate::threads::{
     ConnectorDiagnostic, ConnectorError, ConnectorPost, ConnectorSearchResult,
 };
 
-pub const MAX_SEARCH_CANDIDATE_LIMIT: i64 = 300;
+pub const MAX_SEARCH_CANDIDATE_LIMIT: i64 = 600;
 
 const HOME_URL: &str = "https://www.threads.com/";
 const COMMUNITY_SEARCH_URL: &str = "https://www.threads.com/search";

@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
-use worker::D1Database;
+use worker::{D1Database, Env};
 
 use crate::api::{now_iso, ApiError, ApiResult};
 use crate::db;
@@ -297,6 +297,127 @@ fn category_list(examples: &[Value]) -> Vec<String> {
     order
 }
 
+fn split_feedback_segments(text: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if matches!(ch, '.' | '!' | '?' | '\n' | ';' | '|') {
+            let trimmed = clean_whitespace(&current);
+            if trimmed.chars().count() >= 8 {
+                segments.push(trimmed);
+            }
+            current.clear();
+        } else {
+            current.push(ch);
+        }
+    }
+    let trimmed = clean_whitespace(&current);
+    if trimmed.chars().count() >= 8 {
+        segments.push(trimmed);
+    }
+    segments
+}
+
+const RELEVANCE_CAUSE_CUES: [&str; 26] = [
+    "butuh",
+    "membutuhkan",
+    "cari ",
+    "looking for",
+    "need ",
+    "needs ",
+    "hire",
+    "bikinin",
+    "bikin",
+    "buat ",
+    "jasa",
+    "budget",
+    "anggaran",
+    "aplikasi",
+    "sistem",
+    "website",
+    "toko",
+    "online",
+    "inventory",
+    "inventaris",
+    "stok",
+    "kasir",
+    "qris",
+    "fitur",
+    "request",
+    "minta",
+];
+
+/// Deterministic fallback for relevance-cause extraction. Picks the sentences
+/// or phrases from relevant examples that contain the strongest learned
+/// preference signals so analysis still has usable causes without an LLM key.
+pub fn deterministic_relevance_causes(
+    relevant_examples: &[Value],
+    preferred_keywords: &[String],
+) -> Vec<String> {
+    let preferred: HashSet<String> = preferred_keywords.iter().cloned().collect();
+    let mut scored: Vec<(usize, i64, String)> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut order = 0usize;
+    for example in relevant_examples {
+        let Some(content) = example.get("content").and_then(Value::as_str) else {
+            continue;
+        };
+        for segment in split_feedback_segments(content) {
+            let cleaned = clean_whitespace(&segment);
+            let clipped: String = cleaned.chars().take(160).collect();
+            let trimmed = clipped.trim().trim_matches('"').trim();
+            if trimmed.chars().count() < 8 {
+                continue;
+            }
+            let key = trimmed.to_lowercase();
+            if !seen.insert(key) {
+                continue;
+            }
+            let tokens: HashSet<String> = raw_token_sequence(trimmed).into_iter().collect();
+            let keyword_hits = tokens
+                .iter()
+                .filter(|token| preferred.contains(*token))
+                .count() as i64;
+            let lowered = format!(" {} ", trimmed.to_lowercase());
+            let cue_hits = RELEVANCE_CAUSE_CUES
+                .iter()
+                .filter(|cue| lowered.contains(**cue))
+                .count() as i64;
+            scored.push((order, keyword_hits * 2 + cue_hits, trimmed.to_string()));
+            order += 1;
+        }
+    }
+    let scored_before = scored.len();
+    scored.retain(|(_, score, _)| *score > 0);
+    if scored.is_empty() && scored_before > 0 {
+        // No keyword overlap yet: keep the earliest relevant excerpts so causes
+        // are still populated for newly labelled feedback.
+        scored = vec![(0, 1, {
+            let first = relevant_examples
+                .first()
+                .and_then(|example| example.get("content"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            clean_whitespace(first)
+                .chars()
+                .take(160)
+                .collect::<String>()
+        })];
+        scored.retain(|(_, _, text)| text.chars().count() >= 8);
+    }
+    scored.sort_by(|a, b| {
+        if b.1 != a.1 {
+            return b.1.cmp(&a.1);
+        }
+        a.0.cmp(&b.0)
+    });
+    scored
+        .into_iter()
+        .take(5)
+        .map(|(_, _, text)| text)
+        .collect()
+}
+
 /// Derives deterministic preference signals from labelled feedback examples.
 pub fn build_learned_preferences(rows: &[FeedbackExampleRow]) -> Value {
     let mut relevant: Vec<&FeedbackExampleRow> = Vec::new();
@@ -362,6 +483,8 @@ pub fn build_learned_preferences(rows: &[FeedbackExampleRow]) -> Value {
     preferred_topics.retain(|topic| !conflicting_topics.contains(topic));
     suppressed_topics.retain(|topic| !conflicting_topics.contains(topic));
 
+    let relevance_causes = deterministic_relevance_causes(&relevant_examples, &preferred_keywords);
+
     json!({
         "version": LEARNING_PROFILE_VERSION,
         "relevantCount": relevant_count,
@@ -373,6 +496,7 @@ pub fn build_learned_preferences(rows: &[FeedbackExampleRow]) -> Value {
         "preferredTopics": preferred_topics,
         "suppressedTopics": suppressed_topics,
         "preferredCategories": category_list(&relevant_examples),
+        "relevanceCauses": relevance_causes,
     })
 }
 
@@ -427,6 +551,7 @@ impl LearnResult {
 }
 
 pub async fn learn_user_preferences(
+    env: &Env,
     db: &D1Database,
     user_id: &str,
 ) -> ApiResult<LearnResult> {
@@ -448,7 +573,12 @@ pub async fn learn_user_preferences(
 
     let fingerprint = compute_feedback_fingerprint(&rows);
     if let Some(existing) = &existing {
-        if existing.feedback_fingerprint == fingerprint {
+        let has_relevance_causes = existing
+            .preferences
+            .get("relevanceCauses")
+            .and_then(Value::as_array)
+            .is_some();
+        if existing.feedback_fingerprint == fingerprint && has_relevance_causes {
             return Ok(LearnResult {
                 user_id: user_id.to_string(),
                 learned: false,
@@ -461,7 +591,42 @@ pub async fn learn_user_preferences(
         }
     }
 
-    let preferences = build_learned_preferences(&rows);
+    let mut preferences = build_learned_preferences(&rows);
+    let relevant_texts: Vec<String> = preferences
+        .get("relevantExamples")
+        .and_then(Value::as_array)
+        .map(|examples| {
+            examples
+                .iter()
+                .take(5)
+                .filter_map(|example| example.get("content").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !relevant_texts.is_empty() {
+        let irrelevant_texts: Vec<String> = preferences
+            .get("irrelevantExamples")
+            .and_then(Value::as_array)
+            .map(|examples| {
+                examples
+                    .iter()
+                    .take(3)
+                    .filter_map(|example| example.get("content").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Ok(causes) =
+            crate::ai::extract_relevance_causes(env, &relevant_texts, &irrelevant_texts).await
+        {
+            if !causes.is_empty() {
+                if let Some(object) = preferences.as_object_mut() {
+                    object.insert("relevanceCauses".to_string(), json!(causes));
+                }
+            }
+        }
+    }
     let relevant_count = preferences
         .get("relevantCount")
         .and_then(Value::as_i64)
@@ -493,11 +658,11 @@ pub async fn learn_user_preferences(
     })
 }
 
-pub async fn run_scheduled_learning(db: &D1Database) -> ApiResult<Value> {
+pub async fn run_scheduled_learning(env: &Env, db: &D1Database) -> ApiResult<Value> {
     let user_ids = db::list_user_ids_with_feedback(db).await?;
     let mut results: Vec<LearnResult> = Vec::new();
     for user_id in &user_ids {
-        match learn_user_preferences(db, user_id).await {
+        match learn_user_preferences(env, db, user_id).await {
             Ok(result) => results.push(result),
             Err(error) => {
                 let message = sanitize_message(&error.message, 200);
@@ -823,6 +988,90 @@ pub fn partition_suppressed_posts<T: Clone>(
         }
     }
     (allowed, suppressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feedback_row(
+        id: &str,
+        content: &str,
+        feedback: &str,
+        classification: &str,
+    ) -> FeedbackExampleRow {
+        FeedbackExampleRow {
+            analysis: LeadAnalysis {
+                id: id.to_string(),
+                post_id: format!("post-{id}"),
+                user_id: "user-1".to_string(),
+                is_relevant: feedback == "relevant",
+                classification: classification.to_string(),
+                intent: "test".to_string(),
+                business_context: None,
+                requirements: json!([]),
+                intent_score: 60,
+                relevance_score: 60,
+                specificity_score: 60,
+                opportunity_score: 60,
+                score: 60,
+                priority: "Medium".to_string(),
+                explanation: "test".to_string(),
+                suggested_reply: None,
+                model_provider: "test".to_string(),
+                model_name: None,
+                prompt_version: None,
+                post_intent: Some("needs_service".to_string()),
+                topics: json!([]),
+                feedback: Some(feedback.to_string()),
+                feedback_updated_at: Some("2026-01-01T00:00:00.000Z".to_string()),
+                created_at: "2026-01-01T00:00:00.000Z".to_string(),
+            },
+            post_content: content.to_string(),
+        }
+    }
+
+    #[test]
+    fn builds_relevance_causes_from_relevant_feedback() {
+        let rows = vec![
+            feedback_row(
+                "a",
+                "Butuh aplikasi kasir custom dengan laporan stok dan QRIS. Budget 5 juta.",
+                "relevant",
+                "Web Application Needed",
+            ),
+            feedback_row(
+                "b",
+                "Promo jasa pembuatan website murah untuk UMKM.",
+                "irrelevant",
+                "Not Relevant",
+            ),
+        ];
+        let preferences = build_learned_preferences(&rows);
+        let causes = preferences
+            .get("relevanceCauses")
+            .and_then(Value::as_array)
+            .expect("relevanceCauses array");
+        assert!(!causes.is_empty());
+        assert!(causes.iter().any(|cause| {
+            cause
+                .as_str()
+                .map(|text| text.to_lowercase().contains("aplikasi kasir"))
+                .unwrap_or(false)
+        }));
+        assert_eq!(preferences["relevantCount"], 1);
+        assert_eq!(preferences["irrelevantCount"], 1);
+    }
+
+    #[test]
+    fn deterministic_causes_prefer_examples_without_keywords_fallback() {
+        let examples = vec![json!({
+            "content": "Butuh sistem inventory dengan scan barcode dan multi-user untuk gudang."
+        })];
+        let causes = deterministic_relevance_causes(&examples, &[]);
+        assert!(!causes.is_empty());
+        assert!(causes[0].to_lowercase().contains("inventory"));
+    }
 }
 
 #[allow(dead_code)]

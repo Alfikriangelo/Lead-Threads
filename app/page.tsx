@@ -42,7 +42,7 @@ const steps = [
     label: "Search and score",
     title: "Let AI search and score",
     body: "The app turns your goal into focused queries, finds fresh posts on Threads, and scores each one for real intent.",
-    meta: "Up to 50 fresh results · four intent scores",
+    meta: "Up to 200 fresh results · four intent scores",
   },
   {
     label: "Review strong leads",
@@ -65,7 +65,7 @@ const details = [
   },
   {
     term: "Fresh results, not repeats",
-    body: "Each search checks up to 300 candidates and remembers what you’ve seen, so a limit of 50 can still return 50 fresh matches.",
+    body: "Each search checks up to 600 candidates and remembers what you’ve seen, so a limit of 200 can still return 200 fresh matches.",
   },
   {
     term: "A pipeline, not a pile",

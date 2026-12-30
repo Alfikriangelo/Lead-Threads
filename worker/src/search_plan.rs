@@ -91,8 +91,748 @@ pattern!(
 );
 pattern!(
     indonesian_query_re,
-    r#"\b(butuh|membutuhkan|perlu|jasa|bikin|bikinin|buat|buatin|pembuatan|cari|mencari|carikan|lowongan|loker|dibutuhkan|dicari|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|karyawan|kandidat|proyek|pekerjaan|kerja|kue|warung|umkm|ukm|usaha|bisnis|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|olshop|murah|cepat|profesional|terpercaya|siap|bantu|tolong|minta|ingin|mau|pengen|sedang|lagi|orang|para|bisa|tidak|belum|sudah|dari|dan|atau|di|ke|saya|aku|kami|kita|inventaris|inventori|stok|gudang|kasir|persediaan|otomatisasi|staff|tenaga)\b"#
+    r#"\b(butuh|membutuhkan|perlu|jasa|bikin|bikinin|buat|buatin|pembuatan|cari|mencari|carikan|lowongan|loker|dibutuhkan|dicari|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|rekomendasiin|karyawan|kandidat|proyek|pekerjaan|kerja|kue|warung|umkm|ukm|usaha|bisnis|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring|e-commerce|online|murah|cepat|profesional|terpercaya|berkualitas|siap|bantu|tolong|minta|ingin|mau|pengen|pingin|sedang|lagi|orang|para|bisa|tidak|belum|sudah|dari|dan|atau|di|ke|saya|aku|kami|kita|adalah|kalau|jika|biar|supaya|inventaris|inventori|stok|gudang|kasir|persediaan|otomatisasi|multi-harga|multi-cabang|staff|tenaga)\b"#
 );
+pattern!(
+    buyer_query_intent_re,
+    r#"\b(?:need|needs|needed|want|wants|wanting|looking for|searching for|seeking|hire|hiring|who can|anyone know|know any|recommend(?:ation|ations|ed)?|help me|adakah|ada yang bisa|bisa bikin|bisa bikinin|bisa buatkan|bisa bantu|butuh|membutuhkan|perlu|dicari|cari|mencari|carikan|ingin|mau|pengen|pingin|bikinin|bikinkan|buatin|buatkan|dibuatkan|dibikinin|dibuatin|rekomendasi|rekomendasiin)\b"#
+);
+pattern!(
+    seller_query_re,
+    r#"\b(?:hire me|dm me|message me|contact me|hubungi (?:saya|kami)|open (?:for )?(?:work|commission|projects?|orders?)|available for (?:work|freelance|projects?)|looking for (?:work|clients?|projects?|customers?)|seeking (?:work|clients?|projects?)|need (?:clients?|work|projects?)|we build|i build|jasa saya|layanan kami|open order|terima (?:order|jasa|proyek)|menerima (?:order|jasa|proyek)|siap (?:menerima|mengerjakan))\b"#
+);
+pattern!(
+    job_query_re,
+    r#"\b(?:lowongan|loker|hiring|vacanc(?:y|ies)|job opening|job|rekrutmen|recruitment|career|karir|kirim cv|send (?:your )?cv)\b"#
+);
+pattern!(
+    inventory_topic_query_re,
+    r#"\b(?:inventory|inventaris(?:asi)?|inventori|persediaan|stok|stock|gudang|warehouse|sku|barcode|purchase\s+orders?|stock\s+opname|stok\s+opname|kasir|point\s+of\s+sale|erp|crm|aplikasi\s+custom|sistem\s+custom|custom\s+(?:app|software|system))\b"#
+);
+
+const DEFAULT_GENERIC_BUYER_QUERIES: [&str; 12] = [
+    "butuh website",
+    "need a website",
+    "bikinin website",
+    "looking for web developer",
+    "butuh jasa website",
+    "need a web app",
+    "cari jasa website",
+    "website developer needed",
+    "butuh aplikasi inventory",
+    "need an inventory app",
+    "butuh sistem stok",
+    "need custom inventory software",
+];
+
+const INVENTORY_CRITERIA_TERMS: [&str; 20] = [
+    "inventory",
+    "inventaris",
+    "stok",
+    "stock",
+    "sku",
+    "barcode",
+    "aplikasi inventory",
+    "sistem stok",
+    "stock management",
+    "purchase order",
+    "stock opname",
+    "multi-user",
+    "multi-harga",
+    "aplikasi kasir",
+    "point of sale",
+    "erp",
+    "crm",
+    "otomatisasi",
+    "aplikasi custom",
+    "sistem custom",
+];
+
+pub fn is_buyer_intent_plan(plan: &SearchPlan) -> bool {
+    !plan.criteria.intents.is_empty()
+        && plan
+            .criteria
+            .intents
+            .iter()
+            .all(|intent| intent == "needs_service")
+}
+
+pub fn is_buyer_intent_query(query: &str) -> bool {
+    let cleaned = clean_phrase(query);
+    if cleaned.is_empty()
+        || seller_query_re().is_match(&cleaned)
+        || job_query_re().is_match(&cleaned)
+    {
+        return false;
+    }
+    buyer_query_intent_re().is_match(&cleaned)
+}
+
+fn same_query(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+fn prepare_generic_candidates(candidates: &[String], language: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for candidate in candidates {
+        let cleaned = clean_phrase(candidate);
+        if cleaned.is_empty() || !is_buyer_intent_query(&cleaned) {
+            continue;
+        }
+        if language == "id" && !has_indonesian_query(&cleaned) {
+            continue;
+        }
+        if language == "en" && has_indonesian_query(&cleaned) {
+            continue;
+        }
+        let key = cleaned.to_lowercase();
+        if seen.insert(key) {
+            result.push(cleaned);
+        }
+    }
+    result
+}
+
+fn select_generic_targets(candidates: &[String], limit: i64, language: &str) -> Vec<String> {
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    if language == "id" || language == "en" {
+        return candidates.iter().take(1).cloned().collect();
+    }
+    let reserve = if limit >= 6 { 2 } else { 1 };
+    let first_indonesian = candidates.iter().find(|q| has_indonesian_query(q));
+    let first_english = candidates.iter().find(|q| !has_indonesian_query(q));
+    let mut targets: Vec<String> = Vec::new();
+    fn push_target(targets: &mut Vec<String>, value: Option<&String>) {
+        if let Some(value) = value {
+            if !targets.iter().any(|existing| same_query(existing, value)) {
+                targets.push(value.clone());
+            }
+        }
+    }
+    if reserve >= 2 {
+        push_target(&mut targets, first_indonesian);
+        push_target(&mut targets, first_english);
+    } else {
+        push_target(&mut targets, first_indonesian.or(first_english));
+    }
+    for candidate in candidates {
+        if targets.len() >= reserve {
+            break;
+        }
+        push_target(&mut targets, Some(candidate));
+    }
+    targets.truncate(reserve);
+    targets
+}
+
+pub fn ensure_generic_buyer_queries(
+    queries: &[String],
+    raw_candidates: &[String],
+    limit: i64,
+    language: &str,
+) -> Vec<String> {
+    let safe_limit = limit.max(1) as usize;
+    let mut result: Vec<String> = queries.iter().take(safe_limit).cloned().collect();
+    let candidates = prepare_generic_candidates(raw_candidates, language);
+    if candidates.is_empty() {
+        return result;
+    }
+    if result
+        .iter()
+        .any(|query| candidates.iter().any(|candidate| same_query(candidate, query)))
+    {
+        return result;
+    }
+    let targets = select_generic_targets(&candidates, safe_limit as i64, language);
+    if targets.is_empty() {
+        return result;
+    }
+    let missing: Vec<String> = targets
+        .iter()
+        .filter(|target| !result.iter().any(|query| same_query(query, target)))
+        .cloned()
+        .collect();
+    if missing.is_empty() {
+        return result;
+    }
+    for target in missing {
+        if result.iter().any(|query| same_query(query, &target)) {
+            continue;
+        }
+        if result.len() < safe_limit {
+            result.push(target);
+            continue;
+        }
+        let mut replace_index: Option<usize> = None;
+        for index in (0..result.len()).rev() {
+            if !targets
+                .iter()
+                .any(|reserved| same_query(reserved, &result[index]))
+            {
+                replace_index = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = replace_index {
+            result[index] = target;
+        }
+    }
+    result
+}
+
+pub fn ensure_inventory_buyer_queries(
+    plan: SearchPlan,
+    rules_plan: &SearchPlan,
+    max_queries: i64,
+    language: &str,
+    keywords: &[String],
+) -> SearchPlan {
+    if !is_buyer_intent_plan(&plan) {
+        return plan;
+    }
+    let limit = max_queries.max(1);
+    if limit < 2 {
+        return plan;
+    }
+    let mut queries: Vec<String> = plan.queries.iter().take(limit as usize).cloned().collect();
+    if queries
+        .iter()
+        .any(|query| inventory_topic_query_re().is_match(query))
+    {
+        return plan;
+    }
+    let rules_inventory: Vec<String> = rules_plan
+        .queries
+        .iter()
+        .filter(|query| {
+            is_buyer_intent_query(query) && inventory_topic_query_re().is_match(query)
+        })
+        .cloned()
+        .collect();
+    if rules_inventory.is_empty() {
+        return plan;
+    }
+    let matches_language = |query: &str| match language {
+        "id" => has_indonesian_query(query),
+        "en" => !has_indonesian_query(query),
+        _ => true,
+    };
+    let candidates: Vec<String> = rules_inventory
+        .into_iter()
+        .filter(|query| matches_language(query))
+        .collect();
+    if candidates.is_empty() {
+        return plan;
+    }
+    let max_add = if language == "all" && limit >= 8 { 2 } else { 1 };
+    let leading_count = clean_keywords(keywords, limit as usize).len().min(queries.len());
+    let mut seen: HashSet<String> = queries
+        .iter()
+        .map(|query| query.trim().to_lowercase())
+        .collect();
+    let mut injected: HashSet<String> = HashSet::new();
+    let mut replace_index = queries.len() as i64 - 1;
+    let mut added = 0i64;
+    for candidate in candidates {
+        if added >= max_add {
+            break;
+        }
+        let key = candidate.trim().to_lowercase();
+        if seen.contains(&key) {
+            continue;
+        }
+        if (queries.len() as i64) < limit {
+            queries.push(candidate.clone());
+        } else {
+            while replace_index >= leading_count as i64
+                && injected.contains(&queries[replace_index as usize].trim().to_lowercase())
+            {
+                replace_index -= 1;
+            }
+            if replace_index < leading_count as i64 {
+                break;
+            }
+            let removed_key = queries[replace_index as usize].trim().to_lowercase();
+            seen.remove(&removed_key);
+            queries[replace_index as usize] = candidate.clone();
+            replace_index -= 1;
+        }
+        seen.insert(key.clone());
+        injected.insert(key);
+        added += 1;
+    }
+    if added > 0 {
+        queries.truncate(limit as usize);
+        SearchPlan {
+            queries,
+            ..plan
+        }
+    } else {
+        plan
+    }
+}
+
+pub fn ensure_inventory_criteria(plan: SearchPlan, rules_plan: &SearchPlan) -> SearchPlan {
+    if !is_buyer_intent_plan(&plan) {
+        return plan;
+    }
+    let current = &plan.criteria.include_keywords;
+    if current.is_empty() {
+        return plan;
+    }
+    let current_set: HashSet<String> = current
+        .iter()
+        .map(|keyword| keyword.trim().to_lowercase())
+        .collect();
+    let rule_keywords: HashSet<String> = rules_plan
+        .criteria
+        .include_keywords
+        .iter()
+        .map(|keyword| keyword.to_lowercase())
+        .collect();
+    let additions: Vec<String> = INVENTORY_CRITERIA_TERMS
+        .iter()
+        .filter(|term| rule_keywords.contains(**term) && !current_set.contains(**term))
+        .take(14)
+        .map(|term| term.to_string())
+        .collect();
+    if additions.is_empty() {
+        return plan;
+    }
+    let max = 30usize.min(20.max(current.len() + additions.len()));
+    let merged = clean_keywords(
+        &current
+            .iter()
+            .cloned()
+            .chain(additions.into_iter())
+            .collect::<Vec<_>>(),
+        max,
+    );
+    if merged.len() == current.len() {
+        return plan;
+    }
+    let mut next = plan;
+    next.criteria.include_keywords = merged;
+    next
+}
+
+pub fn balance_plan_languages(
+    plan: SearchPlan,
+    rules_plan: &SearchPlan,
+    goal: &str,
+    max_queries: i64,
+    language: &str,
+    keywords: &[String],
+) -> SearchPlan {
+    let limit = max_queries.max(1) as usize;
+    let queries: Vec<String> = plan.queries.iter().take(limit).cloned().collect();
+    if queries.is_empty() {
+        return plan;
+    }
+    let buyer_plan = is_buyer_intent_plan(&plan);
+    let generic_candidates: Vec<String> = if buyer_plan {
+        rules_plan
+            .queries
+            .iter()
+            .filter(|query| is_buyer_intent_query(query))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let finalize_queries = |next_queries: Vec<String>| -> Vec<String> {
+        if buyer_plan {
+            ensure_generic_buyer_queries(&next_queries, &generic_candidates, limit as i64, language)
+        } else {
+            next_queries
+        }
+    };
+
+    if language == "id" || language == "en" {
+        let matches_language = |query: &str| {
+            if language == "id" {
+                has_indonesian_query(query)
+            } else {
+                !has_indonesian_query(query)
+            }
+        };
+        let leading_keywords: HashSet<String> = keywords
+            .iter()
+            .map(|keyword| keyword.trim().to_lowercase())
+            .filter(|keyword| !keyword.is_empty())
+            .collect();
+        let mut enforced: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let push_query = |query: &str, enforced: &mut Vec<String>, seen: &mut HashSet<String>| {
+            let key = query.trim().to_lowercase();
+            if key.is_empty() || seen.contains(&key) {
+                return;
+            }
+            seen.insert(key);
+            enforced.push(query.to_string());
+        };
+        for query in &queries {
+            if leading_keywords.contains(&query.trim().to_lowercase()) || matches_language(query) {
+                push_query(query, &mut enforced, &mut seen);
+            }
+            if enforced.len() >= limit {
+                break;
+            }
+        }
+        for query in &rules_plan.queries {
+            if enforced.len() >= limit {
+                break;
+            }
+            if buyer_plan && !is_buyer_intent_query(query) {
+                continue;
+            }
+            if matches_language(query) {
+                push_query(query, &mut enforced, &mut seen);
+            }
+        }
+        if enforced.is_empty() {
+            for query in &rules_plan.queries {
+                if enforced.len() >= limit {
+                    break;
+                }
+                if buyer_plan && !is_buyer_intent_query(query) {
+                    continue;
+                }
+                push_query(query, &mut enforced, &mut seen);
+            }
+        }
+        return if !enforced.is_empty() {
+            enforced.truncate(limit);
+            SearchPlan {
+                queries: finalize_queries(enforced),
+                ..plan
+            }
+        } else {
+            plan
+        };
+    }
+
+    let has_indonesian = queries.iter().any(|query| has_indonesian_query(query));
+    let has_english = queries.iter().any(|query| !has_indonesian_query(query));
+
+    if limit == 1 {
+        let wants_indonesian = is_likely_indonesian_goal(goal);
+        if wants_indonesian && !has_indonesian {
+            if let Some(replacement) = rules_plan
+                .queries
+                .iter()
+                .find(|query| has_indonesian_query(query))
+            {
+                return SearchPlan {
+                    queries: finalize_queries(vec![replacement.clone()]),
+                    ..plan
+                };
+            }
+        } else if !wants_indonesian && has_indonesian {
+            if let Some(replacement) = rules_plan
+                .queries
+                .iter()
+                .find(|query| !has_indonesian_query(query))
+            {
+                return SearchPlan {
+                    queries: finalize_queries(vec![replacement.clone()]),
+                    ..plan
+                };
+            }
+        }
+        return if buyer_plan {
+            SearchPlan {
+                queries: finalize_queries(queries),
+                ..plan
+            }
+        } else {
+            plan
+        };
+    }
+    if has_indonesian && has_english {
+        return if buyer_plan {
+            SearchPlan {
+                queries: finalize_queries(queries),
+                ..plan
+            }
+        } else {
+            plan
+        };
+    }
+
+    let missing_indonesian = !has_indonesian;
+    let extras: Vec<String> = rules_plan
+        .queries
+        .iter()
+        .filter(|query| {
+            (missing_indonesian && has_indonesian_query(query)
+                || !missing_indonesian && !has_indonesian_query(query))
+                && (!buyer_plan || is_buyer_intent_query(query))
+        })
+        .cloned()
+        .collect();
+    if extras.is_empty() {
+        return plan;
+    }
+
+    let max_added = 1usize.max((limit + 1) / 2);
+    let mut balanced = queries.clone();
+    let mut added = 0usize;
+    let mut replace_index = balanced.len() as i64 - 1;
+    for extra in extras {
+        if added >= max_added {
+            break;
+        }
+        if balanced
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&extra))
+        {
+            continue;
+        }
+        if balanced.len() < limit {
+            balanced.push(extra);
+        } else if replace_index >= 0 {
+            balanced[replace_index as usize] = extra;
+            replace_index -= 1;
+        } else {
+            break;
+        }
+        added += 1;
+    }
+    if added > 0 {
+        SearchPlan {
+            queries: finalize_queries(balanced),
+            ..plan
+        }
+    } else if buyer_plan {
+        SearchPlan {
+            queries: finalize_queries(queries),
+            ..plan
+        }
+    } else {
+        plan
+    }
+}
+
+pub fn top_up_buyer_plan_queries(
+    plan: SearchPlan,
+    rules_plan: &SearchPlan,
+    max_queries: i64,
+    language: &str,
+) -> SearchPlan {
+    if !is_buyer_intent_plan(&plan) {
+        return plan;
+    }
+    let limit = max_queries.max(1) as usize;
+    let mut queries: Vec<String> = plan.queries.iter().take(limit).cloned().collect();
+    let mut seen: HashSet<String> = queries
+        .iter()
+        .map(|query| query.trim().to_lowercase())
+        .collect();
+    let matches_language = |query: &str| match language {
+        "id" => has_indonesian_query(query),
+        "en" => !has_indonesian_query(query),
+        _ => true,
+    };
+    let mut added = 0usize;
+    for query in &rules_plan.queries {
+        if queries.len() >= limit {
+            break;
+        }
+        if !is_buyer_intent_query(query) || !matches_language(query) {
+            continue;
+        }
+        let key = query.trim().to_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        queries.push(query.clone());
+        added += 1;
+    }
+    let generic: Vec<String> = rules_plan
+        .queries
+        .iter()
+        .filter(|query| is_buyer_intent_query(query))
+        .cloned()
+        .collect();
+    let final_queries = ensure_generic_buyer_queries(&queries, &generic, limit as i64, language);
+    let changed = added > 0
+        || final_queries
+            .iter()
+            .zip(queries.iter())
+            .any(|(left, right)| left != right)
+        || final_queries.len() != queries.len();
+    if changed {
+        SearchPlan {
+            queries: final_queries,
+            ..plan
+        }
+    } else {
+        plan
+    }
+}
+
+pub fn balance_plan_criteria_languages(plan: SearchPlan, rules_plan: &SearchPlan) -> SearchPlan {
+    let max = 24usize;
+    let current = &plan.criteria.include_keywords;
+    if current.is_empty() {
+        return plan;
+    }
+    let has_indonesian = current.iter().any(|keyword| has_indonesian_query(keyword));
+    let has_english = current
+        .iter()
+        .any(|keyword| !has_indonesian_query(keyword));
+    if has_indonesian && has_english {
+        return plan;
+    }
+    let want_indonesian = !has_indonesian;
+    let extras: Vec<String> = rules_plan
+        .criteria
+        .include_keywords
+        .iter()
+        .filter(|keyword| {
+            if want_indonesian {
+                has_indonesian_query(keyword)
+            } else {
+                !has_indonesian_query(keyword)
+            }
+        })
+        .cloned()
+        .collect();
+    if extras.is_empty() {
+        return plan;
+    }
+    let reserve = 4usize.min(extras.len()).min(max);
+    let base: Vec<String> = current
+        .iter()
+        .take(max.saturating_sub(reserve))
+        .cloned()
+        .collect();
+    let merged = clean_keywords(
+        &base.into_iter().chain(extras).collect::<Vec<_>>(),
+        max,
+    );
+    if merged.len() == current.len() {
+        return plan;
+    }
+    let mut next = plan;
+    next.criteria.include_keywords = merged;
+    next
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn normalize_raw_search_plan(
+    raw: &Value,
+    max_queries: i64,
+    keywords: &[String],
+    language: &str,
+    generic_queries: &[String],
+) -> Option<SearchPlan> {
+    let max_q = max_queries.max(1) as usize;
+    let raw_queries: Vec<String> = raw
+        .get("queries")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let criteria_raw = raw.get("criteria").and_then(Value::as_object);
+    let post_intents = ["needs_service", "hiring", "offering_service", "discussion", "other"];
+    let mut intents: Vec<String> = Vec::new();
+    if let Some(items) = criteria_raw
+        .and_then(|c| c.get("intents"))
+        .and_then(Value::as_array)
+    {
+        for item in items.iter().filter_map(Value::as_str) {
+            if post_intents.contains(&item) && !intents.iter().any(|existing| existing == item) {
+                intents.push(item.to_string());
+            }
+        }
+    }
+    let buyer_plan = !intents.is_empty() && intents.iter().all(|intent| intent == "needs_service");
+    let usable_raw_queries: Vec<String> = if buyer_plan {
+        raw_queries
+            .into_iter()
+            .filter(|query| is_buyer_intent_query(query))
+            .collect()
+    } else {
+        raw_queries
+    };
+    let leading = clean_keywords(keywords, max_q);
+    let mut queries = clean_queries(&usable_raw_queries, max_q, &leading);
+    if queries.is_empty() {
+        return None;
+    }
+    if buyer_plan && queries.len() >= max_q {
+        let default_generic: Vec<String> = DEFAULT_GENERIC_BUYER_QUERIES
+            .iter()
+            .map(|value| value.to_string())
+            .collect();
+        let generic = if generic_queries.is_empty() {
+            &default_generic
+        } else {
+            &generic_queries.to_vec()
+        };
+        queries = ensure_generic_buyer_queries(&queries, generic, max_q as i64, language);
+    }
+    let include_keywords = criteria_raw
+        .and_then(|c| c.get("include_keywords"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            clean_keywords(
+                &items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>(),
+                24,
+            )
+        })
+        .unwrap_or_default();
+    let exclude_keywords = criteria_raw
+        .and_then(|c| c.get("exclude_keywords"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            clean_keywords(
+                &items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>(),
+                16,
+            )
+        })
+        .unwrap_or_default();
+    let relevant_only = criteria_raw
+        .and_then(|c| c.get("relevant_only"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let summary = raw
+        .get("summary")
+        .and_then(Value::as_str)
+        .map(clean_phrase)
+        .filter(|text| text.chars().count() >= 3)
+        .map(|text| text.chars().take(200).collect::<String>())
+        .unwrap_or_else(|| "Matched posts based on your goal.".to_string());
+    Some(SearchPlan {
+        summary,
+        queries,
+        criteria: SearchPlanCriteria {
+            intents,
+            include_keywords,
+            exclude_keywords,
+            relevant_only,
+        },
+        source: "ai".to_string(),
+    })
+}
 
 pub fn has_website_or_developer_topic(goal: &str) -> bool {
     website_topic_re().is_match(goal)
@@ -1134,5 +1874,58 @@ mod tests {
         assert!(plan.summary.to_lowercase().contains("desain logo"));
         assert!(plan.queries.iter().any(|q| q.contains("desain logo")));
         assert!(plan.queries.iter().any(|q| q.contains("logo design")));
+    }
+
+    #[test]
+    fn ai_plan_pipeline_balances_languages_and_inventory_criteria() {
+        let goal = "Saya butuh aplikasi inventory untuk toko";
+        let keywords: Vec<String> = Vec::new();
+        let rules_plan = plan_search_with_rules(goal, &keywords, 8, "all", None);
+        let generic_queries: Vec<String> = rules_plan
+            .queries
+            .iter()
+            .filter(|query| is_buyer_intent_query(query))
+            .cloned()
+            .collect();
+        let raw = json!({
+            "summary": "Mencari pembuat aplikasi inventory",
+            "queries": ["need inventory app", "looking for inventory system"],
+            "criteria": {
+                "intents": ["needs_service"],
+                "include_keywords": ["aplikasi"],
+                "exclude_keywords": ["lowongan"],
+                "relevant_only": true
+            }
+        });
+        let plan = normalize_raw_search_plan(&raw, 8, &keywords, "all", &generic_queries)
+            .expect("valid raw plan");
+        let plan = balance_plan_languages(plan, &rules_plan, goal, 8, "all", &keywords);
+        let plan = top_up_buyer_plan_queries(plan, &rules_plan, 8, "all");
+        let plan = balance_plan_criteria_languages(plan, &rules_plan);
+        let plan =
+            ensure_inventory_buyer_queries(plan, &rules_plan, 8, "all", &keywords);
+        let plan = ensure_inventory_criteria(plan, &rules_plan);
+        assert_eq!(plan.source, "ai");
+        assert!(!plan.queries.is_empty());
+        assert!(plan.queries.len() <= 8);
+        assert!(
+            plan.queries.iter().any(|query| has_indonesian_query(query)),
+            "mixed-language plan should include Indonesian phrasings"
+        );
+        assert!(
+            plan.criteria
+                .include_keywords
+                .iter()
+                .any(|keyword| keyword == "inventory" || keyword == "inventaris"),
+            "inventory criteria should be restored"
+        );
+        assert!(normalize_raw_search_plan(
+            &json!({ "queries": [] }),
+            8,
+            &keywords,
+            "all",
+            &generic_queries
+        )
+        .is_none());
     }
 }

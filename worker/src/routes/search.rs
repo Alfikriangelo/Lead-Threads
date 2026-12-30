@@ -20,7 +20,7 @@ use crate::threads::{
     self, ConnectorDiagnostic, ConnectorError, ConnectorPost, ConnectorSearchResult,
 };
 
-const MAX_SEARCH_CANDIDATE_LIMIT: i64 = 300;
+const MAX_SEARCH_CANDIDATE_LIMIT: i64 = 600;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const COMBINED_CURSOR_PREFIX: &str = "ct1.";
 const HOME_FEED_OWNER_EMAIL: &str = "alfikriwork@gmail.com";
