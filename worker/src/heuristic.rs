@@ -6,7 +6,7 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Regex, RegexSet};
 
 use crate::ai::{compute_lead_score, ensure_portfolio_link, AiAnalysis};
 use crate::post_language::detect_post_language;
@@ -239,9 +239,14 @@ pattern!(
     r#"\b(seo|digital marketing|pemasaran digital|iklan online|social media|media sosial|sosmed|instagram|tiktok)\b"#
 );
 
-fn seller_offering_guard_patterns() -> &'static [Regex] {
-    static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-        [
+fn compile_set(sources: &[&str]) -> RegexSet {
+    RegexSet::new(sources.iter().map(|source| format!("(?i){source}")))
+        .unwrap_or_else(|error| panic!("invalid heuristic regex set ({error})"))
+}
+
+fn seller_offering_guard_patterns() -> &'static RegexSet {
+    static SET: LazyLock<RegexSet> = LazyLock::new(|| {
+        compile_set(&[
             r#"\b(?:cek|check|klik|click|kunjungi|visit|lihat)\b[^.!?\n]{0,25}\b(?:di|in)\s+(?:bio|profil|profile)\b"#,
             r#"\blink\s+(?:ada\s+)?(?:di|in)\s+(?:bio|profil|profile)\b"#,
             r#"\b(?:butuh|mau|ingin|need|want|looking for)\b[^.!?\n]{0,80}\?\s*(?:cek|check|klik|click|kunjungi|visit|lihat|link|tautan)\b[^.!?\n]{0,30}\b(?:bio|profil|profile|link|tautan|website|portofolio)\b"#,
@@ -279,31 +284,25 @@ fn seller_offering_guard_patterns() -> &'static [Regex] {
             r#"\blooking to (?:take|grow|scale|boost) your (?:business|brand|store|shop)\b"#,
             r#"\b(?:is|are)\s+here\s+to\s+(?:help|turn|take|build|grow)\b"#,
             r#"\b(?:whatsapp|wa|hubungi|contact)\b[^.!?\n]{0,15}\+?\d[\d\s()-]{7,}\b"#,
-        ]
-        .iter()
-        .map(|source| compile(&format!("(?i){source}")))
-        .collect()
+        ])
     });
-    &RE
+    &SET
 }
 
-fn volunteer_cause_guard_patterns() -> &'static [Regex] {
-    static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-        [
+fn volunteer_cause_guard_patterns() -> &'static RegexSet {
+    static SET: LazyLock<RegexSet> = LazyLock::new(|| {
+        compile_set(&[
             r#"\b(?:looking for|need|needs|seeking|butuh|cari|mencari|minta)\s+(?:a\s+|an\s+|some\s+|seorang\s+|beberapa\s+)?(?:volunteer|volunteers|relawan|sukarelawan)\b"#,
             r#"\b(?:volunteer|volunteers|relawan|sukarelawan)\s+(?:developer|designer|web developer|web designer|programmer|engineer|team|help|website builder)\b"#,
             r#"\b(?:unpaid|pro\s+bono)\s+(?:developer|designer|web|website|work|role|project)\b"#,
-        ]
-        .iter()
-        .map(|source| compile(&format!("(?i){source}")))
-        .collect()
+        ])
     });
-    &RE
+    &SET
 }
 
-fn non_buyer_discussion_guard_patterns() -> &'static [Regex] {
-    static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-        [
+fn non_buyer_discussion_guard_patterns() -> &'static RegexSet {
+    static SET: LazyLock<RegexSet> = LazyLock::new(|| {
+        compile_set(&[
             r#"^(?:diskusi|menurut|pendapat|opini|hot take|bahas|membahas)\b"#,
             r#"\bdid you (?:check|update|review|audit|test|lock|know)\b[^?]{0,100}\?"#,
             r#"\bwhat happens (?:if|when)\b[^?]{0,120}\?"#,
@@ -358,12 +357,9 @@ fn non_buyer_discussion_guard_patterns() -> &'static [Regex] {
             r#"\bdrop your (?:business|side hustle|store|shop|website|link)\b"#,
             r#"\bfollow,\s*connect,\s*and show some love\b"#,
             r#"^\s*if you(?:'re| are)\b[^\n]{0,180}\blet'?s connect\b"#,
-        ]
-        .iter()
-        .map(|source| compile(&format!("(?i){source}")))
-        .collect()
+        ])
     });
-    &RE
+    &SET
 }
 
 const BUSINESS_APP_FEATURES: &[(&str, &str, &str, &str)] = &[
@@ -489,25 +485,56 @@ const BUSINESS_APP_FEATURES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-fn business_app_feature_regexes() -> &'static [Regex] {
-    static RE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-        BUSINESS_APP_FEATURES
+fn business_app_feature_regexes() -> &'static RegexSet {
+    static SET: LazyLock<RegexSet> = LazyLock::new(|| {
+        let sources: Vec<String> = BUSINESS_APP_FEATURES
             .iter()
-            .map(|(_, _, _, source)| compile(&format!("(?i){source}")))
-            .collect()
+            .map(|(_, _, _, source)| format!("(?i){source}"))
+            .collect();
+        RegexSet::new(sources)
+            .unwrap_or_else(|error| panic!("invalid business app feature regex set ({error})"))
     });
-    &RE
+    &SET
 }
 
 pub fn normalize_text(content: &str) -> String {
-    let replaced = content
-        .replace(['\u{2018}', '\u{2019}'], "'")
-        .replace(['\u{201C}', '\u{201D}'], "\"")
-        .replace(['\u{2014}', '\u{2013}'], " - ");
-    replaced
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::with_capacity(content.len());
+    let mut pending_space = false;
+    let flush_space = |out: &mut String, pending_space: &mut bool| {
+        if *pending_space && !out.is_empty() {
+            out.push(' ');
+        }
+        *pending_space = false;
+    };
+    for ch in content.chars() {
+        if ch.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        match ch {
+            '\u{2018}' | '\u{2019}' => {
+                flush_space(&mut out, &mut pending_space);
+                out.push('\'');
+            }
+            '\u{201C}' | '\u{201D}' => {
+                flush_space(&mut out, &mut pending_space);
+                out.push('"');
+            }
+            '\u{2014}' | '\u{2013}' => {
+                flush_space(&mut out, &mut pending_space);
+                if !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                out.push('-');
+                pending_space = true;
+            }
+            _ => {
+                flush_space(&mut out, &mut pending_space);
+                out.push(ch);
+            }
+        }
+    }
+    out
 }
 
 fn inventory_signal_count(text: &str) -> usize {
@@ -574,17 +601,18 @@ fn has_first_person_buyer_need(text: &str) -> bool {
 
 pub fn detect_non_buyer_guard(content: &str) -> Option<NonBuyerGuard> {
     let text = normalize_text(content);
+    detect_non_buyer_guard_normalized(&text)
+}
+
+fn detect_non_buyer_guard_normalized(text: &str) -> Option<NonBuyerGuard> {
     if text.is_empty() {
         return None;
     }
-    let strong_offering = strong_offering_override().is_match(&text);
-    let first_person = has_first_person_buyer_need(&text) && !strong_offering;
-    let asking_for_provider = asking_for_provider().is_match(&text);
+    let strong_offering = strong_offering_override().is_match(text);
+    let first_person = has_first_person_buyer_need(text) && !strong_offering;
+    let asking_for_provider = asking_for_provider().is_match(text);
 
-    if volunteer_cause_guard_patterns()
-        .iter()
-        .any(|pattern| pattern.is_match(&text))
-    {
+    if volunteer_cause_guard_patterns().is_match(text) {
         return Some(NonBuyerGuard {
             kind: "discussion",
             classification: "Not Relevant",
@@ -612,13 +640,10 @@ pub fn detect_non_buyer_guard(content: &str) -> Option<NonBuyerGuard> {
     }
 
     let matches_seller = strong_offering
-        || seller_offering_guard_patterns()
-            .iter()
-            .any(|pattern| pattern.is_match(&text))
-        || (jasa_offering().is_match(&text) && !buyer_inquiry_cue().is_match(&text))
+        || seller_offering_guard_patterns().is_match(text)
+        || (jasa_offering().is_match(text) && !buyer_inquiry_cue().is_match(text))
         || (!asking_for_provider
-            && (seller_indonesia_help().is_match(&text)
-                || open_for_work_alt().is_match(&text)));
+            && (seller_indonesia_help().is_match(text) || open_for_work_alt().is_match(text)));
     if matches_seller {
         return Some(NonBuyerGuard {
             kind: "offering_service",
@@ -628,9 +653,7 @@ pub fn detect_non_buyer_guard(content: &str) -> Option<NonBuyerGuard> {
         });
     }
 
-    let matches_discussion = non_buyer_discussion_guard_patterns()
-        .iter()
-        .any(|pattern| pattern.is_match(&text));
+    let matches_discussion = non_buyer_discussion_guard_patterns().is_match(text);
     let explicit_non_buyer_signal = gratis().is_match(&text);
     if matches_discussion && (!first_person || explicit_non_buyer_signal) {
         return Some(NonBuyerGuard {
@@ -643,10 +666,14 @@ pub fn detect_non_buyer_guard(content: &str) -> Option<NonBuyerGuard> {
     None
 }
 
-pub fn apply_content_aware_guards(mut analysis: AiAnalysis, content: &str) -> AiAnalysis {
+pub fn apply_content_aware_guards(analysis: AiAnalysis, content: &str) -> AiAnalysis {
     let Some(guard) = detect_non_buyer_guard(content) else {
         return analysis;
     };
+    apply_non_buyer_guard(analysis, guard)
+}
+
+fn apply_non_buyer_guard(mut analysis: AiAnalysis, guard: NonBuyerGuard) -> AiAnalysis {
     if !analysis.is_relevant
         && (analysis.classification == "Not Relevant" || analysis.post_intent == guard.kind)
     {
@@ -939,11 +966,13 @@ fn looks_indonesian(text: &str) -> bool {
 
 fn detect_business_app_features(text: &str) -> Vec<(&'static str, &'static str, &'static str)> {
     let regexes = business_app_feature_regexes();
-    let mut matched: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
-    for (index, (key, id_label, en_label, _)) in BUSINESS_APP_FEATURES.iter().enumerate() {
-        if regexes[index].is_match(text) {
-            matched.push((*key, *id_label, *en_label));
-        }
+    let mut matched_indices: Vec<usize> = regexes.matches(text).iter().collect();
+    matched_indices.sort_unstable();
+    let mut matched: Vec<(&'static str, &'static str, &'static str)> =
+        Vec::with_capacity(matched_indices.len());
+    for index in matched_indices {
+        let (key, id_label, en_label, _) = BUSINESS_APP_FEATURES[index];
+        matched.push((key, id_label, en_label));
     }
     if inventory_app().is_match(text) || inventory_signal_count(text) >= 2 {
         const PRIORITY_ORDER: [&str; 20] = [
@@ -1251,7 +1280,11 @@ pub fn generate_heuristic_reply(category: &str, content: &str, author: Option<&s
 
 pub fn analyze_heuristic(content: &str, author: Option<&str>) -> AiAnalysis {
     let text = normalize_text(content);
-    let detection = detect_category(&text);
+    analyze_heuristic_normalized(content, author, &text)
+}
+
+fn analyze_heuristic_normalized(content: &str, author: Option<&str>, text: &str) -> AiAnalysis {
+    let detection = detect_category(text);
     let category = detection.category;
     let is_relevant = category != "Not Relevant" && category != "General Business Discussion";
 
@@ -1346,9 +1379,9 @@ pub fn analyze_heuristic(content: &str, author: Option<&str>) -> AiAnalysis {
     } else {
         "Low".to_string()
     };
-    let intent = intent_label_for(category, &text);
+    let intent = intent_label_for(category, text);
     let requirements = if is_relevant {
-        extract_requirements(&text)
+        extract_requirements(text)
     } else {
         Vec::new()
     };
@@ -1356,7 +1389,7 @@ pub fn analyze_heuristic(content: &str, author: Option<&str>) -> AiAnalysis {
         if category == "Looking for Web Developer" {
             Some("The author is looking for help with a web project.".to_string())
         } else if category == "Web Application Needed"
-            && (inventory_app().is_match(&text) || inventory_signal_count(&text) >= 2)
+            && (inventory_app().is_match(text) || inventory_signal_count(text) >= 2)
         {
             Some("The author needs a custom inventory or business app built.".to_string())
         } else {
@@ -1398,8 +1431,8 @@ pub fn analyze_heuristic(content: &str, author: Option<&str>) -> AiAnalysis {
     let analysis = AiAnalysis {
         is_relevant,
         classification: category.to_string(),
-        post_intent: detect_post_intent(&text, category).to_string(),
-        topics: detect_topics(&text),
+        post_intent: detect_post_intent(text, category).to_string(),
+        topics: detect_topics(text),
         intent,
         business_context,
         requirements,
@@ -1416,17 +1449,17 @@ pub fn analyze_heuristic(content: &str, author: Option<&str>) -> AiAnalysis {
             None
         },
     };
-    apply_content_aware_guards(analysis, &text)
+    match detect_non_buyer_guard_normalized(text) {
+        Some(guard) => apply_non_buyer_guard(analysis, guard),
+        None => analysis,
+    }
 }
 
 pub fn prefilter_non_relevant(content: &str, author: Option<&str>) -> Option<AiAnalysis> {
     let text = normalize_text(content);
-    let analysis = analyze_heuristic(content, author);
+    let analysis = analyze_heuristic_normalized(content, author, &text);
     if analysis.is_relevant {
         return None;
-    }
-    if detect_non_buyer_guard(&text).is_some() {
-        return Some(analysis);
     }
     if negative_need().is_match(&text) {
         return Some(analysis);

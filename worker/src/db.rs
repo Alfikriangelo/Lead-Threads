@@ -1077,6 +1077,21 @@ pub async fn update_user_full_name(
     .await
 }
 
+pub async fn update_user_password(
+    db: &D1Database,
+    user_id: &str,
+    password_hash: &str,
+) -> ApiResult<()> {
+    let now = now_iso();
+    execute(
+        db,
+        "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+        &[js_str(password_hash), js_str(&now), js_str(user_id)],
+    )
+    .await?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Search schedules
 // ---------------------------------------------------------------------------
@@ -2076,9 +2091,11 @@ pub async fn claim_next_search_result_analysis(
                 r.lease_expires_at AS analysisLeaseExpiresAt \
          FROM search_history_results r JOIN posts p ON p.id = r.post_id \
          WHERE r.search_id = ? AND r.user_id = ? \
-           AND r.analysis_status IN ('pending', 'running') \
-         ORDER BY r.position ASC",
-        &[js_str(history_id), js_str(user_id)],
+           AND (r.analysis_status = 'pending' \
+                OR (r.analysis_status = 'running' \
+                    AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= ?))) \
+         ORDER BY r.position ASC LIMIT 1",
+        &[js_str(history_id), js_str(user_id), js_str(now_iso)],
     )
     .await?;
 
@@ -2404,8 +2421,7 @@ pub async fn upsert_search_post(
     let id = new_id();
     let now = now_iso();
     let retrieved_at = input.retrieved_at.unwrap_or(&now);
-    execute(
-        db,
+    let sql = format!(
         "INSERT INTO posts \
          (id, user_id, source, external_post_id, author_identifier, content, permalink, \
           published_at, retrieved_at, community_id, created_at) \
@@ -2413,36 +2429,29 @@ pub async fn upsert_search_post(
          ON CONFLICT(user_id, source, external_post_id) DO UPDATE SET \
           author_identifier = excluded.author_identifier, content = excluded.content, \
           permalink = excluded.permalink, published_at = excluded.published_at, \
-          retrieved_at = excluded.retrieved_at, community_id = excluded.community_id",
-        &[
-            js_str(&id),
-            js_str(user_id),
-            js_str(input.source),
-            js_str(input.external_post_id),
-            js_opt(input.author_identifier),
-            js_str(input.content),
-            js_opt(input.permalink),
-            js_opt(input.published_at),
-            js_str(retrieved_at),
-            js_opt(input.community_id),
-            js_str(&now),
-        ],
-    )
-    .await?;
-    query_first(
-        db,
-        &format!(
-            "SELECT {POST_COLUMNS} FROM posts \
-             WHERE user_id = ? AND source = ? AND external_post_id = ? LIMIT 1"
-        ),
-        &[
-            js_str(user_id),
-            js_str(input.source),
-            js_str(input.external_post_id),
-        ],
-    )
-    .await?
-    .ok_or_else(|| ApiError::internal("post row missing after upsert"))
+          retrieved_at = excluded.retrieved_at, community_id = excluded.community_id \
+         RETURNING {POST_COLUMNS}"
+    );
+    let values = [
+        js_str(&id),
+        js_str(user_id),
+        js_str(input.source),
+        js_str(input.external_post_id),
+        js_opt(input.author_identifier),
+        js_str(input.content),
+        js_opt(input.permalink),
+        js_opt(input.published_at),
+        js_str(retrieved_at),
+        js_opt(input.community_id),
+        js_str(&now),
+    ];
+    db.prepare(sql)
+        .bind(&values)
+        .map_err(ApiError::internal)?
+        .first(None)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::internal("post row missing after upsert"))
 }
 
 pub async fn find_seen_external_post_ids(
@@ -2560,12 +2569,6 @@ pub async fn set_search_history_results(
     history_id: &str,
     entries: &[SearchResultNew<'_>],
 ) -> ApiResult<()> {
-    execute(
-        db,
-        "DELETE FROM search_history_results WHERE search_id = ? AND user_id = ?",
-        &[js_str(history_id), js_str(user_id)],
-    )
-    .await?;
     let mut seen_ids = std::collections::HashSet::new();
     let mut unique: Vec<&SearchResultNew<'_>> = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -2574,48 +2577,57 @@ pub async fn set_search_history_results(
         }
     }
     let now = now_iso();
-    let mut position: i64 = 0;
-    for entry in &unique {
-        let result = execute(
-            db,
-            "INSERT OR IGNORE INTO search_history_results \
-             (search_id, post_id, user_id, position, analysis_status, analysis_error_code, \
-              analysis_error_message, analysis_attempts, updated_at, analysis_deferred, \
-              lease_expires_at) \
-             SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, NULL FROM posts WHERE id = ? AND user_id = ?",
-            &[
-                js_str(history_id),
-                js_str(user_id),
-                js_int(position),
-                js_str(entry.analysis_status),
-                js_opt(entry.analysis_error_code),
-                js_opt(entry.analysis_error_message),
-                js_int(entry.analysis_attempts),
-                js_str(&now),
-                js_int(if entry.analysis_deferred { 1 } else { 0 }),
-                js_str(entry.post_id),
-                js_str(user_id),
-            ],
-        )
-        .await?;
-        if changed_rows(&result) == 0 {
-            continue;
-        }
-        position += 1;
-        if entry.seen {
-            execute(
-                db,
-                "UPDATE posts SET seen_in_search_at = ? \
-                 WHERE id = ? AND user_id = ? AND seen_in_search_at IS NULL",
-                &[js_str(&now), js_str(entry.post_id), js_str(user_id)],
+    let mut statements: Vec<D1PreparedStatement> = Vec::with_capacity(unique.len() * 2 + 1);
+    statements.push(
+        db.prepare("DELETE FROM search_history_results WHERE search_id = ? AND user_id = ?")
+            .bind(&[js_str(history_id), js_str(user_id)])
+            .map_err(ApiError::internal)?,
+    );
+    for (position, entry) in unique.iter().enumerate() {
+        let values = [
+            js_str(history_id),
+            js_str(user_id),
+            js_int(position as i64),
+            js_str(entry.analysis_status),
+            js_opt(entry.analysis_error_code),
+            js_opt(entry.analysis_error_message),
+            js_int(entry.analysis_attempts),
+            js_str(&now),
+            js_int(if entry.analysis_deferred { 1 } else { 0 }),
+            js_str(entry.post_id),
+            js_str(user_id),
+        ];
+        statements.push(
+            db.prepare(
+                "INSERT OR IGNORE INTO search_history_results \
+                 (search_id, post_id, user_id, position, analysis_status, analysis_error_code, \
+                  analysis_error_message, analysis_attempts, updated_at, analysis_deferred, \
+                  lease_expires_at) \
+                 SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, NULL FROM posts WHERE id = ? AND user_id = ?",
             )
-            .await?;
+            .bind(&values)
+            .map_err(ApiError::internal)?,
+        );
+        if entry.seen {
+            let seen_values = [js_str(&now), js_str(entry.post_id), js_str(user_id)];
+            statements.push(
+                db.prepare(
+                    "UPDATE posts SET seen_in_search_at = ? \
+                     WHERE id = ? AND user_id = ? AND seen_in_search_at IS NULL",
+                )
+                .bind(&seen_values)
+                .map_err(ApiError::internal)?,
+            );
         }
     }
+    db.batch(statements).await.map_err(ApiError::internal)?;
     Ok(())
 }
 
-pub async fn list_schedules_for_cron(db: &D1Database) -> ApiResult<Vec<SearchSchedule>> {
+pub async fn list_schedules_for_cron(
+    db: &D1Database,
+    limit: i64,
+) -> ApiResult<Vec<SearchSchedule>> {
     query_all(
         db,
         "SELECT user_id AS userId, enabled, goal, keywords, source, language, \
@@ -2624,8 +2636,8 @@ pub async fn list_schedules_for_cron(db: &D1Database) -> ApiResult<Vec<SearchSch
          last_run_at AS lastRunAt, last_run_status AS lastRunStatus, \
          last_run_error AS lastRunError, last_fetched_count AS lastFetchedCount, \
          last_replied_count AS lastRepliedCount, created_at AS createdAt, updated_at AS updatedAt \
-         FROM search_schedules WHERE enabled = 1 ORDER BY updated_at ASC",
-        &[],
+         FROM search_schedules WHERE enabled = 1 ORDER BY updated_at ASC LIMIT ?",
+        &[js_int(limit.max(1))],
     )
     .await
 }

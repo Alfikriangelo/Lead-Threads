@@ -1346,9 +1346,11 @@ fn engagement_count(engagement: &Value, camel: &str, snake: &str) -> i64 {
     }
 }
 
-/// Ranks fresh candidates for the limited analysis anchor window. Mirrors
-/// `rankPostsForAnalysis`; the prefilter step currently uses the deterministic
-/// local heuristic as an approximation of `prefilterNonRelevant`.
+const HEURISTIC_RANK_WINDOW: usize = 120;
+
+/// Ranks fresh candidates for the limited analysis anchor window. Cheap
+/// keyword + engagement scoring runs for every candidate; the heavier local
+/// heuristic prefilter is only evaluated for the top window.
 fn rank_posts_for_analysis(
     posts: &[TaggedPost],
     plan: Option<&SearchPlan>,
@@ -1359,6 +1361,7 @@ fn rank_posts_for_analysis(
                 .include_keywords
                 .iter()
                 .map(|keyword| keyword.to_lowercase())
+                .filter(|keyword| !keyword.is_empty())
                 .collect()
         })
         .unwrap_or_default();
@@ -1368,6 +1371,7 @@ fn rank_posts_for_analysis(
                 .exclude_keywords
                 .iter()
                 .map(|keyword| keyword.to_lowercase())
+                .filter(|keyword| !keyword.is_empty())
                 .collect()
         })
         .unwrap_or_default();
@@ -1380,30 +1384,16 @@ fn rank_posts_for_analysis(
         .enumerate()
         .map(|(index, tagged)| {
             let content = tagged.post.content.to_lowercase();
-            let prefiltered = crate::heuristic::prefilter_non_relevant(
-                &tagged.post.content,
-                tagged.post.author_identifier.as_deref(),
-            );
             let mut score: i64 = 0;
-            match prefiltered {
-                None => score += 60,
-                Some(analysis)
-                    if !analysis.post_intent.is_empty()
-                        && target_intents.contains(&analysis.post_intent) =>
-                {
-                    score += 60
-                }
-                _ => {}
-            }
             let mut include_matches = 0i64;
             for keyword in &include {
-                if !keyword.is_empty() && content.contains(keyword) {
+                if content.contains(keyword) {
                     include_matches += 1;
                 }
             }
             score += (include_matches * 10).min(40);
             for keyword in &exclude {
-                if !keyword.is_empty() && content.contains(keyword) {
+                if content.contains(keyword) {
                     score -= 30;
                 }
             }
@@ -1418,6 +1408,29 @@ fn rank_posts_for_analysis(
         })
         .collect();
     scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    let window = scored.len().min(HEURISTIC_RANK_WINDOW);
+    if window > 0 {
+        for (index, score) in scored[..window].iter_mut() {
+            let tagged = &posts[*index];
+            let prefiltered = crate::heuristic::prefilter_non_relevant(
+                &tagged.post.content,
+                tagged.post.author_identifier.as_deref(),
+            );
+            let heuristic_boost = match prefiltered {
+                None => 60,
+                Some(analysis)
+                    if !analysis.post_intent.is_empty()
+                        && target_intents.contains(&analysis.post_intent) =>
+                {
+                    60
+                }
+                _ => 0,
+            };
+            *score += heuristic_boost;
+        }
+        scored[..window].sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    }
     scored.into_iter().map(|(index, _)| index).collect()
 }
 
@@ -2290,27 +2303,23 @@ async fn postprocess_search(
         .map(|post| post.post.external_post_id.clone())
         .collect();
 
-    let mut previously_seen: HashSet<String> = HashSet::new();
-    if is_live {
-        for source in ["ckelepel_threads", "threads", "threads_home_feed"] {
-            let found = db::find_seen_external_post_ids(
-                db,
-                user_id,
-                &[source],
-                &unique_external_ids,
-            )
-            .await?;
-            previously_seen.extend(found);
-        }
+    let previously_seen = if is_live {
+        db::find_seen_external_post_ids(
+            db,
+            user_id,
+            &["ckelepel_threads", "threads", "threads_home_feed"],
+            &unique_external_ids,
+        )
+        .await?
     } else {
-        previously_seen = db::find_seen_external_post_ids(
+        db::find_seen_external_post_ids(
             db,
             user_id,
             &[normalized_source],
             &unique_external_ids,
         )
-        .await?;
-    }
+        .await?
+    };
     let fresh_source_posts: Vec<TaggedPost> = unique_source_posts
         .iter()
         .filter(|post| !previously_seen.contains(&post.post.external_post_id))

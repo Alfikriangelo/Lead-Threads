@@ -1089,17 +1089,70 @@ where
     }
     Err(last_error.unwrap_or_else(|| AiError::InvalidResponse(invalid_message.to_string())))
 }
+const PROMPT_MARKER_PREFIXES: [&str; 5] = [
+    "POST_CONTENT",
+    "FEEDBACK_EXAMPLES",
+    "RELEVANT_FEEDBACK",
+    "IRRELEVANT_FEEDBACK",
+    "RELEVANCE_CAUSES",
+];
+
+fn prompt_marker_len(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'[') {
+        return None;
+    }
+    for prefix in PROMPT_MARKER_PREFIXES {
+        for suffix in ["_START]", "_END]"] {
+            let end = start + 1 + prefix.len() + suffix.len();
+            if end > bytes.len() || bytes[end - 1] != b']' {
+                continue;
+            }
+            if bytes[start + 1..start + 1 + prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+                && bytes[start + 1 + prefix.len()..end].eq_ignore_ascii_case(suffix.as_bytes())
+            {
+                return Some(end - start);
+            }
+        }
+    }
+    None
+}
+
 fn sanitize_prompt_text(text: &str, max_chars: usize) -> String {
-    let marker_re = regex::Regex::new(
-        r"(?i)\[(?:POST_CONTENT|FEEDBACK_EXAMPLES|RELEVANT_FEEDBACK|IRRELEVANT_FEEDBACK|RELEVANCE_CAUSES)_(?:START|END)\]",
-    )
-    .ok();
-    let cleaned = match marker_re {
-        Some(re) => re.replace_all(text, " ").into_owned(),
-        None => text.to_string(),
-    };
-    let compact = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    compact.chars().take(max_chars).collect::<String>()
+    if max_chars == 0 {
+        return String::new();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len().min(max_chars.saturating_mul(4)));
+    let mut written = 0usize;
+    let mut pending_space = false;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if let Some(marker_len) = prompt_marker_len(bytes, index) {
+            pending_space = !out.is_empty();
+            index += marker_len;
+            continue;
+        }
+        let ch = text[index..].chars().next().unwrap_or('\u{FFFD}');
+        index += ch.len_utf8();
+        if ch.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            if written >= max_chars {
+                break;
+            }
+            out.push(' ');
+            written += 1;
+            pending_space = false;
+        }
+        if written >= max_chars {
+            break;
+        }
+        out.push(ch);
+        written += 1;
+    }
+    out
 }
 
 fn prompt_safe_example(text: &str) -> String {

@@ -212,7 +212,7 @@ function readPositiveInt(name: string, fallback: number, min: number, max: numbe
 }
 
 export const DEFAULT_SEARCH_MAX_KEYWORDS = 20;
-export const DEFAULT_SEARCH_MAX_RESULTS = 200;
+export const DEFAULT_SEARCH_MAX_RESULTS = 60;
 /** Hard upper bound for a single connector candidate pool fetch. */
 export const MAX_SEARCH_CANDIDATE_LIMIT = 600;
 export const DEFAULT_AI_REQUEST_TIMEOUT_MS = 30_000;

@@ -37,7 +37,6 @@ use worker::*;
 
 #[event(fetch)]
 pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    console_error_panic_hook::set_once();
     api::handle(req, env).await
 }
 
@@ -47,7 +46,6 @@ pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 /// - `* * * * *`: queue worker draining scheduled analyses and auto-replies
 #[event(scheduled)]
 pub async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
-    console_error_panic_hook::set_once();
     let cron = event.cron();
     let result: std::result::Result<(), api::ApiError> = match cron.as_str() {
         "6 * * * *" => match env.d1("DB") {

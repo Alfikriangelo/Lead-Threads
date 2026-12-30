@@ -1245,9 +1245,11 @@ pub async fn run_search_schedule(
     .await)
 }
 
+const CRON_SCHEDULE_LOAD_LIMIT: i64 = 500;
+
 pub async fn run_scheduled_searches(env: &Env) -> ApiResult<ScheduledSearchSummary> {
     let db = env.d1("DB").map_err(ApiError::internal)?;
-    let schedules = db::list_schedules_for_cron(&db).await?;
+    let schedules = db::list_schedules_for_cron(&db, CRON_SCHEDULE_LOAD_LIMIT).await?;
     let schedule_count = schedules.len() as i64;
     let sweep_budget_ms = DEFAULT_SCHEDULE_RUN_BUDGET_MS.max(1_000.0);
     let sweep_deadline_ms = now_ms() + sweep_budget_ms;
@@ -1430,7 +1432,7 @@ async fn drain_generic_active_histories(
 
 pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueueSummary> {
     let db = env.d1("DB").map_err(ApiError::internal)?;
-    let schedules = db::list_schedules_for_cron(&db).await?;
+    let schedules = db::list_schedules_for_cron(&db, CRON_SCHEDULE_LOAD_LIMIT).await?;
     let schedule_count = schedules.len() as i64;
     let started_at = now_ms();
     let budget_ms = DEFAULT_QUEUE_DRAIN_BUDGET_MS.max(1_000.0);

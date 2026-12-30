@@ -1,7 +1,5 @@
 use std::collections::HashSet;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -47,68 +45,173 @@ pub fn is_plan_criteria_active(criteria: &SearchPlanCriteria) -> bool {
         || criteria.relevant_only
 }
 
-fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern)
-        .unwrap_or_else(|error| panic!("invalid search_plan regex ({error}): {pattern}"))
+const WEBSITE_TOPIC_TERMS: &[&str] = &[
+    "website", "web site", "situs", "situs web", "situs online", "landing page", "landing",
+    "webapp", "web app", "web apps", "aplikasi", "aplikasi web", "aplikasi mobile", "mobile app",
+    "android", "ios", "web application", "webpage", "web page", "laman web", "sistem",
+    "online store", "toko online", "toko daring", "olshop", "marketplace", "ecommerce",
+    "e-commerce", "company profile", "company website", "profil perusahaan", "website perusahaan",
+    "web perusahaan", "web profil", "wordpress", "shopify", "desain web", "web design",
+    "web development", "pengembangan web", "jasa website", "bikin website", "bikinin website",
+    "buat website", "pembuatan website", "platform", "dashboard", "booking", "reservasi",
+    "payment gateway", "inventory", "inventaris", "inventori", "stok", "stock", "gudang",
+    "warehouse", "sku", "barcode", "purchase order", "stock opname", "multi-harga",
+    "multi harga", "multiharga", "multi-price", "multi price", "multiprice", "multi-user",
+    "multi user", "multiuser", "multi-cabang", "multi cabang", "multicabang", "multi-gudang",
+    "multi gudang", "multigudang", "kasir", "point of sale", "software", "erp", "crm",
+    "otomatisasi", "automation", "aplikasi custom", "sistem custom", "aplikasi internal",
+    "sistem internal",
+];
+
+const INVENTORY_TOPIC_TERMS: &[&str] = &[
+    "inventory", "inventaris", "inventarisasi", "inventori", "persediaan", "persediaan barang",
+    "stok", "stock", "gudang", "warehouse", "sku", "barcode", "qr code", "qr  code", "qrcode",
+    "stock opname", "stok opname", "purchase order", "purchase orders", "batch po",
+    "multi-harga", "multi harga", "multiharga", "multi-price", "multi price", "multiprice",
+    "multi-user", "multi user", "multiuser", "multi-cabang", "multi cabang", "multicabang",
+    "multi-gudang", "multi gudang", "multigudang", "kasir", "point of sale", "erp", "crm",
+    "otomatisasi", "automation", "software custom", "aplikasi custom", "sistem custom",
+    "aplikasi internal", "sistem internal", "aplikasi kasir", "sistem kasir",
+];
+
+const DEVELOPER_TOPIC_TERMS: &[&str] = &[
+    "web developer", "developer web", "pengembang web", "pengembang aplikasi",
+    "programmer web", "web programmer", "dev web", "developer", "programmer", "pemrogram",
+    "frontend", "front-end", "backend", "back-end", "fullstack", "full stack", "full-stack",
+    "software engineer", "software developer", "software house", "mobile developer",
+    "app developer", "react developer", "nextjs developer", "laravel developer", "agensi web",
+    "web agency", "digital agency", "freelancer web", "web freelancer",
+];
+
+const JOB_GOAL_TERMS: &[&str] = &[
+    "loker", "lowongan", "lowongan kerja", "hiring", "rekrutmen", "recruitment", "vocancy",
+    "vacancy", "vacancies", "job opening", "job", "posisi", "dibutuhkan", "we are hiring",
+    "we're hiring", "were hiring", "open recruitment", "mencari kandidat", "cari kandidat", "butuh karyawan",
+    "butuh freelancer", "membuka lowongan", "buka lowongan", "rekrut", "merekrut", "karier",
+    "karir", "looking for freelancer", "need freelancer", "cari freelancer",
+];
+
+const OFFERING_GOAL_TERMS: &[&str] = &[
+    "jual jasa", "menawarkan jasa", "menyediakan jasa", "offering service", "offer service",
+    "offers service", "promosi", "penyedia jasa", "jasa saya", "open for work",
+    "open commission", "open for project", "open for hire", "open order", "open project",
+    "menerima order", "terima order", "menerima proyek", "terima proyek",
+    "menerima pekerjaan", "terima pekerjaan", "menerima project", "siap mengerjakan",
+    "available for freelance", "hire me",
+];
+
+const DISCUSSION_GOAL_TERMS: &[&str] = &[
+    "diskusi", "diskursus", "opini", "pendapat", "bahas", "membahas", "trend", "tren",
+    "berita", "news", "info tentang", "apa itu", "how to", "tips", "tanya", "bertanya",
+    "tanya dong", "sharing", "berbagi", "pengalaman", "review", "ulasan", "perbandingan",
+    "versus", "worth it", "mending", "saran", "recommend", "curhat",
+];
+
+const INDONESIAN_GOAL_TERMS: &[&str] = &[
+    "saya", "aku", "kami", "kita", "ingin", "mau", "pengen", "pingin", "cari", "mencari",
+    "butuh", "membutuhkan", "perlu", "yang", "untuk", "dengan", "aplikasi", "desain",
+    "pembuatan", "jasa", "bisnis", "usaha", "pelanggan", "klien", "lowongan", "loker",
+    "dibutuhkan", "toko", "situs", "buat", "bikin", "dan", "atau", "dari", "ke", "di",
+    "para", "orang", "sedang", "lagi", "bantu", "tolong", "sebagai", "kerja", "pekerjaan",
+    "rekomendasi", "saran", "minta",
+];
+
+const INDONESIAN_QUERY_TERMS: &[&str] = &[
+    "butuh", "membutuhkan", "perlu", "jasa", "bikin", "bikinin", "buat", "buatin",
+    "pembuatan", "cari", "mencari", "carikan", "lowongan", "loker", "dibutuhkan", "dicari",
+    "situs", "toko", "aplikasi", "webapp", "sistem", "desain", "untuk", "yang", "dengan",
+    "terima", "menerima", "perusahaan", "layanan", "jual", "promo", "bahas", "diskusi",
+    "pendapat", "rekomendasi", "rekomendasiin", "karyawan", "kandidat", "proyek",
+    "pekerjaan", "kerja", "kue", "warung", "umkm", "ukm", "usaha", "bisnis", "kafe",
+    "rumah", "kantor", "sekolah", "kampus", "klinik", "apotek", "bengkel", "laundry",
+    "katering", "pernikahan", "undangan", "makanan", "minuman", "baju", "sepatu", "mebel",
+    "properti", "tanah", "masakan", "laman", "olshop", "toko daring", "e-commerce",
+    "online", "murah", "cepat", "profesional", "terpercaya", "berkualitas", "siap", "bantu",
+    "tolong", "minta", "ingin", "mau", "pengen", "pingin", "sedang", "lagi", "orang", "para",
+    "bisa", "tidak", "belum", "sudah", "dari", "dan", "atau", "di", "ke", "saya", "aku",
+    "kami", "kita", "adalah", "kalau", "jika", "biar", "supaya", "inventaris", "inventori",
+    "stok", "gudang", "kasir", "persediaan", "otomatisasi", "multi-harga", "multi-cabang",
+    "staff", "tenaga",
+];
+
+const BUYER_QUERY_INTENT_TERMS: &[&str] = &[
+    "need", "needs", "needed", "want", "wants", "wanting", "looking for",
+    "searching for", "seeking", "hire", "hiring", "who can", "anyone know", "know any",
+    "recommend", "recommendation", "recommendations", "recommended", "help me", "adakah",
+    "ada yang bisa", "bisa bikin", "bisa bikinin", "bisa buatkan", "bisa bantu", "butuh",
+    "membutuhkan", "perlu", "dicari", "cari", "mencari", "carikan", "ingin", "mau",
+    "pengen", "pingin", "bikinin", "bikinkan", "buatin", "buatkan", "dibuatkan",
+    "dibikinin", "dibuatin", "rekomendasi", "rekomendasiin",
+];
+
+const SELLER_QUERY_TERMS: &[&str] = &[
+    "hire me", "dm me", "message me", "contact me", "hubungi saya", "hubungi kami",
+    "open work", "open for work", "open commission", "open for commission", "open project",
+    "open projects", "open for project", "open for projects", "open order", "open orders",
+    "open for order", "open for orders", "available for work", "available for freelance",
+    "available for project", "available for projects", "looking for work",
+    "looking for client", "looking for clients", "looking for project",
+    "looking for projects", "looking for customer", "looking for customers",
+    "seeking work", "seeking client", "seeking clients", "seeking project",
+    "seeking projects", "need client", "need clients", "need work", "need project",
+    "need projects", "we build", "i build", "jasa saya", "layanan kami", "open order",
+    "terima order", "terima jasa", "terima proyek", "menerima order", "menerima jasa",
+    "menerima proyek", "siap menerima", "siap mengerjakan",
+];
+
+const JOB_QUERY_TERMS: &[&str] = &[
+    "lowongan", "loker", "hiring", "vacancy", "vacancies", "job opening", "job",
+    "rekrutmen", "recruitment", "career", "karir", "kirim cv", "send cv", "send your cv",
+];
+
+const INVENTORY_TOPIC_QUERY_TERMS: &[&str] = &[
+    "inventory", "inventaris", "inventarisasi", "inventori", "persediaan", "stok", "stock",
+    "gudang", "warehouse", "sku", "barcode", "purchase order", "purchase orders",
+    "stock opname", "stok opname", "kasir", "point of sale", "erp", "crm",
+    "aplikasi custom", "sistem custom", "custom app", "custom software", "custom system",
+];
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-macro_rules! pattern {
-    ($name:ident, $source:expr) => {
-        fn $name() -> &'static Regex {
-            static RE: LazyLock<Regex> = LazyLock::new(|| compile(concat!("(?i)", $source)));
-            &RE
+fn contains_word_phrase(lowered: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let bytes = lowered.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(relative) = lowered[search_from..].find(needle) {
+        let start = search_from + relative;
+        let end = start + needle.len();
+        let left_ok = start == 0 || !is_word_byte(bytes[start - 1]);
+        let right_ok = end == bytes.len() || !is_word_byte(bytes[end]);
+        if left_ok && right_ok {
+            return true;
         }
-    };
+        let advance = lowered[start..]
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(1);
+        search_from = start + advance;
+        if search_from >= lowered.len() {
+            break;
+        }
+    }
+    false
 }
 
-pattern!(
-    website_topic_re,
-    r#"\b(website|web site|situs|situs web|situs online|landing page|landing|webapp|web app|web apps|aplikasi|aplikasi web|aplikasi mobile|mobile app|android|ios|web application|webpage|web page|laman web|sistem|online store|toko online|toko daring|olshop|marketplace|e-?commerce|company profile|company website|profil perusahaan|website perusahaan|web perusahaan|web profil|wordpress|shopify|desain web|web design|web development|pengembangan web|jasa website|bikin website|bikinin website|buat website|pembuatan website|platform|dashboard|booking|reservasi|payment gateway|inventory|inventaris|inventori|stok|stock|gudang|warehouse|sku|barcode|purchase order|stock opname|multi[-\s]?(?:harga|price|user|cabang|gudang)|kasir|point of sale|software|erp|crm|otomatisasi|automation|aplikasi custom|sistem custom|aplikasi internal|sistem internal)\b"#
-);
-pattern!(
-    inventory_topic_re,
-    r#"\b(?:inventory|inventaris(?:asi)?|inventori|persediaan(?:\s+barang)?|stok|stock|gudang|warehouse|sku|barcode|qr\s*code|stock\s*opname|stok\s*opname|purchase\s*orders?|batch\s*po|multi[-\s]?(?:harga|price|user|cabang|gudang)|kasir|point\s*of\s*sale|erp|crm|otomatisasi|automation|software\s*custom|aplikasi\s*custom|sistem\s*custom|aplikasi\s*internal|sistem\s*internal|aplikasi\s*kasir|sistem\s*kasir)\b"#
-);
-pattern!(
-    developer_topic_re,
-    r#"\b(web developer|developer web|pengembang web|pengembang aplikasi|programmer web|web programmer|dev web|developer|programmer|pemrogram|frontend|front-end|backend|back-end|fullstack|full stack|full-stack|software engineer|software developer|software house|mobile developer|app developer|react developer|nextjs developer|laravel developer|agensi web|web agency|digital agency|freelancer web|web freelancer)\b"#
-);
-pattern!(
-    job_goal_re,
-    r#"\b(loker|lowongan|lowongan kerja|hiring|rekrutmen|recruitment|vocancy|vacancy|vacancies|job opening|job|posisi|dibutuhkan|we are hiring|we'?re hiring|open recruitment|mencari kandidat|cari kandidat|butuh karyawan|butuh freelancer|membuka lowongan|buka lowongan|rekrut|merekrut|karier|karir|looking for freelancer|need freelancer|cari freelancer)\b"#
-);
-pattern!(
-    offering_goal_re,
-    r#"\b(jual jasa|menawarkan jasa|menyediakan jasa|offering service|offers? service|promosi|penyedia jasa|jasa saya|open for work|open commission|open for project|open for hire|open order|open project|menerima order|terima order|menerima proyek|terima proyek|menerima pekerjaan|terima pekerjaan|menerima project|siap mengerjakan|available for freelance|hire me)\b"#
-);
-pattern!(
-    discussion_goal_re,
-    r#"\b(diskusi|diskursus|opini|pendapat|bahas|membahas|trend|tren|berita|news|info tentang|apa itu|how to|tips|tanya|bertanya|tanya dong|sharing|berbagi|pengalaman|review|ulasan|perbandingan|versus|worth it|mending|saran|recommend|curhat)\b"#
-);
-pattern!(
-    indonesian_goal_re,
-    r#"\b(saya|aku|kami|kita|ingin|mau|pengen|pingin|cari|mencari|butuh|membutuhkan|perlu|yang|untuk|dengan|aplikasi|desain|pembuatan|jasa|bisnis|usaha|pelanggan|klien|lowongan|loker|dibutuhkan|toko|situs|buat|bikin|dan|atau|dari|ke|di|para|orang|sedang|lagi|bantu|tolong|sebagai|kerja|pekerjaan|rekomendasi|saran|minta)\b"#
-);
-pattern!(
-    indonesian_query_re,
-    r#"\b(butuh|membutuhkan|perlu|jasa|bikin|bikinin|buat|buatin|pembuatan|cari|mencari|carikan|lowongan|loker|dibutuhkan|dicari|situs|toko|aplikasi|webapp|sistem|desain|untuk|yang|dengan|terima|menerima|perusahaan|layanan|jual|promo|bahas|diskusi|pendapat|rekomendasi|rekomendasiin|karyawan|kandidat|proyek|pekerjaan|kerja|kue|warung|umkm|ukm|usaha|bisnis|kafe|rumah|kantor|sekolah|kampus|klinik|apotek|bengkel|laundry|katering|pernikahan|undangan|makanan|minuman|baju|sepatu|mebel|properti|tanah|masakan|laman|olshop|toko daring|e-commerce|online|murah|cepat|profesional|terpercaya|berkualitas|siap|bantu|tolong|minta|ingin|mau|pengen|pingin|sedang|lagi|orang|para|bisa|tidak|belum|sudah|dari|dan|atau|di|ke|saya|aku|kami|kita|adalah|kalau|jika|biar|supaya|inventaris|inventori|stok|gudang|kasir|persediaan|otomatisasi|multi-harga|multi-cabang|staff|tenaga)\b"#
-);
-pattern!(
-    buyer_query_intent_re,
-    r#"\b(?:need|needs|needed|want|wants|wanting|looking for|searching for|seeking|hire|hiring|who can|anyone know|know any|recommend(?:ation|ations|ed)?|help me|adakah|ada yang bisa|bisa bikin|bisa bikinin|bisa buatkan|bisa bantu|butuh|membutuhkan|perlu|dicari|cari|mencari|carikan|ingin|mau|pengen|pingin|bikinin|bikinkan|buatin|buatkan|dibuatkan|dibikinin|dibuatin|rekomendasi|rekomendasiin)\b"#
-);
-pattern!(
-    seller_query_re,
-    r#"\b(?:hire me|dm me|message me|contact me|hubungi (?:saya|kami)|open (?:for )?(?:work|commission|projects?|orders?)|available for (?:work|freelance|projects?)|looking for (?:work|clients?|projects?|customers?)|seeking (?:work|clients?|projects?)|need (?:clients?|work|projects?)|we build|i build|jasa saya|layanan kami|open order|terima (?:order|jasa|proyek)|menerima (?:order|jasa|proyek)|siap (?:menerima|mengerjakan))\b"#
-);
-pattern!(
-    job_query_re,
-    r#"\b(?:lowongan|loker|hiring|vacanc(?:y|ies)|job opening|job|rekrutmen|recruitment|career|karir|kirim cv|send (?:your )?cv)\b"#
-);
-pattern!(
-    inventory_topic_query_re,
-    r#"\b(?:inventory|inventaris(?:asi)?|inventori|persediaan|stok|stock|gudang|warehouse|sku|barcode|purchase\s+orders?|stock\s+opname|stok\s+opname|kasir|point\s+of\s+sale|erp|crm|aplikasi\s+custom|sistem\s+custom|custom\s+(?:app|software|system))\b"#
-);
+fn contains_any_word_lower(lowered: &str, needles: &[&str]) -> bool {
+    needles
+        .iter()
+        .any(|needle| contains_word_phrase(lowered, needle))
+}
+
+fn contains_any_word_ci(text: &str, needles: &[&str]) -> bool {
+    let lowered = text.to_lowercase();
+    contains_any_word_lower(&lowered, needles)
+}
 
 const DEFAULT_GENERIC_BUYER_QUERIES: [&str; 12] = [
     "butuh website",
@@ -159,13 +262,16 @@ pub fn is_buyer_intent_plan(plan: &SearchPlan) -> bool {
 
 pub fn is_buyer_intent_query(query: &str) -> bool {
     let cleaned = clean_phrase(query);
-    if cleaned.is_empty()
-        || seller_query_re().is_match(&cleaned)
-        || job_query_re().is_match(&cleaned)
+    if cleaned.is_empty() {
+        return false;
+    }
+    let lowered = cleaned.to_lowercase();
+    if contains_any_word_lower(&lowered, SELLER_QUERY_TERMS)
+        || contains_any_word_lower(&lowered, JOB_QUERY_TERMS)
     {
         return false;
     }
-    buyer_query_intent_re().is_match(&cleaned)
+    contains_any_word_lower(&lowered, BUYER_QUERY_INTENT_TERMS)
 }
 
 fn same_query(a: &str, b: &str) -> bool {
@@ -300,7 +406,7 @@ pub fn ensure_inventory_buyer_queries(
     let mut queries: Vec<String> = plan.queries.iter().take(limit as usize).cloned().collect();
     if queries
         .iter()
-        .any(|query| inventory_topic_query_re().is_match(query))
+        .any(|query| contains_any_word_ci(query, INVENTORY_TOPIC_QUERY_TERMS))
     {
         return plan;
     }
@@ -308,7 +414,8 @@ pub fn ensure_inventory_buyer_queries(
         .queries
         .iter()
         .filter(|query| {
-            is_buyer_intent_query(query) && inventory_topic_query_re().is_match(query)
+            is_buyer_intent_query(query)
+                && contains_any_word_ci(query, INVENTORY_TOPIC_QUERY_TERMS)
         })
         .cloned()
         .collect();
@@ -835,17 +942,18 @@ pub fn normalize_raw_search_plan(
 }
 
 pub fn has_website_or_developer_topic(goal: &str) -> bool {
-    website_topic_re().is_match(goal)
-        || inventory_topic_re().is_match(goal)
-        || developer_topic_re().is_match(goal)
+    let lowered = goal.to_lowercase();
+    contains_any_word_lower(&lowered, WEBSITE_TOPIC_TERMS)
+        || contains_any_word_lower(&lowered, INVENTORY_TOPIC_TERMS)
+        || contains_any_word_lower(&lowered, DEVELOPER_TOPIC_TERMS)
 }
 
 pub fn has_indonesian_query(query: &str) -> bool {
-    indonesian_query_re().is_match(query)
+    contains_any_word_ci(query, INDONESIAN_QUERY_TERMS)
 }
 
 pub fn is_likely_indonesian_goal(goal: &str) -> bool {
-    indonesian_goal_re().is_match(goal)
+    contains_any_word_ci(goal, INDONESIAN_GOAL_TERMS)
 }
 
 const STOP_WORDS: &[&str] = &[
@@ -1283,18 +1391,16 @@ fn topic_synonyms(topic: &str) -> Vec<String> {
 }
 
 fn detect_goal_intent(goal: &str) -> &'static str {
-    if job_goal_re().is_match(goal) {
+    let lowered = goal.to_lowercase();
+    if contains_any_word_lower(&lowered, JOB_GOAL_TERMS) {
         return "hiring";
     }
-    if offering_goal_re().is_match(goal)
-        && !contains_any(
-            &goal.to_lowercase(),
-            &["butuh", "need", "cari", "mencari", "looking for"],
-        )
+    if contains_any_word_lower(&lowered, OFFERING_GOAL_TERMS)
+        && !contains_any(&lowered, &["butuh", "need", "cari", "mencari", "looking for"])
     {
         return "offering_service";
     }
-    if discussion_goal_re().is_match(goal) {
+    if contains_any_word_lower(&lowered, DISCUSSION_GOAL_TERMS) {
         return "discussion";
     }
     "needs_service"
@@ -1386,9 +1492,10 @@ pub fn plan_search_with_rules(
     let cleaned_keywords = clean_keywords(keywords, max_q);
     let intent = detect_goal_intent(&cleaned_goal);
 
-    let has_inventory = inventory_topic_re().is_match(&cleaned_goal);
-    let has_website = website_topic_re().is_match(&cleaned_goal) || has_inventory;
-    let has_developer = developer_topic_re().is_match(&cleaned_goal);
+    let lowered_goal = cleaned_goal.to_lowercase();
+    let has_inventory = contains_any_word_lower(&lowered_goal, INVENTORY_TOPIC_TERMS);
+    let has_website = contains_any_word_lower(&lowered_goal, WEBSITE_TOPIC_TERMS) || has_inventory;
+    let has_developer = contains_any_word_lower(&lowered_goal, DEVELOPER_TOPIC_TERMS);
     let is_web_topic = has_website || has_developer;
 
     let generic_topic = extract_generic_topic(&cleaned_goal, &cleaned_keywords);

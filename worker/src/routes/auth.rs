@@ -4,7 +4,8 @@ use worker::*;
 use crate::api::{into_response, json_success, new_id, now_iso, read_json, ApiError, ApiResult};
 use crate::auth::{
     clear_session_cookie, create_session, current_user, delete_session,
-    find_user_with_secret_by_email, session_cookie,
+    find_user_with_secret_by_email, hash_password, is_legacy_password_hash, session_cookie,
+    verify_password,
 };
 use crate::db;
 use crate::domain::normalize_email;
@@ -110,7 +111,7 @@ async fn signup_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         ));
     }
 
-    let password_hash = bcrypt::hash(password, 10).map_err(ApiError::internal)?;
+    let password_hash = hash_password(password).await?;
     let db = env.d1("DB").map_err(ApiError::internal)?;
     let id = new_id();
     let now = now_iso();
@@ -191,13 +192,20 @@ async fn login_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response>
             401,
         ));
     };
-    let valid = bcrypt::verify(password, &user.password_hash).unwrap_or(false);
+    let valid = verify_password(password, &user.password_hash).await?;
     if !valid {
         return Err(ApiError::new(
             "INVALID_CREDENTIALS",
             "Invalid email or password.",
             401,
         ));
+    }
+    if is_legacy_password_hash(&user.password_hash) {
+        if let Ok(upgraded) = hash_password(password).await {
+            if let Ok(db) = env.d1("DB") {
+                let _ = db::update_user_password(&db, &user.id, &upgraded).await;
+            }
+        }
     }
 
     let token = create_session(env, &user.id).await?;
