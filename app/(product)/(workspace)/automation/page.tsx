@@ -775,7 +775,7 @@ export default async function AutomationPage({
                 ) : null}
               </div>
               <span className="rounded-control border border-line bg-paper px-2.5 py-1 text-xs font-medium text-body">
-                Every 20 minutes at :07, :27, :47 UTC
+                Every 20 minutes at :14, :34, :54 WIB
               </span>
             </div>
 
