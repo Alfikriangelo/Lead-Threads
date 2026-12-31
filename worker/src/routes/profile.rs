@@ -30,7 +30,7 @@ async fn update_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         ));
     }
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let updated = db::update_user_full_name(&db, &user.id, full_name).await?;
     let Some(updated) = updated else {
         return Err(ApiError::not_found("Profile not found."));

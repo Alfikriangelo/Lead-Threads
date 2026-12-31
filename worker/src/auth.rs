@@ -133,7 +133,7 @@ pub async fn current_session(req: &Request, env: &Env) -> ApiResult<Option<(User
     let Some(token) = cookie_token(req) else {
         return Ok(None);
     };
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let token_hash = hash_token(&token);
     let now = now_iso();
     let values = [
@@ -166,7 +166,7 @@ pub async fn require_user(req: &Request, env: &Env) -> ApiResult<User> {
 }
 
 pub async fn create_session(env: &Env, user_id: &str) -> ApiResult<String> {
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let token = random_token();
     let token_hash = hash_token(&token);
     let id = new_id();
@@ -205,7 +205,7 @@ pub async fn delete_session(req: &Request, env: &Env) -> ApiResult<()> {
     let Some(token) = cookie_token(req) else {
         return Ok(());
     };
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let hash = hash_token(&token);
     let values = [worker::JsValue::from_str(&hash)];
     db.prepare("DELETE FROM sessions WHERE token_hash = ?")
@@ -221,7 +221,7 @@ pub async fn find_user_with_secret_by_email(
     env: &Env,
     email: &str,
 ) -> ApiResult<Option<UserWithSecret>> {
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let values = [worker::JsValue::from_str(&email.to_lowercase())];
     db.prepare(
         "SELECT id, email, full_name AS fullName, password_hash AS passwordHash, \
@@ -236,7 +236,7 @@ pub async fn find_user_with_secret_by_email(
 }
 
 pub async fn find_user_by_id(env: &Env, user_id: &str) -> ApiResult<Option<User>> {
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let values = [worker::JsValue::from_str(user_id)];
     db.prepare(
         "SELECT id, email, full_name AS fullName, created_at AS createdAt, updated_at AS updatedAt \

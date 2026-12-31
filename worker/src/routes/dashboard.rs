@@ -14,7 +14,7 @@ pub async fn get(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 
 async fn get_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let filters = db::LeadPageFilters {
         status: None,
         priority: None,

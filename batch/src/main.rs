@@ -27,7 +27,7 @@ With no arguments, runs `hourly`."
 
 async fn run_check() -> runtime::Result<serde_json::Value> {
     let env = runtime::Env::from_env();
-    let db = env.d1("DB")?;
+    let db = env.db()?;
     let row = db
         .prepare(
             "SELECT \

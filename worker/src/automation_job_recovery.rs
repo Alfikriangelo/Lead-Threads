@@ -2,7 +2,7 @@
 //! Mirrors `lib/services/automation-job-recovery.ts`.
 
 use serde_json::json;
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::api::date_iso_from_ms;
 use crate::automation_reply::{
@@ -14,7 +14,7 @@ use crate::db;
 use crate::models::AutomationJob;
 use crate::observability::{record_event_safe, safe_error_from_api, safe_error_text};
 
-/// Cloudflare Workers Free allows ~50 subrequests and ~2s CPU per invocation.
+/// Keep each engine invocation within serverless subrequest and CPU budgets.
 /// Recover and execute at most one orphaned job per tick; remaining jobs keep
 /// their expired lease and are picked up on the next minute/hour tick.
 const ORPHAN_RECOVERY_JOB_LIMIT: i64 = 1;
@@ -30,7 +30,7 @@ pub struct RecoveredAutomationJobsSummary {
 }
 
 async fn complete_or_fail_safely(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: &str,
     error: Option<&str>,
@@ -54,7 +54,7 @@ async fn complete_or_fail_safely(
 }
 
 async fn record_recovery_event(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     requeued: i64,
     dead_lettered: i64,
@@ -94,7 +94,7 @@ async fn record_recovery_event(
 #[allow(clippy::too_many_arguments)]
 pub async fn recover_orphaned_automation_jobs_for_user(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     now_ms_value: f64,
     deadline_at: f64,

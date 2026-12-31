@@ -1,7 +1,7 @@
 use futures_util::future::join_all;
 use serde::Serialize;
 use serde_json::Value;
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::ai::{self, AiError, AnalyzeOutput};
 use crate::api::{date_iso_from_ms, now_iso, now_ms, ApiError, ApiResult};
@@ -43,7 +43,7 @@ pub struct ProcessSearchAnalysisOptions {
     pub now_ms: Option<f64>,
     pub automation: Option<ScheduledAutomationOptions>,
     /// Hard cap on claimed items per invocation so a single request or cron
-    /// tick never exceeds Cloudflare Workers free CPU/subrequest budgets.
+    /// tick never exceeds serverless invocation CPU/subrequest budgets.
     pub max_items: Option<i64>,
 }
 
@@ -187,7 +187,7 @@ fn normalize_error_message(message: &str, fallback: &str) -> String {
 }
 
 async fn reset_retryable_results(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     now_iso: &str,
@@ -258,7 +258,7 @@ impl From<ApiError> for ClaimFailure {
 
 /// Mirrors `buildImmediateAutomationContext` from `lib/services/search.ts`.
 async fn build_immediate_automation_context(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history: &SearchHistoryRecord,
     automation: Option<&ScheduledAutomationOptions>,
@@ -320,7 +320,7 @@ fn claimed_automation_item(
 #[allow(clippy::too_many_arguments)]
 async fn process_claimed_inner(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     post: &Post,
@@ -434,7 +434,7 @@ async fn process_claimed_inner(
 #[allow(clippy::too_many_arguments)]
 async fn process_claimed_item(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     post: Post,
@@ -496,7 +496,7 @@ async fn process_claimed_item(
 
 pub async fn process_search_analysis_batch(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     options: &ProcessSearchAnalysisOptions,
@@ -835,7 +835,7 @@ pub async fn process_search_analysis_batch(
 
 pub async fn process_next_search_analysis_batch(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     exclude_history_id: Option<&str>,
     options: &ProcessSearchAnalysisOptions,
@@ -873,7 +873,7 @@ pub async fn process_next_search_analysis_batch(
 }
 
 pub async fn request_search_analysis_retry(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
 ) -> ApiResult<SearchAnalysisRetryResult> {

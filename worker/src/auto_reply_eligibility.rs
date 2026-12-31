@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use serde_json::json;
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::api::{date_iso_from_ms, now_ms, ApiError, ApiResult};
 use crate::automation_reply::{
@@ -86,7 +86,7 @@ fn check(id: &str, label: &str, passed: bool, detail: impl Into<String>) -> Auto
 
 async fn evaluate_lead_auto_reply_eligibility(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     now_ms_value: f64,
@@ -356,7 +356,7 @@ async fn evaluate_lead_auto_reply_eligibility(
 
 pub async fn get_lead_auto_reply_eligibility(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     now_ms_value: Option<f64>,
@@ -374,7 +374,7 @@ pub async fn get_lead_auto_reply_eligibility(
 /// overlapping workers can still never duplicate a reply.
 pub async fn retry_automated_reply_for_lead(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     now_ms_override: Option<f64>,

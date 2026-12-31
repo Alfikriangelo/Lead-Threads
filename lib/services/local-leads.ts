@@ -1,6 +1,6 @@
 import "server-only";
 import { ApiError } from "@/lib/api";
-import { getGoogleMapsApiKey, isWorkerMode } from "@/lib/env";
+import { getGoogleMapsApiKey, isEngineMode } from "@/lib/env";
 import {
   GOOGLE_PLACES_FIELD_MASK,
   GOOGLE_PLACES_TEXT_SEARCH_URL,
@@ -26,7 +26,7 @@ import type {
   LocalLeadListQueryInput,
   LocalLeadSearchInput,
 } from "@/lib/validation";
-import { isNotFoundApiError, workerData } from "@/lib/worker";
+import { isNotFoundApiError, engineData } from "@/lib/engine-api";
 
 const GOOGLE_MAPS_TIMEOUT_MS = 20_000;
 
@@ -86,8 +86,8 @@ export async function searchLocalBusinessLeadsForUser(
   input: LocalLeadSearchInput,
   options: SearchLocalLeadsOptions = {},
 ): Promise<LocalLeadSearchResult> {
-  if (isWorkerMode() && !options.store) {
-    return workerData<LocalLeadSearchResult>("/api/local-leads/search", {
+  if (isEngineMode() && !options.store) {
+    return engineData<LocalLeadSearchResult>("/api/local-leads/search", {
       method: "POST",
       body: input,
     });
@@ -242,8 +242,8 @@ export async function searchLocalBusinessLeadsForUser(
 export async function listLocalLeadsForUser(
   userId: string,
 ): Promise<LocalBusinessLeadRecord[]> {
-  if (isWorkerMode()) {
-    const data = await workerData<{ items?: LocalBusinessLeadRecord[] }>(
+  if (isEngineMode()) {
+    const data = await engineData<{ items?: LocalBusinessLeadRecord[] }>(
       "/api/local-leads",
     );
     return data.items ?? [];
@@ -255,7 +255,7 @@ export async function listLocalLeadsForUser(
 export async function listContactedLocalLeadsForUser(
   userId: string,
 ): Promise<LocalBusinessLeadRecord[]> {
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     const leads = await listLocalLeadsForUser(userId);
     return leads.filter((lead) => lead.contacted);
   }
@@ -328,9 +328,9 @@ export async function getLocalLeadForUser(
   leadId: string,
   options: { store?: DataStore } = {},
 ): Promise<LocalBusinessLeadRecord> {
-  if (isWorkerMode() && !options.store) {
+  if (isEngineMode() && !options.store) {
     for (let page = 1; page <= 5; page += 1) {
-      const result = await workerData<LocalLeadPageResult>("/api/local-leads", {
+      const result = await engineData<LocalLeadPageResult>("/api/local-leads", {
         searchParams: { page, limit: 100 },
       });
       const found = result.items?.find((lead) => lead.id === leadId);
@@ -353,9 +353,9 @@ export async function updateLocalLeadContactedForUser(
   leadId: string,
   contacted: boolean,
 ): Promise<LocalBusinessLeadRecord> {
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     try {
-      const data = await workerData<{ lead: LocalBusinessLeadRecord }>(
+      const data = await engineData<{ lead: LocalBusinessLeadRecord }>(
         `/api/local-leads/${encodeURIComponent(leadId)}`,
         { method: "PATCH", body: { contacted } },
       );
@@ -383,9 +383,9 @@ export async function deleteLocalLeadForUser(
   userId: string,
   leadId: string,
 ): Promise<void> {
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     try {
-      await workerData<{ deleted: boolean }>(
+      await engineData<{ deleted: boolean }>(
         `/api/local-leads/${encodeURIComponent(leadId)}`,
         { method: "DELETE" },
       );

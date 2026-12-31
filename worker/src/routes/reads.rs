@@ -1,4 +1,4 @@
-//! Read-only endpoints used by the Next.js server-side WorkerStore bridge.
+//! Read-only endpoints used by the Next.js server-side EngineStore bridge.
 
 use serde_json::{json, Value};
 use worker::*;
@@ -53,7 +53,7 @@ pub async fn connection(req: Request, ctx: RouteContext<()>) -> Result<Response>
 
 async fn connection_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let connection = db::get_connection(&db, &user.id, "threads").await?;
     let payload = connection.map(|row| {
         json!({
@@ -73,7 +73,7 @@ pub async fn learning_profile(req: Request, ctx: RouteContext<()>) -> Result<Res
 
 async fn learning_profile_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let profile = db::get_learning_profile(&db, &user.id).await?;
     Ok(json_success(json!({ "profile": profile }), 200))
 }
@@ -85,7 +85,7 @@ pub async fn reply_outcomes(req: Request, ctx: RouteContext<()>) -> Result<Respo
 async fn reply_outcomes_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     let (limit, offset) = parse_limit_offset(&req, 50, 200)?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let items = db::list_reply_outcomes(&db, &user.id, limit, offset).await?;
     let total = db::count_reply_outcomes(&db, &user.id).await?;
     Ok(json_success(json!({ "items": items, "total": total }), 200))
@@ -99,7 +99,7 @@ async fn search_history_links_inner(req: Request, ctx: RouteContext<()>) -> ApiR
     let user = require_user(&req, &ctx.env).await?;
     let history_ids = split_ids(query_param(&req, "historyIds"));
     let post_ids = split_ids(query_param(&req, "postIds"));
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let items =
         db::find_search_result_history_links(&db, &user.id, &history_ids, &post_ids).await?;
     Ok(json_success(json!({ "items": items }), 200))
@@ -112,7 +112,7 @@ pub async fn schedule_runs(req: Request, ctx: RouteContext<()>) -> Result<Respon
 async fn schedule_runs_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     let (limit, offset) = parse_limit_offset(&req, 20, 100)?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let items = db::list_search_schedule_runs(&db, &user.id, limit, offset).await?;
     let total = db::count_search_schedule_runs(&db, &user.id).await?;
     Ok(json_success(json!({ "items": items, "total": total }), 200))
@@ -129,7 +129,7 @@ async fn automation_sent_replies_inner(req: Request, ctx: RouteContext<()>) -> A
     if !["all", "hourly", "manual"].contains(&trigger.as_str()) {
         return Err(ApiError::bad_request("Choose a valid trigger."));
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let items_fut = db::list_automation_sent_replies(&db, &user.id, &trigger, limit, offset);
     let hourly_fut = db::count_automation_sent_replies(&db, &user.id, "hourly");
     let manual_fut = db::count_automation_sent_replies(&db, &user.id, "manual");
@@ -168,7 +168,7 @@ async fn automation_events_inner(req: Request, ctx: RouteContext<()>) -> ApiResu
         }
     }
     let kind = query_param(&req, "kind");
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let items = db::list_automation_events(
         &db,
         &user.id,
@@ -193,7 +193,7 @@ async fn automation_alerts_inner(req: Request, ctx: RouteContext<()>) -> ApiResu
     let include_resolved = query_param(&req, "includeResolved")
         .map(|value| value.eq_ignore_ascii_case("true") || value == "1")
         .unwrap_or(false);
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let items =
         db::list_automation_alerts(&db, &user.id, include_resolved, limit, offset).await?;
     let total = db::count_automation_alerts(&db, &user.id, include_resolved).await?;
@@ -222,7 +222,7 @@ async fn automation_jobs_inner(req: Request, ctx: RouteContext<()>) -> ApiResult
             return Err(ApiError::bad_request("Choose a valid job type."));
         }
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let items = db::list_automation_jobs_paged(
         &db,
         &user.id,
@@ -249,7 +249,7 @@ async fn lead_auto_reply_eligibility_inner(
 ) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     let id = ctx.param("id").cloned().unwrap_or_default();
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let eligibility = auto_reply_eligibility::get_lead_auto_reply_eligibility(
         &ctx.env, &db, &user.id, &id, None,
     )

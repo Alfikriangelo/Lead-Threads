@@ -19,8 +19,8 @@ import type {
 } from "@/lib/domain";
 import {
   isNotFoundApiError,
-  workerData,
-} from "@/lib/worker";
+  engineData,
+} from "@/lib/engine-api";
 import type {
   DataStore,
   LeadDashboardSummary,
@@ -74,11 +74,11 @@ function clampText(value: string | undefined, max: number): string | undefined {
 }
 
 /**
- * DataStore backed by the Rust Cloudflare Worker API. Only server-rendered
+ * DataStore backed by the same-origin Rust engine API. Only server-rendered
  * page reads and service lookups are bridged here; mutations are performed by
- * the browser calling the Worker through the Next.js `/api/*` rewrite.
+ * the browser calling the engine through the Next.js `/api/*` rewrite.
  */
-export class WorkerStore implements DataStore {
+export class EngineStore implements DataStore {
   // Request-scoped in-flight response sharing. Server components issue several
   // derived reads in one Promise.all (page rows, latest row, counts); these
   // caches let all of them reuse a single Worker request instead of paying
@@ -95,15 +95,15 @@ export class WorkerStore implements DataStore {
   private unavailable(): Promise<never> {
     return Promise.reject(
       new ApiError(
-        "WORKER_STORE_UNAVAILABLE",
-        "This operation is not available in worker mode.",
+        "ENGINE_STORE_UNAVAILABLE",
+        "This operation is not available in engine mode.",
         501,
       ),
     );
   }
 
   async getUser(_userId: string): Promise<User | null> {
-    const data = await workerData<{ user: User | null }>("/api/auth/me");
+    const data = await engineData<{ user: User | null }>("/api/auth/me");
     return data.user ?? null;
   }
 
@@ -111,7 +111,7 @@ export class WorkerStore implements DataStore {
     _userId: string,
     fullName: string,
   ): Promise<User | null> {
-    const data = await workerData<{ user: User | null }>("/api/profile", {
+    const data = await engineData<{ user: User | null }>("/api/profile", {
       method: "PATCH",
       body: { fullName },
     });
@@ -122,7 +122,7 @@ export class WorkerStore implements DataStore {
     userId: string,
     _provider: "threads",
   ): Promise<ConnectedAccount | null> {
-    const data = await workerData<{ connection: RawConnection | null }>(
+    const data = await engineData<{ connection: RawConnection | null }>(
       "/api/connection",
     );
     if (!data.connection) return null;
@@ -178,7 +178,7 @@ export class WorkerStore implements DataStore {
     const safeOffset = Math.max(0, Math.floor(offset) || 0);
     if (safeLimit <= 100 && safeOffset % safeLimit === 0) {
       const page = Math.floor(safeOffset / safeLimit) + 1;
-      const data = await workerData<PagedItems<SearchHistoryRecord>>(
+      const data = await engineData<PagedItems<SearchHistoryRecord>>(
         "/api/search-history",
         { searchParams: { page, limit: safeLimit } },
       );
@@ -188,7 +188,7 @@ export class WorkerStore implements DataStore {
     let total = 0;
     const pageSize = 100;
     for (let page = 1; page <= 10_000; page += 1) {
-      const data = await workerData<PagedItems<SearchHistoryRecord>>(
+      const data = await engineData<PagedItems<SearchHistoryRecord>>(
         "/api/search-history",
         { searchParams: { page, limit: pageSize } },
       );
@@ -214,7 +214,7 @@ export class WorkerStore implements DataStore {
     const safeLimit = clampInt(limit, 20, 1, 100);
     const safeOffset = clampOffset(offset);
     const page = Math.floor(safeOffset / safeLimit) + 1;
-    const data = await workerData<PagedItems<SearchHistoryRecord>>(
+    const data = await engineData<PagedItems<SearchHistoryRecord>>(
       "/api/search-history",
       { searchParams: { page, limit: safeLimit } },
     );
@@ -229,7 +229,7 @@ export class WorkerStore implements DataStore {
   }
 
   async countSearchHistory(_userId: string): Promise<number> {
-    const data = await workerData<PagedItems<SearchHistoryRecord>>(
+    const data = await engineData<PagedItems<SearchHistoryRecord>>(
       "/api/search-history",
       { searchParams: { page: 1, limit: 1 } },
     );
@@ -241,7 +241,7 @@ export class WorkerStore implements DataStore {
     historyId: string,
   ): Promise<SearchHistoryRecord | null> {
     try {
-      const data = await workerData<{ history: SearchHistoryRecord }>(
+      const data = await engineData<{ history: SearchHistoryRecord }>(
         `/api/search-history/${encodeURIComponent(historyId)}`,
       );
       return data.history ?? null;
@@ -256,7 +256,7 @@ export class WorkerStore implements DataStore {
     historyId: string,
   ): Promise<SearchHistoryDetail | null> {
     try {
-      const data = await workerData<SearchHistoryDetail>(
+      const data = await engineData<SearchHistoryDetail>(
         `/api/search-history/${encodeURIComponent(historyId)}`,
       );
       if (!data.history) return null;
@@ -284,7 +284,7 @@ export class WorkerStore implements DataStore {
     historyId: string,
   ): Promise<SearchResultItem[]> {
     try {
-      const data = await workerData<{ items: SearchResultItem[] }>(
+      const data = await engineData<{ items: SearchResultItem[] }>(
         `/api/search-history/${encodeURIComponent(historyId)}`,
       );
       return data.items ?? [];
@@ -302,7 +302,7 @@ export class WorkerStore implements DataStore {
     try {
       const page = clampInt(query.page, 1, 1, 10_000);
       const limit = clampInt(query.limit, 10, 1, 50);
-      const data = await workerData<
+      const data = await engineData<
         Partial<SearchResultPageResult> & { items?: SearchResultItem[] }
       >(`/api/search-history/${encodeURIComponent(historyId)}`, {
         searchParams: {
@@ -347,7 +347,7 @@ export class WorkerStore implements DataStore {
     postIds: string[],
   ): Promise<Array<{ historyId: string; postId: string }>> {
     if (historyIds.length === 0 || postIds.length === 0) return [];
-    const data = await workerData<{
+    const data = await engineData<{
       items?: Array<{ historyId: string; postId: string }>;
     }>("/api/search-history/links", {
       searchParams: {
@@ -380,7 +380,7 @@ export class WorkerStore implements DataStore {
   }
 
   async listLocalLeads(_userId: string): Promise<LocalBusinessLeadRecord[]> {
-    const data = await workerData<{ items: LocalBusinessLeadRecord[] }>(
+    const data = await engineData<{ items: LocalBusinessLeadRecord[] }>(
       "/api/local-leads",
     );
     return data.items ?? [];
@@ -392,7 +392,7 @@ export class WorkerStore implements DataStore {
   ): Promise<LocalLeadPageResult> {
     const page = clampInt(query.page, 1, 1, 10_000);
     const limit = clampInt(query.limit, 15, 1, 100);
-    const data = await workerData<Partial<LocalLeadPageResult>>(
+    const data = await engineData<Partial<LocalLeadPageResult>>(
       "/api/local-leads",
       {
         searchParams: {
@@ -486,7 +486,7 @@ export class WorkerStore implements DataStore {
   async getUserLearningProfile(
     _userId: string,
   ): Promise<UserLearningProfile | null> {
-    const data = await workerData<{ profile: UserLearningProfile | null }>(
+    const data = await engineData<{ profile: UserLearningProfile | null }>(
       "/api/learning-profile",
     );
     return data.profile ?? null;
@@ -500,7 +500,7 @@ export class WorkerStore implements DataStore {
   }
 
   async getSearchSchedule(_userId: string): Promise<SearchSchedule | null> {
-    const data = await workerData<{ schedule: SearchSchedule | null }>(
+    const data = await engineData<{ schedule: SearchSchedule | null }>(
       "/api/schedule",
     );
     return data.schedule ?? null;
@@ -531,7 +531,7 @@ export class WorkerStore implements DataStore {
     total: number;
   }> {
     if (!this.scheduleRunsPromise) {
-      this.scheduleRunsPromise = workerData<
+      this.scheduleRunsPromise = engineData<
         PagedItems<SearchScheduleRun>
       >("/api/schedule/runs", {
         searchParams: { limit: 20, offset: 0 },
@@ -559,7 +559,7 @@ export class WorkerStore implements DataStore {
       const data = await this.scheduleRunsFirstPage();
       return data.items.slice(0, safeLimit);
     }
-    const data = await workerData<PagedItems<SearchScheduleRun>>(
+    const data = await engineData<PagedItems<SearchScheduleRun>>(
       "/api/schedule/runs",
       {
         searchParams: {
@@ -586,7 +586,7 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: ListAutomationSentRepliesOptions = {},
   ): Promise<AutomationSentReply[]> {
-    const request = workerData<
+    const request = engineData<
       PagedItems<AutomationSentReply> & { counts?: Partial<SentRepliesCounts> }
     >("/api/automation/sent-replies", {
       searchParams: {
@@ -622,7 +622,7 @@ export class WorkerStore implements DataStore {
         return counts.all;
       }
     }
-    const data = await workerData<PagedItems<AutomationSentReply>>(
+    const data = await engineData<PagedItems<AutomationSentReply>>(
       "/api/automation/sent-replies",
       {
         searchParams: {
@@ -651,7 +651,7 @@ export class WorkerStore implements DataStore {
     const items: LeadListItem[] = [];
     const limit = 100;
     for (let page = 1; page <= 10_000; page += 1) {
-      const data = await workerData<
+      const data = await engineData<
         PagedItems<LeadListItem> & { hasMore?: boolean }
       >("/api/leads", { searchParams: { page, limit } });
       const batch = data.items ?? [];
@@ -664,7 +664,7 @@ export class WorkerStore implements DataStore {
   async getLeadDashboardSummary(
     _userId: string,
   ): Promise<LeadDashboardSummary> {
-    const data = await workerData<LeadDashboardSummary>("/api/dashboard");
+    const data = await engineData<LeadDashboardSummary>("/api/dashboard");
     return {
       total: data.total ?? 0,
       highPriority: data.highPriority ?? 0,
@@ -683,7 +683,7 @@ export class WorkerStore implements DataStore {
   ): Promise<LeadListPageResult> {
     const page = clampInt(query.page, 1, 1, 10_000);
     const limit = clampInt(query.limit, 20, 1, 100);
-    const data = await workerData<PagedItems<LeadListItem>>("/api/leads", {
+    const data = await engineData<PagedItems<LeadListItem>>("/api/leads", {
       searchParams: {
         page,
         limit,
@@ -714,7 +714,7 @@ export class WorkerStore implements DataStore {
     leadId: string,
   ): Promise<LeadDetail | null> {
     try {
-      const data = await workerData<{ lead: LeadDetail }>(
+      const data = await engineData<{ lead: LeadDetail }>(
         `/api/leads/${encodeURIComponent(leadId)}`,
       );
       return data.lead ?? null;
@@ -756,7 +756,7 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: Parameters<DataStore["listAutomationEvents"]>[1] = {},
   ): Promise<AutomationEventRecord[]> {
-    const request = workerData<PagedItems<AutomationEventRecord>>(
+    const request = engineData<PagedItems<AutomationEventRecord>>(
       "/api/automation/events",
       {
         searchParams: {
@@ -783,7 +783,7 @@ export class WorkerStore implements DataStore {
     const key = this.eventFilterKey(options);
     const cached = this.eventTotals.get(key);
     if (cached) return cached;
-    const data = await workerData<PagedItems<AutomationEventRecord>>(
+    const data = await engineData<PagedItems<AutomationEventRecord>>(
       "/api/automation/events",
       {
         searchParams: {
@@ -809,7 +809,7 @@ export class WorkerStore implements DataStore {
       offset?: number;
     } = {},
   ): Promise<AutomationAlertRecord[]> {
-    const data = await workerData<PagedItems<AutomationAlertRecord>>(
+    const data = await engineData<PagedItems<AutomationAlertRecord>>(
       "/api/automation/alerts",
       {
         searchParams: {
@@ -826,7 +826,7 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: { includeResolved?: boolean } = {},
   ): Promise<number> {
-    const data = await workerData<PagedItems<AutomationAlertRecord>>(
+    const data = await engineData<PagedItems<AutomationAlertRecord>>(
       "/api/automation/alerts",
       {
         searchParams: {
@@ -876,7 +876,7 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: Parameters<DataStore["listAutomationJobs"]>[1] = {},
   ): Promise<AutomationJobRecord[]> {
-    const request = workerData<PagedItems<AutomationJobRecord>>(
+    const request = engineData<PagedItems<AutomationJobRecord>>(
       "/api/automation/jobs",
       {
         searchParams: {
@@ -905,7 +905,7 @@ export class WorkerStore implements DataStore {
     const key = `${status ?? "all"}|`;
     const cached = this.jobTotals.get(key);
     if (cached) return cached;
-    const data = await workerData<PagedItems<AutomationJobRecord>>(
+    const data = await engineData<PagedItems<AutomationJobRecord>>(
       "/api/automation/jobs",
       { searchParams: { limit: 1, offset: 0, status } },
     );
@@ -928,7 +928,7 @@ export class WorkerStore implements DataStore {
     _userId: string,
     options: { limit?: number; offset?: number } = {},
   ): Promise<ReplyOutcomeRecord[]> {
-    const data = await workerData<PagedItems<ReplyOutcomeRecord>>(
+    const data = await engineData<PagedItems<ReplyOutcomeRecord>>(
       "/api/reply-outcomes",
       {
         searchParams: {
@@ -941,7 +941,7 @@ export class WorkerStore implements DataStore {
   }
 
   async countReplyOutcomes(_userId: string): Promise<number> {
-    const data = await workerData<PagedItems<ReplyOutcomeRecord>>(
+    const data = await engineData<PagedItems<ReplyOutcomeRecord>>(
       "/api/reply-outcomes",
       { searchParams: { limit: 1, offset: 0 } },
     );
@@ -949,7 +949,7 @@ export class WorkerStore implements DataStore {
   }
 
   async deleteWorkspaceData(_userId: string): Promise<void> {
-    await workerData<{ deleted: boolean }>("/api/workspace/data", {
+    await engineData<{ deleted: boolean }>("/api/workspace/data", {
       method: "DELETE",
     });
   }

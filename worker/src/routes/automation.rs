@@ -21,7 +21,7 @@ async fn retry_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response>
         ));
     }
     let id = ctx.param("id").cloned().unwrap_or_default();
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(job) = db::get_automation_job(&db, &user.id, &id).await? else {
         return Err(ApiError::not_found("Automation job not found."));
     };

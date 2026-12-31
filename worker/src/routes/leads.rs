@@ -73,7 +73,7 @@ async fn list_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> 
         return Err(invalid_query("Limit must be between 1 and 100."));
     }
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let offset = (page - 1) * limit;
     let filters = db::LeadPageFilters {
         status: status.as_deref(),
@@ -149,7 +149,7 @@ async fn create_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         }
     };
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(post) = db::get_post(&db, &user.id, post_id).await? else {
         return Err(ApiError::not_found(
             "That post could not be found. Run the search again.",
@@ -186,7 +186,7 @@ pub async fn get(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn get_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     let id = ctx.param("id").cloned().unwrap_or_default();
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(lead) = db::get_lead_detail(&db, &user.id, &id).await? else {
         return Err(ApiError::not_found("Lead not found."));
     };
@@ -229,7 +229,7 @@ async fn update_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         return Err(ApiError::validation("Nothing to update."));
     }
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(lead) = db::update_lead(
         &db,
         &user.id,
@@ -251,7 +251,7 @@ pub async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn delete_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     let id = ctx.param("id").cloned().unwrap_or_default();
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let deleted = db::delete_lead(&db, &user.id, &id).await?;
     if !deleted {
         return Err(ApiError::not_found("Lead not found."));
@@ -273,7 +273,7 @@ async fn analyze_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respons
             429,
         ));
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let analysis =
         crate::lead_service::analyze_lead_for_user(&ctx.env, &db, &user.id, &id).await?;
     Ok(json_success(json!({ "analysis": analysis }), 200))

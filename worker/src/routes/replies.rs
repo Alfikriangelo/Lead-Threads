@@ -53,7 +53,7 @@ async fn update_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
     let id = ctx.param("id").cloned().unwrap_or_default();
     let body: Value = read_json(req).await?;
     let content = reply_content(&body)?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(reply) = db::update_reply_content(&db, &user.id, &id, &content).await? else {
         return Err(ApiError::not_found("Reply draft not found."));
     };
@@ -131,7 +131,7 @@ async fn outcome_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respons
         }
     };
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(reply) = db::get_reply(&db, &user.id, &id).await? else {
         return Err(ApiError::not_found("Reply draft not found."));
     };
@@ -222,7 +222,7 @@ async fn suggestion_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Resp
     if !rate_limit::enforce(&user.id, "reply", 20, 60_000.0) {
         return Err(rate_limited());
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let reply = crate::lead_service::generate_draft_reply_for_lead(
         &ctx.env, &db, &user.id, &id, None, None,
     )
@@ -242,7 +242,7 @@ async fn send_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> 
     }
     let body: Value = read_json(req).await?;
     let text = reply_content(&body)?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(reply) = db::get_reply(&db, &user.id, &id).await? else {
         return Err(ApiError::not_found("Reply draft not found."));
     };

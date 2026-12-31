@@ -44,7 +44,7 @@ pub async fn handle_request(req: Request, env: Env) -> Result<Response> {
 /// Hourly learning profile refresh.
 pub async fn run_learning(env: &Env) -> Result<Value> {
     let db = env
-        .d1("DB")
+        .db()
         .map_err(|error| Error::new(error.to_string()))?;
     learning::run_scheduled_learning(env, &db)
         .await

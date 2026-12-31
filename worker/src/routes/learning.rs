@@ -19,7 +19,7 @@ async fn retrain_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respons
             429,
         ));
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let result = learning::learn_user_preferences(&ctx.env, &db, &user.id).await?;
     Ok(json_success(result.to_route_json(), 200))
 }

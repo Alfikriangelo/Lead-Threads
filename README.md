@@ -239,12 +239,16 @@ npm test                     # node:test unit and integration suite
 
 The mode is detected automatically:
 
-- **Supabase mode** when `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or the
-  `NEXT_PUBLIC_SUPABASE_*` aliases) are set.
-- **Demo mode** when they are not set. Accounts and workspace data are stored
-  in `.data/demo-db.json` (override with `DEMO_DATA_FILE`). This mode is for
-  local evaluation only, not production.
-- Set `APP_MODE=demo` to force demo mode even when Supabase is configured.
+- **Rust engine mode** when `RUST_ENGINE_ENABLED=true` and `APP_MODE` is not
+  `demo`. Requests are rewritten to the same-origin Vercel Rust Function
+  (`api/engine.rs`) and the app reads and writes through the Rust engine store.
+- **Supabase mode** when Rust engine mode is off and `SUPABASE_URL` plus
+  `SUPABASE_ANON_KEY` (or the `NEXT_PUBLIC_SUPABASE_*` aliases) are set.
+- **Demo mode** when neither is configured. Accounts and workspace data are
+  stored in `.data/demo-db.json` (override with `DEMO_DATA_FILE`). This mode is
+  for local evaluation only, not production.
+- Set `APP_MODE=demo` to force demo mode even when Supabase or the Rust engine
+  is configured.
 
 In demo mode, `/login` offers a one-click "Open demo workspace" button that
 signs into the shared local workspace, which starts empty and keeps whatever
@@ -266,7 +270,6 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `CRON_SECRET` | empty | Shared secret for `/api/cron/learn`, `/api/cron/schedule`, and `/api/cron/process`; stored in Supabase Vault as `lead_threads_cron_secret` and sent by pg_cron/pg_net as `Authorization: Bearer <CRON_SECRET>` |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
 | `RUST_ENGINE_ENABLED` | empty | Set `true` to use the shared Rust engine on Vercel (`api/engine.rs`) through same-origin `/api/*` rewrites |
-| `WORKER_API_ORIGIN` | empty | Optional origin of a separately deployed Worker backend; ignored while `RUST_ENGINE_ENABLED` is enabled |
 | `GROQ_API_KEY` | empty | Primary Groq key enabling analysis and reply drafting; when both `GROQ_API_KEY` and `GROQ_API_KEYS` are empty the deterministic local analyzer is used |
 | `GROQ_API_KEYS` | empty | Optional comma-separated extra Groq keys tried in order after `GROQ_API_KEY` when a key is rate-limited or rejected |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
@@ -355,10 +358,10 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    ```
 
    The `20261230000002_engine_schema.sql` migration creates the dedicated
-   `engine` schema used by the shared Rust search engine. It mirrors the Cloudflare D1 tables, indexes,
-   defaults, and constraints in Postgres (`TEXT` ISO timestamps, `INTEGER`
-   booleans, JSON-as-text arrays) so the same Rust SQL and JSON models work on
-   both backends. The engine connects with `search_path=engine,public`.
+   `engine` schema used by the shared Rust search engine. It defines the
+   tables, indexes, defaults, and constraints in Postgres (`TEXT` ISO
+   timestamps, `INTEGER` booleans, JSON-as-text arrays) used by the Rust SQL
+   and JSON models. The engine connects with `search_path=engine,public`.
 
    The first migration creates `profiles`, `connected_accounts`,
    `search_history`, `posts`, `lead_analysis`, `leads`, and
@@ -436,7 +439,6 @@ One Rust search engine serves both manual/API traffic and hourly automation:
   the Next.js app rewrites `/api/*` to `/api/engine` and the store calls it on
   the same origin using `SUPABASE_DB_URL` against the `engine` schema. Keep
   `SUPABASE_URL` and `SUPABASE_ANON_KEY` in the Vercel environment as well.
-  Do not set `WORKER_API_ORIGIN` when using same-origin Rust engine mode.
 - **Hourly automation:** Supabase `pg_cron` + `pg_net` calls the Vercel Rust
   routes `/api/cron/learn` (minute 6), `/api/cron/schedule` (minute 7), and
   `/api/cron/process` (every minute), so scheduled searches, queued analysis
@@ -893,8 +895,8 @@ Important caveats before activation:
 Cargo.toml                    Rust workspace and Vercel Rust handler declaration
 api/engine.rs                 Vercel Rust Function entrypoint for `/api/*`
 batch/                        Rust batch binary (`check`, `learn`, `schedule`, `process`, `hourly`)
-runtime/                      Native `worker` compatibility crate (HTTP, auth, Postgres D1 shim)
-worker/                       Shared Rust search engine, analysis, scheduler, and API routes
+runtime/                      Native runtime compatibility crate (HTTP, auth, Postgres database shim)
+worker/                       Shared Rust engine source: analysis, scheduler, and API routes
 app/
   layout.tsx                  Root metadata, fonts, global CSS
   page.tsx                    Landing page (Coming soon, "Open app" CTA)

@@ -115,7 +115,7 @@ async fn create_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         ));
     }
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let retrieved_at = now_iso();
     let result = crate::lead_service::import_manual_lead(
         &ctx.env,

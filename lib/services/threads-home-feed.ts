@@ -3,10 +3,10 @@ import { ApiError } from "@/lib/api";
 import { ConnectorError } from "@/lib/connectors/types";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import type { User } from "@/lib/domain";
-import { getThreadsConfig, isWorkerMode } from "@/lib/env";
+import { getThreadsConfig, isEngineMode } from "@/lib/env";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import type { DataStore } from "@/lib/store/types";
-import { workerData } from "@/lib/worker";
+import { engineData } from "@/lib/engine-api";
 
 export type ThreadsHomeFeedCookieStatus = {
   hasCookie: boolean;
@@ -42,8 +42,8 @@ export async function getThreadsHomeFeedCookieStatusForUser(
   store: DataStore,
   user?: User | null,
 ): Promise<ThreadsHomeFeedCookieStatus> {
-  if (isWorkerMode()) {
-    const data = await workerData<{ status: ThreadsHomeFeedCookieStatus }>(
+  if (isEngineMode()) {
+    const data = await engineData<{ status: ThreadsHomeFeedCookieStatus }>(
       "/api/data-sources/threads-home-feed/cookie",
     );
     return data.status;
@@ -67,8 +67,8 @@ export async function saveThreadsHomeFeedCookieForUser(input: {
   cookie: string;
   store: DataStore;
 }): Promise<ThreadsHomeFeedCookieStatus> {
-  if (isWorkerMode()) {
-    const data = await workerData<{ status: ThreadsHomeFeedCookieStatus }>(
+  if (isEngineMode()) {
+    const data = await engineData<{ status: ThreadsHomeFeedCookieStatus }>(
       "/api/data-sources/threads-home-feed/cookie",
       { method: "PUT", body: { cookie: input.cookie } },
     );
@@ -99,8 +99,8 @@ export async function deleteThreadsHomeFeedCookieForUser(input: {
   user?: User | null;
   store: DataStore;
 }): Promise<ThreadsHomeFeedCookieStatus> {
-  if (isWorkerMode()) {
-    const data = await workerData<{ status: ThreadsHomeFeedCookieStatus }>(
+  if (isEngineMode()) {
+    const data = await engineData<{ status: ThreadsHomeFeedCookieStatus }>(
       "/api/data-sources/threads-home-feed/cookie",
       { method: "DELETE" },
     );

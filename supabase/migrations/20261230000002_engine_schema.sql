@@ -1,11 +1,10 @@
--- Shared Rust search engine schema (Postgres counterpart of the Cloudflare D1
--- schema in worker/migrations/0001_init.sql + 0002_query_indexes.sql).
+-- Shared Rust search engine schema on Supabase Postgres (`engine` schema).
 --
 -- The engine connects with `search_path=engine,public` so unqualified table
--- names in the shared Rust code resolve inside this dedicated schema. All
--- columns intentionally keep the D1 text/integer/real shapes (timestamps are
--- ISO-8601 TEXT, JSON and arrays are TEXT JSON, booleans are INTEGER 0/1) so
--- the same SQL and JSON models work against both backends.
+-- names in the shared Rust code resolve inside this dedicated schema. Columns
+-- use text/integer/real shapes (timestamps are ISO-8601 TEXT, JSON and arrays
+-- are TEXT JSON, booleans are INTEGER 0/1) matching the Rust SQL and JSON
+-- models.
 
 CREATE SCHEMA IF NOT EXISTS engine;
 

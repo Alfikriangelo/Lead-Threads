@@ -5,7 +5,7 @@
 
 import { CONTACT_EMAIL, SITE_NAME } from "./site";
 
-export type AppMode = "demo" | "supabase" | "worker";
+export type AppMode = "demo" | "supabase" | "engine";
 
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 export const DEFAULT_GROQ_FALLBACK_MODELS = [
@@ -48,7 +48,7 @@ export function isSupabaseConfigured(): boolean {
 /**
  * Explicit opt-in for the same-origin Vercel Rust Function deployment.
  * When enabled, Next rewrites `/api/*` to `/api/engine` and the store talks to
- * the Rust engine through this deployment instead of a separate Worker origin.
+ * the Rust engine through this deployment.
  */
 export function isRustEngineMode(): boolean {
   const value = read("RUST_ENGINE_ENABLED")?.toLowerCase();
@@ -60,26 +60,24 @@ function normalizeOrigin(value: string): string {
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
-/** Base URL of the Rust engine backend (Cloudflare Worker or same-origin Vercel function). */
-export function getWorkerApiOrigin(): string | undefined {
-  if (isRustEngineMode()) {
-    const vercelHost =
-      read("VERCEL_PROJECT_PRODUCTION_URL") ?? read("VERCEL_URL");
-    if (vercelHost) return normalizeOrigin(vercelHost);
-    const site = read("NEXT_PUBLIC_SITE_URL");
-    if (site) return normalizeOrigin(site);
-    return "http://localhost:3000";
-  }
-  return read("WORKER_API_ORIGIN")?.replace(/\/+$/, "");
+/** Base URL of the same-origin Vercel Rust engine when engine mode is enabled. */
+export function getEngineApiOrigin(): string | undefined {
+  if (!isRustEngineMode()) return undefined;
+  const vercelHost =
+    read("VERCEL_PROJECT_PRODUCTION_URL") ?? read("VERCEL_URL");
+  if (vercelHost) return normalizeOrigin(vercelHost);
+  const site = read("NEXT_PUBLIC_SITE_URL");
+  if (site) return normalizeOrigin(site);
+  return "http://localhost:3000";
 }
 
-export function isWorkerMode(): boolean {
-  return getAppMode() === "worker";
+export function isEngineMode(): boolean {
+  return getAppMode() === "engine";
 }
 
 export function getAppMode(): AppMode {
   if (read("APP_MODE")?.toLowerCase() === "demo") return "demo";
-  if (isRustEngineMode() || getWorkerApiOrigin()) return "worker";
+  if (isRustEngineMode()) return "engine";
   return isSupabaseConfigured() ? "supabase" : "demo";
 }
 

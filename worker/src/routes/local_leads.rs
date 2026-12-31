@@ -343,7 +343,7 @@ async fn search_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
     if !crate::rate_limit::enforce(&user.id, "local-leads-search", 10, 60_000.0) {
         return Err(rate_limited());
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let viewport = input.bounds.clone();
     let query_key = normalize_local_lead_query(&input.query);
 
@@ -519,7 +519,7 @@ pub async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 
 async fn list_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let (page, limit) = parse_pagination(&req)?;
     let offset = (page - 1) * limit;
     let status = query_param(&req, "status").filter(|value| {
@@ -602,7 +602,7 @@ async fn update_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         _ => return Err(ApiError::validation("Contacted must be true or false.")),
     };
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(lead) = db::update_local_lead_contacted(&db, &user.id, &id, contacted).await? else {
         return Err(ApiError::not_found("Local lead not found."));
     };
@@ -616,7 +616,7 @@ pub async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn delete_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     let id = ctx.param("id").cloned().unwrap_or_default();
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let deleted = db::delete_local_lead(&db, &user.id, &id).await?;
     if !deleted {
         return Err(ApiError::not_found("Local lead not found."));

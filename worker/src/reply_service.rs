@@ -1,6 +1,6 @@
 //! Shared reply readiness and send service mirroring `lib/services/leads.ts`.
 
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::api::{date_iso_from_ms, now_iso, now_ms, ApiError, ApiResult};
 use crate::db;
@@ -69,7 +69,7 @@ fn is_connection_expired(connection: &db::ConnectionRow) -> bool {
 /// Safe, user-facing readiness for sending a reply through the Meta API.
 pub async fn get_reply_send_readiness_for_user(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post: &Post,
 ) -> ApiResult<ReplySendReadiness> {
@@ -240,7 +240,7 @@ async fn assert_no_own_threads_comment(
 #[allow(clippy::too_many_arguments)]
 pub async fn send_reply_for_user(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     reply_id: &str,
     content: &str,

@@ -114,7 +114,7 @@ async fn health_inner(
             "detail": detail,
         }));
     } else {
-        let db = env.d1("DB").map_err(ApiError::internal)?;
+        let db = env.db().map_err(ApiError::internal)?;
         let connection = db::get_connection_health(&db, &user.id).await?;
         match connection {
             None => {
@@ -193,7 +193,7 @@ async fn health_inner(
     }
 
     // Encrypted home-feed cookie check.
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     if !is_owner(&user, env) {
         statuses.push("ok");
         checks.push(json!({

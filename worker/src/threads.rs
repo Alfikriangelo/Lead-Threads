@@ -31,8 +31,7 @@ pub fn env_text(env: &Env, key: &str) -> Option<String> {
 }
 
 /// Mirrors `isCookieSecure()`: explicit true/false wins, otherwise the Vercel
-/// environment marker decides (Cloudflare deployments should set
-/// `COOKIE_SECURE` explicitly).
+/// environment marker decides.
 pub fn is_cookie_secure(env: &Env) -> bool {
     match env_text(env, "COOKIE_SECURE") {
         Some(value) if value.eq_ignore_ascii_case("false") => false,

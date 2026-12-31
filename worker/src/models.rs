@@ -1,8 +1,8 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-/// SQLite stores booleans as 0/1 integers. Accept integers, booleans, and
-/// stringified values so D1 rows deserialize cleanly.
+/// The engine schema stores booleans as 0/1 integers. Accept integers,
+/// booleans, and stringified values so database rows deserialize cleanly.
 pub fn de_bool<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
@@ -16,8 +16,8 @@ where
     })
 }
 
-/// JSON columns are stored as TEXT in D1. Parse them into real JSON values so
-/// API responses keep the same shape as the Supabase/Postgres API.
+/// JSON columns are stored as TEXT in the engine schema. Parse them into real
+/// JSON values so API responses keep the same shape as the Supabase/Postgres API.
 pub fn de_json_value<'de, D>(deserializer: D) -> Result<Value, D::Error>
 where
     D: Deserializer<'de>,

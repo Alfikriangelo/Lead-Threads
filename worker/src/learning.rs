@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::api::{now_iso, ApiError, ApiResult};
 use crate::db;
@@ -552,7 +552,7 @@ impl LearnResult {
 
 pub async fn learn_user_preferences(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<LearnResult> {
     let now = now_iso();
@@ -658,7 +658,7 @@ pub async fn learn_user_preferences(
     })
 }
 
-pub async fn run_scheduled_learning(env: &Env, db: &D1Database) -> ApiResult<Value> {
+pub async fn run_scheduled_learning(env: &Env, db: &EngineDatabase) -> ApiResult<Value> {
     let user_ids = db::list_user_ids_with_feedback(db).await?;
     let mut results: Vec<LearnResult> = Vec::new();
     for user_id in &user_ids {

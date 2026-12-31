@@ -8,14 +8,14 @@ import {
   getAppMode,
   getSiteUrl,
   isCookieSecure,
-  isWorkerMode,
+  isEngineMode,
 } from "@/lib/env";
 import { getStore } from "@/lib/store";
 import {
-  applyWorkerSetCookies,
-  fetchWorkerRaw,
-  workerData,
-} from "@/lib/worker";
+  applyEngineSetCookies,
+  fetchEngineRaw,
+  engineData,
+} from "@/lib/engine-api";
 import {
   DEMO_SESSION_COOKIE,
   DEMO_SESSION_DAYS,
@@ -114,9 +114,9 @@ export const getSessionUser = cache(async (): Promise<User | null> => {
     return getDemoUserBySessionToken(token);
   }
 
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     try {
-      const data = await workerData<{ user: User | null }>("/api/auth/me");
+      const data = await engineData<{ user: User | null }>("/api/auth/me");
       return data.user ?? null;
     } catch {
       return null;
@@ -171,9 +171,9 @@ export async function signInWithPassword(
     return { ok: true };
   }
 
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     try {
-      const response = await fetchWorkerRaw("/api/auth/login", {
+      const response = await fetchEngineRaw("/api/auth/login", {
         method: "POST",
         body: { email, password },
       });
@@ -186,7 +186,7 @@ export async function signInWithPassword(
           ),
         };
       }
-      await applyWorkerSetCookies(response.headers);
+      await applyEngineSetCookies(response.headers);
       return { ok: true };
     } catch (error) {
       return {
@@ -240,9 +240,9 @@ export async function signUpWithPassword(input: {
     }
   }
 
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     try {
-      const response = await fetchWorkerRaw("/api/auth/signup", {
+      const response = await fetchEngineRaw("/api/auth/signup", {
         method: "POST",
         body: {
           fullName: input.fullName,
@@ -259,7 +259,7 @@ export async function signUpWithPassword(input: {
           ),
         };
       }
-      await applyWorkerSetCookies(response.headers);
+      await applyEngineSetCookies(response.headers);
       return { ok: true, needsConfirmation: false };
     } catch (error) {
       return {
@@ -306,12 +306,12 @@ export async function signOut(): Promise<void> {
     return;
   }
 
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     try {
-      const response = await fetchWorkerRaw("/api/auth/logout", {
+      const response = await fetchEngineRaw("/api/auth/logout", {
         method: "POST",
       });
-      await applyWorkerSetCookies(response.headers);
+      await applyEngineSetCookies(response.headers);
     } catch {
       const cookieStore = await cookies();
       cookieStore.set("lt_session", "", {

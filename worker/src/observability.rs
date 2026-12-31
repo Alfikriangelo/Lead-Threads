@@ -1,5 +1,5 @@
 use serde_json::{Map, Value};
-use worker::D1Database;
+use worker::EngineDatabase;
 
 use crate::db;
 use crate::reply_quality::{contains_automation_secret, sanitize_automation_text};
@@ -97,7 +97,7 @@ pub fn safe_error_from_api(error: &crate::api::ApiError, fallback: &str) -> Stri
 }
 
 pub async fn record_event_safe(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     kind: &str,
     level: &str,
@@ -124,7 +124,7 @@ pub struct AlertInput<'a> {
     pub metadata: Option<&'a Value>,
 }
 
-pub async fn raise_alert_safe(db: &D1Database, user_id: &str, input: AlertInput<'_>) {
+pub async fn raise_alert_safe(db: &EngineDatabase, user_id: &str, input: AlertInput<'_>) {
     let title = sanitize_automation_text(Some(input.title), 160);
     let message = sanitize_automation_text(Some(input.message), 240);
     let metadata = sanitize_automation_metadata(input.metadata);
@@ -142,6 +142,6 @@ pub async fn raise_alert_safe(db: &D1Database, user_id: &str, input: AlertInput<
     .await;
 }
 
-pub async fn resolve_alert_safe(db: &D1Database, user_id: &str, alert_key: &str) {
+pub async fn resolve_alert_safe(db: &EngineDatabase, user_id: &str, alert_key: &str) {
     let _ = db::resolve_automation_alert(db, user_id, alert_key).await;
 }

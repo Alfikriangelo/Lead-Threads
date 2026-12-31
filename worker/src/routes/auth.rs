@@ -112,7 +112,7 @@ async fn signup_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
     }
 
     let password_hash = hash_password(password).await?;
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let id = new_id();
     let now = now_iso();
     let values = [
@@ -202,7 +202,7 @@ async fn login_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response>
     }
     if is_legacy_password_hash(&user.password_hash) {
         if let Ok(upgraded) = hash_password(password).await {
-            if let Ok(db) = env.d1("DB") {
+            if let Ok(db) = env.db() {
                 let _ = db::update_user_password(&db, &user.id, &upgraded).await;
             }
         }
@@ -237,7 +237,7 @@ pub async fn me(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 }
 
 #[allow(dead_code)]
-async fn _unused(_db: &worker::D1Database) -> ApiResult<()> {
+async fn _unused(_db: &worker::EngineDatabase) -> ApiResult<()> {
     let _ = db::get_search_schedule(_db, "").await;
     Ok(())
 }

@@ -1,4 +1,4 @@
-use worker::D1Database;
+use worker::EngineDatabase;
 
 use crate::api::ApiResult;
 use crate::db;
@@ -276,7 +276,7 @@ pub fn build_reply_quality_prompt_context(outcomes: &[ReplyOutcome]) -> Option<S
 }
 
 pub async fn get_reply_quality_prompt_context(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> Option<String> {
     let outcomes = db::list_reply_outcomes(db, user_id, 200, 0)
@@ -310,7 +310,7 @@ pub fn has_reply_quality_feedback_since(
 
 /// Reuses a saved draft only while no evaluated feedback is newer than it.
 pub async fn is_reply_draft_stale_for_feedback(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     draft_created_at: &str,
 ) -> bool {

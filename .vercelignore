@@ -3,10 +3,6 @@ node_modules
 .git
 .vercel
 worker/target
-worker/build
-worker/.wrangler
-worker/.wrangler-dev.toml
-worker/.wrangler-deploy.toml
 target
 runtime/target
 backups

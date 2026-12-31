@@ -1,8 +1,9 @@
-//! Native compatibility runtime for the original Cloudflare Worker codebase.
+//! Native compatibility runtime for the shared Lead Threads Rust engine.
 //!
-//! The exported names mirror the subset of the `worker` crate that the
-//! Lead Threads engine uses, but every implementation is native Rust backed by
-//! Postgres (for the D1 API) and reqwest/tokio (for outbound HTTP and timers).
+//! The exported names mirror the subset of the runtime API that the engine
+//! uses, with every implementation written in native Rust and backed by
+//! Postgres (for the database API) and reqwest/tokio (for outbound HTTP and
+//! timers).
 
 use std::collections::HashMap;
 use std::error::Error as StdError;
@@ -762,7 +763,7 @@ impl<D> RouteContext<D> {
 }
 
 // ---------------------------------------------------------------------------
-// Env / Postgres-backed D1
+// Env / Postgres-backed engine database
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
@@ -772,7 +773,7 @@ pub struct Env {
 
 struct EnvInner {
     vars: HashMap<String, String>,
-    db: OnceLock<D1Database>,
+    db: OnceLock<EngineDatabase>,
 }
 
 impl Env {
@@ -796,7 +797,7 @@ impl Env {
         std::env::var(key).map_err(|_| Error::new(format!("environment variable {key} is not set")))
     }
 
-    pub fn d1(&self, _binding: &str) -> Result<D1Database> {
+    pub fn db(&self) -> Result<EngineDatabase> {
         if let Some(db) = self.inner.db.get() {
             return Ok(db.clone());
         }
@@ -806,7 +807,7 @@ impl Env {
             .or_else(|_| self.var("POSTGRES_URL"))
             .or_else(|_| self.var("SUPABASE_DATABASE_URL"))
             .map_err(|_| Error::new("database connection URL is not configured"))?;
-        let db = D1Database::new(url);
+        let db = EngineDatabase::new(url);
         let _ = self.inner.db.set(db.clone());
         Ok(db)
     }
@@ -818,17 +819,17 @@ struct PgState {
 }
 
 #[derive(Clone)]
-pub struct D1Database {
+pub struct EngineDatabase {
     state: Arc<PgState>,
 }
 
-impl fmt::Debug for D1Database {
+impl fmt::Debug for EngineDatabase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("D1Database").finish_non_exhaustive()
+        f.debug_struct("EngineDatabase").finish_non_exhaustive()
     }
 }
 
-impl D1Database {
+impl EngineDatabase {
     pub fn new(url: String) -> Self {
         Self {
             state: Arc::new(PgState {
@@ -838,15 +839,15 @@ impl D1Database {
         }
     }
 
-    pub fn prepare<T: Into<String>>(&self, sql: T) -> D1PreparedStatement {
-        D1PreparedStatement {
+    pub fn prepare<T: Into<String>>(&self, sql: T) -> EnginePreparedStatement {
+        EnginePreparedStatement {
             db: self.clone(),
             sql: sql.into(),
             params: Vec::new(),
         }
     }
 
-    pub async fn batch(&self, statements: Vec<D1PreparedStatement>) -> Result<Vec<D1Result>> {
+    pub async fn batch(&self, statements: Vec<EnginePreparedStatement>) -> Result<Vec<EngineResult>> {
         let mut guard = self.state.client.lock().await;
         ensure_connected(&self.state, &mut guard).await?;
         let client = guard.as_ref().expect("client connected");
@@ -870,7 +871,7 @@ impl D1Database {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct D1Meta {
+pub struct EngineMeta {
     pub changed_db: Option<bool>,
     pub changes: Option<usize>,
     pub duration: Option<f64>,
@@ -881,12 +882,12 @@ pub struct D1Meta {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct D1Result {
+pub struct EngineResult {
     rows: Vec<Value>,
-    meta: Option<D1Meta>,
+    meta: Option<EngineMeta>,
 }
 
-impl D1Result {
+impl EngineResult {
     pub fn success(&self) -> bool {
         true
     }
@@ -902,7 +903,7 @@ impl D1Result {
             .collect()
     }
 
-    pub fn meta(&self) -> Result<Option<D1Meta>> {
+    pub fn meta(&self) -> Result<Option<EngineMeta>> {
         Ok(self.meta.clone())
     }
 
@@ -922,13 +923,13 @@ impl D1Result {
 }
 
 #[derive(Debug, Clone)]
-pub struct D1PreparedStatement {
-    db: D1Database,
+pub struct EnginePreparedStatement {
+    db: EngineDatabase,
     sql: String,
     params: Vec<JsValue>,
 }
 
-impl D1PreparedStatement {
+impl EnginePreparedStatement {
     pub fn bind(&self, values: &[JsValue]) -> Result<Self> {
         let mut next = self.clone();
         next.params = values.to_vec();
@@ -950,11 +951,11 @@ impl D1PreparedStatement {
         Ok(Some(serde_json::from_value(row)?))
     }
 
-    pub async fn all(&self) -> Result<D1Result> {
+    pub async fn all(&self) -> Result<EngineResult> {
         self.all_inner().await
     }
 
-    pub async fn run(&self) -> Result<D1Result> {
+    pub async fn run(&self) -> Result<EngineResult> {
         let mut guard = self.db.state.client.lock().await;
         ensure_connected(&self.db.state, &mut guard).await?;
         let client = guard.as_ref().expect("client connected");
@@ -968,28 +969,28 @@ impl D1PreparedStatement {
                 values.push(row_to_json(row, &aliases)?);
             }
             let changes = values.len();
-            Ok(D1Result {
+            Ok(EngineResult {
                 rows: values,
-                meta: Some(D1Meta {
+                meta: Some(EngineMeta {
                     changed_db: Some(changes > 0),
                     changes: Some(changes),
-                    ..D1Meta::default()
+                    ..EngineMeta::default()
                 }),
             })
         } else {
             let changes = client.execute(translated.as_str(), &params).await? as usize;
-            Ok(D1Result {
+            Ok(EngineResult {
                 rows: Vec::new(),
-                meta: Some(D1Meta {
+                meta: Some(EngineMeta {
                     changed_db: Some(changes > 0),
                     changes: Some(changes),
-                    ..D1Meta::default()
+                    ..EngineMeta::default()
                 }),
             })
         }
     }
 
-    async fn all_inner(&self) -> Result<D1Result> {
+    async fn all_inner(&self) -> Result<EngineResult> {
         let mut guard = self.db.state.client.lock().await;
         ensure_connected(&self.db.state, &mut guard).await?;
         let client = guard.as_ref().expect("client connected");
@@ -1001,19 +1002,19 @@ impl D1PreparedStatement {
         for row in &rows {
             values.push(row_to_json(row, &aliases)?);
         }
-        Ok(D1Result {
+        Ok(EngineResult {
             rows: values,
-            meta: Some(D1Meta {
+            meta: Some(EngineMeta {
                 changed_db: Some(false),
                 changes: None,
                 rows_read: Some(rows.len()),
-                ..D1Meta::default()
+                ..EngineMeta::default()
             }),
         })
     }
 }
 
-async fn execute_statement(client: &Client, statement: &D1PreparedStatement) -> Result<D1Result> {
+async fn execute_statement(client: &Client, statement: &EnginePreparedStatement) -> Result<EngineResult> {
     let translated = translate_sql(&statement.sql);
     let params = to_sql_params(&statement.params);
     if translated.to_ascii_uppercase().contains("RETURNING") {
@@ -1024,22 +1025,22 @@ async fn execute_statement(client: &Client, statement: &D1PreparedStatement) -> 
             values.push(row_to_json(row, &aliases)?);
         }
         let changes = values.len();
-        Ok(D1Result {
+        Ok(EngineResult {
             rows: values,
-            meta: Some(D1Meta {
+            meta: Some(EngineMeta {
                 changed_db: Some(changes > 0),
                 changes: Some(changes),
-                ..D1Meta::default()
+                ..EngineMeta::default()
             }),
         })
     } else {
         let changes = client.execute(translated.as_str(), &params).await? as usize;
-        Ok(D1Result {
+        Ok(EngineResult {
             rows: Vec::new(),
-            meta: Some(D1Meta {
+            meta: Some(EngineMeta {
                 changed_db: Some(changes > 0),
                 changes: Some(changes),
-                ..D1Meta::default()
+                ..EngineMeta::default()
             }),
         })
     }

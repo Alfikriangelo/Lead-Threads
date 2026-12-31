@@ -262,7 +262,7 @@ pub async fn run_now(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 
 async fn run_now_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let schedule = db::get_search_schedule(&db, &user.id).await?;
     let Some(schedule) = schedule else {
         return Err(ApiError::new(
@@ -289,7 +289,7 @@ pub async fn get(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 
 async fn get_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let schedule = db::get_search_schedule(&db, &user.id).await?;
     Ok(json_success(json!({ "schedule": schedule }), 200))
 }
@@ -366,7 +366,7 @@ async fn put_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
         ));
     }
 
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let existing = db::get_search_schedule(&db, &user.id).await?;
     let timestamp = crate::api::now_iso();
     let schedule = save_schedule_for(&user, input, existing, workspace_owner, timestamp);

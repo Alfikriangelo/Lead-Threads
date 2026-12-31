@@ -31,12 +31,12 @@ import {
 import {
   getThreadsConfig,
   isThreadsConfigured,
-  isWorkerMode,
+  isEngineMode,
 } from "@/lib/env";
 import { calibrateAnalysisWithLearning } from "@/lib/learning";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { getStore, type DataStore } from "@/lib/store";
-import { workerData } from "@/lib/worker";
+import { engineData } from "@/lib/engine-api";
 import type {
   ImportInput,
   LeadListQuery,
@@ -372,8 +372,8 @@ export async function getReplySendReadinessForUser(
         "This Threads post is missing a valid public permalink, so its reply target cannot be verified. Copy the reply and post it yourself.",
     };
   }
-  if (isWorkerMode()) {
-    const data = await workerData<{
+  if (isEngineMode()) {
+    const data = await engineData<{
       items?: Array<{ source: string; state: string; message?: string }>;
     }>("/api/data-sources");
     const threads = (data.items ?? []).find(

@@ -25,7 +25,7 @@ async fn feedback_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respon
             ))
         }
     };
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let Some(analysis) = db::set_analysis_feedback(&db, &user.id, &id, feedback).await? else {
         return Err(ApiError::not_found("Analysis not found."));
     };

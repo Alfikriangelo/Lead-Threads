@@ -13,9 +13,7 @@ export default defineConfig([
     "screenshots/**",
     "backups/**",
     "target/**",
-    "worker/build/**",
     "worker/target/**",
-    "worker/.wrangler/**",
     "runtime/target/**",
   ]),
 ]);

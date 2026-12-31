@@ -19,7 +19,7 @@ async fn retry_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response>
             429,
         ));
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let result =
         auto_reply_eligibility::retry_automated_reply_for_lead(
             &ctx.env,

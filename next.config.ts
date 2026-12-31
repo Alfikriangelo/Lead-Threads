@@ -10,12 +10,10 @@ const securityHeaders = [
   },
 ];
 
-const workerApiOrigin = process.env.WORKER_API_ORIGIN?.trim().replace(/\/+$/, "");
 const isDemoMode = process.env.APP_MODE?.trim().toLowerCase() === "demo";
 const rustEngineFlag = process.env.RUST_ENGINE_ENABLED?.trim().toLowerCase();
 const useRustEngine =
   !isDemoMode && (rustEngineFlag === "true" || rustEngineFlag === "1");
-const useWorkerApi = !useRustEngine && Boolean(workerApiOrigin) && !isDemoMode;
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -31,24 +29,12 @@ const nextConfig: NextConfig = {
     ],
   },
   async rewrites() {
-    if (useRustEngine) {
-      return {
-        beforeFiles: [
-          {
-            source: "/api/:path*",
-            destination: "/api/engine?__engine_path=/api/:path*",
-          },
-        ],
-        afterFiles: [],
-        fallback: [],
-      };
-    }
-    if (!useWorkerApi || !workerApiOrigin) return [];
+    if (!useRustEngine) return [];
     return {
       beforeFiles: [
         {
           source: "/api/:path*",
-          destination: `${workerApiOrigin}/api/:path*`,
+          destination: "/api/engine?__engine_path=/api/:path*",
         },
       ],
       afterFiles: [],

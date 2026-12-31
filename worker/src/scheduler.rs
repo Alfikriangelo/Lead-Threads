@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::analysis_queue::{
     self, ProcessSearchAnalysisOptions, ScheduledAutomationOptions,
@@ -200,7 +200,7 @@ fn is_analysis_deferral_note(message: &str) -> bool {
 }
 
 async fn save_schedule_run(
-    db: &D1Database,
+    db: &EngineDatabase,
     trigger: &str,
     schedule: &SearchSchedule,
     status: &str,
@@ -235,7 +235,7 @@ async fn save_schedule_run(
 }
 
 async fn alert_for_queue_health(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     now_value: f64,
 ) {
@@ -323,7 +323,7 @@ async fn alert_for_queue_health(
 }
 
 async fn list_scheduled_histories(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Vec<SearchHistoryRecord>> {
     let history = db::list_search_history(db, user_id, RECENT_SCHEDULED_HISTORY_LIMIT, 0).await?;
@@ -342,7 +342,7 @@ struct DrainResult {
 #[allow(clippy::too_many_arguments)]
 async fn drain_history_analysis(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     deadline_ms: f64,
@@ -460,7 +460,7 @@ struct EnsureLeadsResult {
 }
 
 async fn ensure_relevant_leads(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     histories: &[SearchHistoryRecord],
     deadline_ms: f64,
@@ -551,7 +551,7 @@ struct PendingReplyScope {
 }
 
 async fn find_pending_automation_reply_scope(
-    db: &D1Database,
+    db: &EngineDatabase,
     schedule: &SearchSchedule,
     histories: &[SearchHistoryRecord],
     now_value: f64,
@@ -648,7 +648,7 @@ async fn find_pending_automation_reply_scope(
 #[allow(clippy::too_many_arguments)]
 async fn send_scheduled_replies(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     schedule: &SearchSchedule,
     trigger: &str,
     histories: &[SearchHistoryRecord],
@@ -779,7 +779,7 @@ async fn send_scheduled_replies(
 }
 
 async fn finish_discovery_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: Option<&str>,
     error_message: Option<&str>,
@@ -808,7 +808,7 @@ async fn finish_discovery_job(
 #[allow(clippy::too_many_arguments)]
 async fn run_one_schedule_inner(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     schedule: &SearchSchedule,
     trigger: &str,
     started_at: f64,
@@ -1118,7 +1118,7 @@ async fn run_one_schedule_inner(
 
 async fn run_one_schedule(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     schedule: &SearchSchedule,
     trigger: &str,
     budget_ms: f64,
@@ -1138,9 +1138,9 @@ async fn run_one_schedule(
         schedule.updated_at.clone()
     };
     let hour_bucket = (started_at / 3_600_000.0).floor() as i64;
-    // Hourly schedules are locked to one discovery job per UTC hour so the
-    // Cloudflare cron trigger and any pg_cron/HTTP cron fallback cannot both
-    // execute the same hourly run. Manual runs keep their schedule revision in
+    // Hourly schedules are locked to one discovery job per UTC hour so
+    // overlapping pg_cron/HTTP cron triggers cannot both execute the same
+    // hourly run. Manual runs keep their schedule revision in
     // the key so an owner can still trigger a fresh run after editing.
     let dedupe_key = if trigger == "hourly" {
         format!("discovery:{user_id}:{hour_bucket}")
@@ -1294,7 +1294,7 @@ pub async fn run_search_schedule(
     trigger: Option<&str>,
     budget_ms: Option<f64>,
 ) -> ApiResult<ScheduleRunResult> {
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let budget = budget_ms
         .unwrap_or(DEFAULT_SCHEDULE_RUN_BUDGET_MS)
         .max(1_000.0);
@@ -1311,7 +1311,7 @@ pub async fn run_search_schedule(
 const CRON_SCHEDULE_LOAD_LIMIT: i64 = 500;
 
 pub async fn run_scheduled_searches(env: &Env) -> ApiResult<ScheduledSearchSummary> {
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let schedules = db::list_schedules_for_cron(&db, CRON_SCHEDULE_LOAD_LIMIT).await?;
     let schedule_count = schedules.len() as i64;
     let sweep_budget_ms = DEFAULT_SCHEDULE_RUN_BUDGET_MS.max(1_000.0);
@@ -1357,7 +1357,7 @@ pub async fn run_scheduled_searches(env: &Env) -> ApiResult<ScheduledSearchSumma
 
 async fn drain_generic_active_histories(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     deadline_ms: f64,
     exclude_scheduled: bool,
     results: &mut Vec<ScheduledQueueHistoryResult>,
@@ -1474,7 +1474,7 @@ async fn drain_generic_active_histories(
 }
 
 pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueueSummary> {
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let mut schedules = db::list_schedules_for_cron(&db, CRON_SCHEDULE_LOAD_LIMIT).await?;
     let schedule_count = schedules.len() as i64;
     let started_at = now_ms();
@@ -1574,7 +1574,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
                     load_scheduled_automation_send_state(&db, &schedule, now_ms()).await?;
                 if reply_state.replied < reply_state.max_replies {
                     // Send at most one reply per minute tick so each invocation
-                    // stays well under Workers Free CPU/subrequest limits.
+                    // stays well under serverless CPU/subrequest limits.
                     reply_state.max_replies = (reply_state.replied
                         + CRON_MAX_REPLIES_PER_INVOCATION)
                         .min(reply_state.max_replies);

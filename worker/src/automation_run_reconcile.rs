@@ -1,4 +1,4 @@
-use worker::D1Database;
+use worker::EngineDatabase;
 
 use crate::automation_run_status::present_automation_run;
 use crate::db;
@@ -8,7 +8,7 @@ use crate::models::{SearchHistoryRecord, SearchScheduleRun};
 pub const RECENT_RUN_RECONCILE_LIMIT: i64 = 25;
 
 async fn reconcile_schedule_summary(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     run: &SearchScheduleRun,
     history: &SearchHistoryRecord,
@@ -65,7 +65,7 @@ async fn reconcile_schedule_summary(
 }
 
 async fn reconcile_schedule_runs_for_history_with_runs(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history: &SearchHistoryRecord,
     include_resolved: bool,
@@ -141,7 +141,7 @@ async fn reconcile_schedule_runs_for_history_with_runs(
 
 /// Mirrors `reconcileScheduleRunsForHistory`.
 pub async fn reconcile_schedule_runs_for_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history: &SearchHistoryRecord,
     include_resolved: bool,
@@ -162,7 +162,7 @@ pub async fn reconcile_schedule_runs_for_history(
 
 /// Mirrors `reconcilePendingScheduleRunsForUser`.
 pub async fn reconcile_pending_schedule_runs_for_user(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     limit: Option<i64>,
 ) {

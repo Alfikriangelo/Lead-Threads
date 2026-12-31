@@ -49,7 +49,7 @@ fn js_int(value: i64) -> JsValue {
 }
 
 pub async fn query_all<T: DeserializeOwned>(
-    db: &D1Database,
+    db: &EngineDatabase,
     sql: &str,
     values: &[JsValue],
 ) -> ApiResult<Vec<T>> {
@@ -64,7 +64,7 @@ pub async fn query_all<T: DeserializeOwned>(
 }
 
 pub async fn query_first<T: DeserializeOwned>(
-    db: &D1Database,
+    db: &EngineDatabase,
     sql: &str,
     values: &[JsValue],
 ) -> ApiResult<Option<T>> {
@@ -78,7 +78,7 @@ pub async fn query_first<T: DeserializeOwned>(
     Ok(row)
 }
 
-async fn raw_run(db: &D1Database, sql: &str, values: &[JsValue]) -> Result<D1Result> {
+async fn raw_run(db: &EngineDatabase, sql: &str, values: &[JsValue]) -> Result<EngineResult> {
     let stmt = db.prepare(sql);
     let stmt = if values.is_empty() {
         stmt
@@ -88,13 +88,13 @@ async fn raw_run(db: &D1Database, sql: &str, values: &[JsValue]) -> Result<D1Res
     stmt.run().await
 }
 
-pub async fn execute(db: &D1Database, sql: &str, values: &[JsValue]) -> ApiResult<D1Result> {
+pub async fn execute(db: &EngineDatabase, sql: &str, values: &[JsValue]) -> ApiResult<EngineResult> {
     raw_run(db, sql, values)
         .await
         .map_err(ApiError::internal)
 }
 
-fn changed_rows(result: &D1Result) -> usize {
+fn changed_rows(result: &EngineResult) -> usize {
     result
         .meta()
         .ok()
@@ -104,7 +104,7 @@ fn changed_rows(result: &D1Result) -> usize {
 }
 
 async fn fetch_posts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     ids: &[String],
 ) -> ApiResult<HashMap<String, Post>> {
@@ -133,7 +133,7 @@ async fn fetch_posts(
 }
 
 async fn fetch_analyses(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     ids: &[String],
 ) -> ApiResult<HashMap<String, LeadAnalysis>> {
@@ -163,7 +163,7 @@ async fn fetch_analyses(
 }
 
 async fn fetch_analyses_by_posts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_ids: &[String],
 ) -> ApiResult<HashMap<String, LeadAnalysis>> {
@@ -194,7 +194,7 @@ async fn fetch_analyses_by_posts(
 }
 
 async fn fetch_leads_by_posts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_ids: &[String],
 ) -> ApiResult<HashMap<String, String>> {
@@ -233,7 +233,7 @@ async fn fetch_leads_by_posts(
 // Leads
 // ---------------------------------------------------------------------------
 
-pub async fn get_post(db: &D1Database, user_id: &str, post_id: &str) -> ApiResult<Option<Post>> {
+pub async fn get_post(db: &EngineDatabase, user_id: &str, post_id: &str) -> ApiResult<Option<Post>> {
     query_first::<Post>(
         db,
         &format!("SELECT {POST_COLUMNS} FROM posts WHERE id = ? AND user_id = ? LIMIT 1"),
@@ -243,7 +243,7 @@ pub async fn get_post(db: &D1Database, user_id: &str, post_id: &str) -> ApiResul
 }
 
 pub async fn get_analysis(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     analysis_id: &str,
 ) -> ApiResult<Option<LeadAnalysis>> {
@@ -256,7 +256,7 @@ pub async fn get_analysis(
 }
 
 pub async fn get_analysis_by_post(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
 ) -> ApiResult<Option<LeadAnalysis>> {
@@ -271,7 +271,7 @@ pub async fn get_analysis_by_post(
 }
 
 pub async fn get_lead(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
 ) -> ApiResult<Option<Lead>> {
@@ -284,7 +284,7 @@ pub async fn get_lead(
 }
 
 pub async fn find_lead_by_post(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
 ) -> ApiResult<Option<Lead>> {
@@ -296,7 +296,7 @@ pub async fn find_lead_by_post(
     .await
 }
 
-pub async fn list_leads(db: &D1Database, user_id: &str) -> ApiResult<Vec<LeadListItem>> {
+pub async fn list_leads(db: &EngineDatabase, user_id: &str) -> ApiResult<Vec<LeadListItem>> {
     let leads: Vec<Lead> = query_all(
         db,
         &format!("SELECT {LEAD_COLUMNS} FROM leads WHERE user_id = ? ORDER BY created_at DESC"),
@@ -383,7 +383,7 @@ fn lead_page_from_clause(
     (clause, values)
 }
 
-pub async fn count_leads(db: &D1Database, user_id: &str) -> ApiResult<i64> {
+pub async fn count_leads(db: &EngineDatabase, user_id: &str) -> ApiResult<i64> {
     #[derive(Deserialize)]
     struct CountRow {
         count: i64,
@@ -398,7 +398,7 @@ pub async fn count_leads(db: &D1Database, user_id: &str) -> ApiResult<i64> {
 }
 
 pub async fn list_lead_slice(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     filters: &LeadPageFilters<'_>,
     limit: i64,
@@ -446,7 +446,7 @@ pub async fn list_lead_slice(
 }
 
 pub async fn list_leads_page(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     filters: &LeadPageFilters<'_>,
     limit: i64,
@@ -475,7 +475,7 @@ pub struct LeadDashboardCounts {
 /// Aggregate lead counts grouped by status, priority, and category in one
 /// query so the dashboard does not need to transfer every saved lead.
 pub async fn lead_dashboard_counts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<LeadDashboardCounts> {
     #[derive(Deserialize)]
@@ -529,7 +529,7 @@ pub async fn lead_dashboard_counts(
     Ok(counts)
 }
 
-pub async fn list_lead_post_ids(db: &D1Database, user_id: &str) -> ApiResult<Vec<String>> {
+pub async fn list_lead_post_ids(db: &EngineDatabase, user_id: &str) -> ApiResult<Vec<String>> {
     #[derive(Deserialize)]
     struct PostIdRow {
         #[serde(rename = "postId")]
@@ -545,7 +545,7 @@ pub async fn list_lead_post_ids(db: &D1Database, user_id: &str) -> ApiResult<Vec
 }
 
 pub async fn list_lead_post_links_for_posts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_ids: &[String],
 ) -> ApiResult<HashMap<String, String>> {
@@ -585,7 +585,7 @@ pub async fn list_lead_post_links_for_posts(
 /// a relevant analysis at or above the auto-reply score threshold. Mirrors the
 /// status/relevance/score filters applied by the scheduler.
 pub async fn list_sendable_qualified_leads(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     min_score: i64,
 ) -> ApiResult<Vec<LeadListItem>> {
@@ -625,7 +625,7 @@ pub async fn list_sendable_qualified_leads(
 }
 
 pub async fn get_lead_detail(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
 ) -> ApiResult<Option<LeadDetail>> {
@@ -655,7 +655,7 @@ pub async fn get_lead_detail(
 }
 
 pub async fn save_fallback_analysis(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post: &Post,
 ) -> ApiResult<LeadAnalysis> {
@@ -713,7 +713,7 @@ pub async fn save_fallback_analysis(
 }
 
 pub async fn create_lead(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
     analysis_id: &str,
@@ -750,7 +750,7 @@ pub async fn create_lead(
 }
 
 pub async fn update_lead(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     status: Option<&str>,
@@ -774,7 +774,7 @@ pub async fn update_lead(
     get_lead(db, user_id, lead_id).await
 }
 
-pub async fn delete_lead(db: &D1Database, user_id: &str, lead_id: &str) -> ApiResult<bool> {
+pub async fn delete_lead(db: &EngineDatabase, user_id: &str, lead_id: &str) -> ApiResult<bool> {
     let result = execute(
         db,
         "DELETE FROM leads WHERE id = ? AND user_id = ?",
@@ -794,7 +794,7 @@ const SEARCH_HISTORY_COLUMNS: &str = "id, user_id AS userId, data_source AS data
     created_at AS createdAt";
 
 pub async fn list_search_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     limit: i64,
     offset: i64,
@@ -810,7 +810,7 @@ pub async fn list_search_history(
     .await
 }
 
-pub async fn count_search_history(db: &D1Database, user_id: &str) -> ApiResult<i64> {
+pub async fn count_search_history(db: &EngineDatabase, user_id: &str) -> ApiResult<i64> {
     #[derive(Deserialize)]
     struct CountRow {
         count: i64,
@@ -825,7 +825,7 @@ pub async fn count_search_history(db: &D1Database, user_id: &str) -> ApiResult<i
 }
 
 pub async fn get_search_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
 ) -> ApiResult<Option<SearchHistoryRecord>> {
@@ -840,7 +840,7 @@ pub async fn get_search_history(
 }
 
 pub async fn delete_search_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
 ) -> ApiResult<bool> {
@@ -894,7 +894,7 @@ struct SearchResultJoinRow {
 }
 
 pub async fn get_search_history_results(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
 ) -> ApiResult<Vec<SearchResultItem>> {
@@ -990,7 +990,7 @@ const LOCAL_LEAD_SELECT: &str = "SELECT id, user_id AS userId, place_id AS place
     created_at AS createdAt, updated_at AS updatedAt \
     FROM local_business_leads";
 
-pub async fn list_local_leads(db: &D1Database, user_id: &str) -> ApiResult<Vec<LocalBusinessLead>> {
+pub async fn list_local_leads(db: &EngineDatabase, user_id: &str) -> ApiResult<Vec<LocalBusinessLead>> {
     query_all(
         db,
         &format!(
@@ -1044,7 +1044,7 @@ fn local_lead_scope_clause(
 }
 
 pub async fn list_local_leads_page(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     query: &LocalLeadPageQuery<'_>,
 ) -> ApiResult<LocalLeadPage> {
@@ -1151,7 +1151,7 @@ pub async fn list_local_leads_page(
 }
 
 async fn get_local_lead(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
 ) -> ApiResult<Option<LocalBusinessLead>> {
@@ -1164,7 +1164,7 @@ async fn get_local_lead(
 }
 
 pub async fn update_local_lead_contacted(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     contacted: bool,
@@ -1189,7 +1189,7 @@ pub async fn update_local_lead_contacted(
     get_local_lead(db, user_id, lead_id).await
 }
 
-pub async fn delete_local_lead(db: &D1Database, user_id: &str, lead_id: &str) -> ApiResult<bool> {
+pub async fn delete_local_lead(db: &EngineDatabase, user_id: &str, lead_id: &str) -> ApiResult<bool> {
     let result = execute(
         db,
         "DELETE FROM local_business_leads WHERE id = ? AND user_id = ?",
@@ -1204,7 +1204,7 @@ pub async fn delete_local_lead(db: &D1Database, user_id: &str, lead_id: &str) ->
 // ---------------------------------------------------------------------------
 
 pub async fn update_user_full_name(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     full_name: &str,
 ) -> ApiResult<Option<User>> {
@@ -1225,7 +1225,7 @@ pub async fn update_user_full_name(
 }
 
 pub async fn update_user_password(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     password_hash: &str,
 ) -> ApiResult<()> {
@@ -1291,7 +1291,7 @@ fn normalize_schedule(mut schedule: SearchSchedule) -> SearchSchedule {
 }
 
 pub async fn get_search_schedule(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Option<SearchSchedule>> {
     let row: Option<SearchSchedule> = query_first(
@@ -1304,7 +1304,7 @@ pub async fn get_search_schedule(
 }
 
 pub async fn save_search_schedule(
-    db: &D1Database,
+    db: &EngineDatabase,
     schedule: &SearchSchedule,
 ) -> ApiResult<SearchSchedule> {
     let keywords = serde_json::to_string(&schedule.keywords).unwrap_or_else(|_| "[]".into());
@@ -1353,7 +1353,7 @@ pub async fn save_search_schedule(
 // ---------------------------------------------------------------------------
 
 pub async fn upsert_manual_post(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     content: &str,
     author_identifier: Option<&str>,
@@ -1399,7 +1399,7 @@ pub async fn upsert_manual_post(
 }
 
 pub async fn set_analysis_feedback(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     analysis_id: &str,
     feedback: &str,
@@ -1416,7 +1416,7 @@ pub async fn set_analysis_feedback(
 }
 
 pub async fn create_reply_draft(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     content: &str,
@@ -1446,7 +1446,7 @@ pub async fn create_reply_draft(
 }
 
 pub async fn get_reply(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     reply_id: &str,
 ) -> ApiResult<Option<ReplySuggestion>> {
@@ -1461,7 +1461,7 @@ pub async fn get_reply(
 }
 
 pub async fn update_reply_content(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     reply_id: &str,
     content: &str,
@@ -1484,7 +1484,7 @@ const REPLY_OUTCOME_COLUMNS: &str = "id, user_id AS userId, reply_id AS replyId,
     lead_category AS leadCategory, created_at AS createdAt, updated_at AS updatedAt";
 
 pub async fn get_reply_outcome(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     reply_id: &str,
 ) -> ApiResult<Option<ReplyOutcome>> {
@@ -1514,7 +1514,7 @@ pub struct ReplyOutcomeInput<'a> {
 }
 
 pub async fn upsert_reply_outcome(
-    db: &D1Database,
+    db: &EngineDatabase,
     input: ReplyOutcomeInput<'_>,
 ) -> ApiResult<ReplyOutcome> {
     let now = now_iso();
@@ -1573,7 +1573,7 @@ pub async fn upsert_reply_outcome(
 }
 
 pub async fn list_reply_outcomes(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     limit: i64,
     offset: i64,
@@ -1591,7 +1591,7 @@ pub async fn list_reply_outcomes(
     .await
 }
 
-pub async fn count_reply_outcomes(db: &D1Database, user_id: &str) -> ApiResult<i64> {
+pub async fn count_reply_outcomes(db: &EngineDatabase, user_id: &str) -> ApiResult<i64> {
     #[derive(Deserialize)]
     struct CountRow {
         count: i64,
@@ -1606,7 +1606,7 @@ pub async fn count_reply_outcomes(db: &D1Database, user_id: &str) -> ApiResult<i
     .unwrap_or(0))
 }
 
-pub async fn delete_workspace_data(db: &D1Database, user_id: &str) -> ApiResult<()> {
+pub async fn delete_workspace_data(db: &EngineDatabase, user_id: &str) -> ApiResult<()> {
     const TABLES: [&str; 14] = [
         "reply_outcomes",
         "automation_reply_claims",
@@ -1645,7 +1645,7 @@ pub struct ConnectionRow {
 }
 
 pub async fn get_connection(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     provider: &str,
 ) -> ApiResult<Option<ConnectionRow>> {
@@ -1660,7 +1660,7 @@ pub async fn get_connection(
     .await
 }
 
-pub async fn delete_connection(db: &D1Database, user_id: &str, provider: &str) -> ApiResult<()> {
+pub async fn delete_connection(db: &EngineDatabase, user_id: &str, provider: &str) -> ApiResult<()> {
     execute(
         db,
         "DELETE FROM connected_accounts WHERE user_id = ? AND provider = ?",
@@ -1680,7 +1680,7 @@ const AUTOMATION_JOB_COLUMNS: &str = "id, user_id AS userId, type, dedupe_key AS
     created_at AS createdAt, updated_at AS updatedAt, completed_at AS completedAt";
 
 pub async fn get_automation_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: &str,
 ) -> ApiResult<Option<AutomationJob>> {
@@ -1721,7 +1721,7 @@ pub async fn get_automation_job(
 }
 
 pub async fn list_automation_jobs(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     limit: i64,
 ) -> ApiResult<Vec<AutomationJob>> {
@@ -1737,7 +1737,7 @@ pub async fn list_automation_jobs(
 }
 
 pub async fn retry_automation_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: &str,
 ) -> ApiResult<Option<AutomationJob>> {
@@ -1774,7 +1774,7 @@ pub struct ConnectionHealthRow {
 }
 
 pub async fn get_connection_health(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Option<ConnectionHealthRow>> {
     query_first(
@@ -1788,7 +1788,7 @@ pub async fn get_connection_health(
 }
 
 pub async fn get_home_feed_cookie_updated_at(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Option<String>> {
     #[derive(Deserialize)]
@@ -1817,7 +1817,7 @@ pub struct HomeFeedCookieRow {
 }
 
 pub async fn get_home_feed_cookie(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Option<HomeFeedCookieRow>> {
     query_first(
@@ -1830,7 +1830,7 @@ pub async fn get_home_feed_cookie(
 }
 
 pub async fn save_home_feed_cookie(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     cookie_encrypted: &str,
 ) -> ApiResult<String> {
@@ -1856,7 +1856,7 @@ pub async fn save_home_feed_cookie(
     }
 }
 
-pub async fn delete_home_feed_cookie(db: &D1Database, user_id: &str) -> ApiResult<()> {
+pub async fn delete_home_feed_cookie(db: &EngineDatabase, user_id: &str) -> ApiResult<()> {
     execute(
         db,
         "DELETE FROM threads_home_feed_cookies WHERE user_id = ?",
@@ -1869,7 +1869,7 @@ pub async fn delete_home_feed_cookie(db: &D1Database, user_id: &str) -> ApiResul
 /// Replaces (or inserts) the stored analysis for a post using the local
 /// deterministic heuristic. Mirrors `upsertAnalysis` which resets feedback.
 pub async fn upsert_fallback_analysis(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post: &Post,
 ) -> ApiResult<LeadAnalysis> {
@@ -1953,7 +1953,7 @@ pub struct AnalysisUpsert<'a> {
 /// Persists a fresh AI analysis for a post, replacing any previous analysis
 /// and resetting human feedback (mirrors `upsertAnalysis` in the data store).
 pub async fn upsert_analysis(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     input: AnalysisUpsert<'_>,
 ) -> ApiResult<LeadAnalysis> {
@@ -2009,7 +2009,7 @@ pub async fn upsert_analysis(
 }
 
 pub async fn list_feedback_examples(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Vec<FeedbackExampleRow>> {
     let analyses: Vec<LeadAnalysis> = query_all(
@@ -2039,7 +2039,7 @@ pub async fn list_feedback_examples(
 }
 
 pub async fn get_learning_profile(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Option<UserLearningProfile>> {
     query_first(
@@ -2055,7 +2055,7 @@ pub async fn get_learning_profile(
 }
 
 pub async fn save_learning_profile(
-    db: &D1Database,
+    db: &EngineDatabase,
     profile: &UserLearningProfile,
 ) -> ApiResult<UserLearningProfile> {
     let preferences = serde_json::to_string(&profile.preferences).unwrap_or_else(|_| "{}".into());
@@ -2089,7 +2089,7 @@ pub async fn save_learning_profile(
         .ok_or_else(|| ApiError::internal("learning profile missing after save"))
 }
 
-pub async fn list_user_ids_with_feedback(db: &D1Database) -> ApiResult<Vec<String>> {
+pub async fn list_user_ids_with_feedback(db: &EngineDatabase) -> ApiResult<Vec<String>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct UserIdRow {
@@ -2106,7 +2106,7 @@ pub async fn list_user_ids_with_feedback(db: &D1Database) -> ApiResult<Vec<Strin
 }
 
 pub async fn list_active_search_histories(
-    db: &D1Database,
+    db: &EngineDatabase,
     limit: i64,
 ) -> ApiResult<Vec<SearchHistoryRecord>> {
     query_all(
@@ -2122,7 +2122,7 @@ pub async fn list_active_search_histories(
 }
 
 pub async fn find_latest_active_search_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     exclude_history_id: Option<&str>,
 ) -> ApiResult<Option<SearchHistoryRecord>> {
@@ -2156,7 +2156,7 @@ pub async fn find_latest_active_search_history(
 
 #[allow(clippy::too_many_arguments)]
 pub async fn update_search_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     status: &str,
@@ -2185,7 +2185,7 @@ pub async fn update_search_history(
 
 #[allow(clippy::too_many_arguments)]
 pub async fn update_search_result_status(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     post_id: &str,
@@ -2217,7 +2217,7 @@ pub async fn update_search_result_status(
     Ok(())
 }
 
-pub async fn mark_post_seen(db: &D1Database, user_id: &str, post_id: &str) -> ApiResult<()> {
+pub async fn mark_post_seen(db: &EngineDatabase, user_id: &str, post_id: &str) -> ApiResult<()> {
     let now = now_iso();
     execute(
         db,
@@ -2232,7 +2232,7 @@ pub async fn mark_post_seen(db: &D1Database, user_id: &str, post_id: &str) -> Ap
 /// Atomically claims the next pending (or lease-expired running) result for
 /// analysis, returning the post and the incremented attempt count.
 pub async fn claim_next_search_result_analysis(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     lease_expires_at: &str,
@@ -2336,7 +2336,7 @@ pub async fn claim_next_search_result_analysis(
 
 #[allow(clippy::too_many_arguments)]
 pub async fn save_connection(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     provider: &str,
     provider_user_id: &str,
@@ -2376,7 +2376,7 @@ pub async fn save_connection(
 }
 
 pub async fn set_connection_status(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     provider: &str,
     status: &str,
@@ -2398,7 +2398,7 @@ pub async fn set_connection_status(
 }
 
 pub async fn mark_reply_sent(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     reply_id: &str,
     content: &str,
@@ -2430,7 +2430,7 @@ pub async fn mark_reply_sent(
 }
 
 pub async fn upsert_local_leads(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     places: &[crate::places::LocalLeadUpsert],
 ) -> ApiResult<Vec<LocalBusinessLead>> {
@@ -2519,7 +2519,7 @@ pub struct LocalLeadSearchArea {
 }
 
 pub async fn list_local_lead_search_areas(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<Vec<LocalLeadSearchArea>> {
     query_all(
@@ -2533,7 +2533,7 @@ pub async fn list_local_lead_search_areas(
 }
 
 pub async fn record_local_lead_search_area(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     query: &str,
     website_filter: &str,
@@ -2576,7 +2576,7 @@ pub struct SearchPostInput<'a> {
 }
 
 pub async fn upsert_search_post(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     input: &SearchPostInput<'_>,
 ) -> ApiResult<Post> {
@@ -2617,7 +2617,7 @@ pub async fn upsert_search_post(
 }
 
 pub async fn find_seen_external_post_ids(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     sources: &[&str],
     external_ids: &[String],
@@ -2676,7 +2676,7 @@ pub struct SearchHistoryNew<'a> {
 }
 
 pub async fn create_search_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     input: SearchHistoryNew<'_>,
 ) -> ApiResult<SearchHistoryRecord> {
@@ -2726,7 +2726,7 @@ pub struct SearchResultNew<'a> {
 }
 
 pub async fn set_search_history_results(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
     entries: &[SearchResultNew<'_>],
@@ -2739,7 +2739,7 @@ pub async fn set_search_history_results(
         }
     }
     let now = now_iso();
-    let mut statements: Vec<D1PreparedStatement> = Vec::with_capacity(unique.len() * 2 + 1);
+    let mut statements: Vec<EnginePreparedStatement> = Vec::with_capacity(unique.len() * 2 + 1);
     statements.push(
         db.prepare("DELETE FROM search_history_results WHERE search_id = ? AND user_id = ?")
             .bind(&[js_str(history_id), js_str(user_id)])
@@ -2788,7 +2788,7 @@ pub async fn set_search_history_results(
 }
 
 pub async fn list_schedules_for_cron(
-    db: &D1Database,
+    db: &EngineDatabase,
     limit: i64,
 ) -> ApiResult<Vec<SearchSchedule>> {
     query_all(
@@ -2806,7 +2806,7 @@ pub async fn list_schedules_for_cron(
 }
 
 pub async fn update_schedule_run_summary(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     status: &str,
     error: Option<&str>,
@@ -2850,7 +2850,7 @@ pub struct ScheduleRunInput<'a> {
 }
 
 pub async fn record_schedule_run(
-    db: &D1Database,
+    db: &EngineDatabase,
     input: ScheduleRunInput<'_>,
 ) -> ApiResult<String> {
     let id = new_id();
@@ -2902,7 +2902,7 @@ pub struct EnqueueAutomationJobInput<'a> {
 }
 
 pub async fn enqueue_automation_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     input: EnqueueAutomationJobInput<'_>,
 ) -> ApiResult<AutomationJob> {
     let dedupe_key = crate::reply_quality::sanitize_automation_text(Some(input.dedupe_key), 200);
@@ -2944,7 +2944,7 @@ pub async fn enqueue_automation_job(
 }
 
 pub async fn claim_automation_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     now_iso: &str,
     lease_expires_at: &str,
@@ -3011,7 +3011,7 @@ pub async fn claim_automation_job(
 }
 
 pub async fn complete_automation_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: &str,
 ) -> ApiResult<Option<AutomationJob>> {
@@ -3048,7 +3048,7 @@ pub struct FailAutomationJobInput<'a> {
 }
 
 pub async fn fail_automation_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: &str,
     input: FailAutomationJobInput<'_>,
@@ -3124,7 +3124,7 @@ fn now_ms_placeholder() -> f64 {
 }
 
 pub async fn retry_automation_job_at(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: &str,
     now_iso: Option<&str>,
@@ -3157,7 +3157,7 @@ pub async fn retry_automation_job_at(
 }
 
 pub async fn list_automation_jobs_paged(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     limit: i64,
     offset: i64,
@@ -3185,7 +3185,7 @@ pub async fn list_automation_jobs_paged(
 }
 
 pub async fn count_automation_jobs(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     status: Option<&str>,
 ) -> ApiResult<i64> {
@@ -3261,7 +3261,7 @@ pub struct AutomationQueueHealthCounts {
 /// Queue health counts for alerting. Uses the `(user_id, status, ...)` index so
 /// empty queues cost no row scans and does not pull full job payloads.
 pub async fn automation_queue_health_counts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     now_ms_value: f64,
 ) -> ApiResult<AutomationQueueHealthCounts> {
@@ -3341,7 +3341,7 @@ pub struct RecoveredAutomationJobs {
 }
 
 pub async fn recover_orphaned_automation_jobs(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     now_iso: Option<&str>,
     stale_pending_ms: Option<f64>,
@@ -3468,7 +3468,7 @@ const AUTOMATION_ALERT_COLUMNS: &str = "id, user_id AS userId, alert_key AS aler
     updated_at AS updatedAt";
 
 pub async fn record_automation_event(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     kind: &str,
     level: &str,
@@ -3516,7 +3516,7 @@ pub async fn record_automation_event(
 }
 
 pub async fn list_automation_events(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     limit: i64,
     offset: i64,
@@ -3544,7 +3544,7 @@ pub async fn list_automation_events(
 }
 
 pub async fn count_automation_events(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     level: Option<&str>,
     kind: Option<&str>,
@@ -3578,7 +3578,7 @@ pub struct RecordAutomationAlertInput<'a> {
 }
 
 pub async fn record_automation_alert(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     input: RecordAutomationAlertInput<'_>,
 ) -> ApiResult<AutomationAlert> {
@@ -3659,7 +3659,7 @@ struct IdRow {
 }
 
 pub async fn list_automation_alerts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     include_resolved: bool,
     limit: i64,
@@ -3683,7 +3683,7 @@ pub async fn list_automation_alerts(
 }
 
 pub async fn count_automation_alerts(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     include_resolved: bool,
 ) -> ApiResult<i64> {
@@ -3703,7 +3703,7 @@ pub async fn count_automation_alerts(
 }
 
 pub async fn resolve_automation_alert(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     alert_key: &str,
 ) -> ApiResult<bool> {
@@ -3732,7 +3732,7 @@ const AUTOMATION_REPLY_CLAIM_COLUMNS: &str = "user_id AS userId, post_id AS post
     lease_expires_at AS leaseExpiresAt, reply_id AS replyId, updated_at AS updatedAt";
 
 pub async fn get_automation_reply_claim(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
 ) -> ApiResult<Option<AutomationReplyClaim>> {
@@ -3749,7 +3749,7 @@ pub async fn get_automation_reply_claim(
 
 #[allow(clippy::too_many_arguments)]
 pub async fn claim_automation_reply(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
     lead_id: &str,
@@ -3808,7 +3808,7 @@ pub async fn claim_automation_reply(
 }
 
 pub async fn complete_automation_reply(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
     reply_id: Option<Option<&str>>,
@@ -3840,7 +3840,7 @@ pub async fn complete_automation_reply(
 }
 
 pub async fn release_automation_reply(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
 ) -> ApiResult<()> {
@@ -3866,7 +3866,7 @@ const SCHEDULE_RUN_COLUMNS: &str = "id, user_id AS userId, \"trigger\", status, 
     error_message AS errorMessage";
 
 pub async fn create_search_schedule_run(
-    db: &D1Database,
+    db: &EngineDatabase,
     run: &SearchScheduleRun,
 ) -> ApiResult<SearchScheduleRun> {
     let keywords = serde_json::to_string(&run.keywords).unwrap_or_else(|_| "[]".into());
@@ -3920,7 +3920,7 @@ pub struct ScheduleRunRecordPatch<'a> {
 }
 
 pub async fn update_search_schedule_run_record(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     run_id: &str,
     patch: ScheduleRunRecordPatch<'_>,
@@ -3982,7 +3982,7 @@ pub async fn update_search_schedule_run_record(
 }
 
 pub async fn list_search_schedule_runs(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     limit: i64,
     offset: i64,
@@ -4001,7 +4001,7 @@ pub async fn list_search_schedule_runs(
     .await
 }
 
-pub async fn count_search_schedule_runs(db: &D1Database, user_id: &str) -> ApiResult<i64> {
+pub async fn count_search_schedule_runs(db: &EngineDatabase, user_id: &str) -> ApiResult<i64> {
     #[derive(Deserialize)]
     struct CountRow {
         count: i64,
@@ -4025,7 +4025,7 @@ pub struct UpdateSearchScheduleRunPatch<'a> {
 }
 
 pub async fn update_search_schedule_run(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     patch: UpdateSearchScheduleRunPatch<'_>,
 ) -> ApiResult<Option<SearchSchedule>> {
@@ -4076,7 +4076,7 @@ fn reply_sources_for_trigger(trigger: &str) -> Vec<&'static str> {
 }
 
 pub async fn count_automation_sent_replies(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     trigger: &str,
 ) -> ApiResult<i64> {
@@ -4084,7 +4084,7 @@ pub async fn count_automation_sent_replies(
 }
 
 pub async fn count_automation_sent_replies_since(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     since_iso: &str,
     trigger: &str,
@@ -4093,7 +4093,7 @@ pub async fn count_automation_sent_replies_since(
 }
 
 async fn count_automation_sent_replies_impl(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     since_iso: Option<&str>,
     trigger: &str,
@@ -4123,7 +4123,7 @@ async fn count_automation_sent_replies_impl(
 }
 
 pub async fn list_automation_sent_replies(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     trigger: &str,
     limit: i64,
@@ -4218,7 +4218,7 @@ pub struct SearchHistoryAutomationOutcomeCounts {
 }
 
 pub async fn count_search_history_automation_outcomes(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_id: &str,
 ) -> ApiResult<SearchHistoryAutomationOutcomeCounts> {
@@ -4301,7 +4301,7 @@ pub struct SearchResultHistoryLink {
 }
 
 pub async fn find_search_result_history_links(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history_ids: &[String],
     post_ids: &[String],

@@ -12,7 +12,7 @@ pub async fn delete_workspace(req: Request, ctx: RouteContext<()>) -> Result<Res
 
 async fn delete_workspace_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     // Best-effort revoke and removal of the Threads connection before clearing.
     let _ = disconnect_threads_connection(&ctx.env, &db, &user.id).await;
     db::delete_workspace_data(&db, &user.id).await?;
@@ -21,7 +21,7 @@ async fn delete_workspace_inner(req: Request, ctx: RouteContext<()>) -> ApiResul
 
 async fn disconnect_threads_connection(
     env: &Env,
-    db: &worker::D1Database,
+    db: &worker::EngineDatabase,
     user_id: &str,
 ) -> ApiResult<(bool, bool)> {
     let connection = db::get_connection(db, user_id, "threads").await?;
@@ -74,7 +74,7 @@ async fn disconnect_inner(
             422,
         ));
     }
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let (disconnected, revoked) =
         disconnect_threads_connection(&ctx.env, &db, &user.id).await?;
     if alias {
@@ -105,7 +105,7 @@ pub async fn data_sources(req: Request, ctx: RouteContext<()>) -> Result<Respons
 
 async fn data_sources_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let connection = db::get_connection(&db, &user.id, "threads").await?;
     let has_cookie = db::get_home_feed_cookie_updated_at(&db, &user.id).await?.is_some();
     let is_owner = crate::domain::is_owner(&user, &ctx.env);

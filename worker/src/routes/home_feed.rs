@@ -86,7 +86,7 @@ pub async fn get(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn get_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     require_home_feed_owner(&user, &ctx.env)?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let updated = db::get_home_feed_cookie_updated_at(&db, &user.id).await?;
     Ok(json_success(
         json!({
@@ -114,7 +114,7 @@ async fn put_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let key = encryption_key(&ctx.env).ok_or_else(source_disabled)?;
     let encrypted = encrypt_secret(&cookie, &key)
         .map_err(|_| ApiError::internal("could not encrypt home-feed cookie"))?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     let updated_at = db::save_home_feed_cookie(&db, &user.id, &encrypted).await?;
     Ok(json_success(
         json!({
@@ -137,7 +137,7 @@ async fn delete_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         return Err(rate_limited());
     }
     require_home_feed_owner(&user, &ctx.env)?;
-    let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
     db::delete_home_feed_cookie(&db, &user.id).await?;
     Ok(json_success(
         json!({
@@ -156,7 +156,7 @@ pub async fn load_home_feed_cookie(
     env: &Env,
     user_id: &str,
 ) -> Result<String, String> {
-    let db = env.d1("DB").map_err(|error| error.to_string())?;
+    let db = env.db().map_err(|error| error.to_string())?;
     let record = db::get_home_feed_cookie(&db, user_id)
         .await
         .map_err(|error| error.message)?;

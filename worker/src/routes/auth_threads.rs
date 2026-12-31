@@ -189,7 +189,7 @@ async fn callback_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respon
     let Ok(encrypted) = crate::crypto::encrypt_secret(&access_token, &encryption_key) else {
         return cleared_redirect(&req, env, "/settings", &[("threads", "token")]);
     };
-    let Ok(db) = env.d1("DB") else {
+    let Ok(db) = env.db() else {
         return cleared_redirect(&req, env, "/settings", &[("threads", "token")]);
     };
     if db::save_connection(
@@ -286,7 +286,7 @@ async fn confirm_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respons
     if !app_mode_is_supabase(env) {
         return redirect_to_url(&destination);
     }
-    // The Worker stores auth in D1, not Supabase; a Supabase-mode confirmation
+    // The Rust engine stores auth in its own schema, not Supabase; a Supabase-mode confirmation
     // link cannot be exchanged here, so mirror the failed-confirmation path.
     redirect_to_path(&req, env, "/login", &[("error", "confirm")])
 }

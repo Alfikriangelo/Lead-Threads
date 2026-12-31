@@ -1,4 +1,4 @@
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::ai::{self, AnalyzeOutput};
 use crate::api::{ApiError, ApiResult};
@@ -7,7 +7,7 @@ use crate::models::{Lead, LeadAnalysis, Post, ReplySuggestion};
 use crate::reply_quality;
 
 pub async fn save_post_analysis(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post: &Post,
     output: &AnalyzeOutput,
@@ -43,7 +43,7 @@ pub async fn save_post_analysis(
 
 pub async fn analyze_lead_for_user(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
 ) -> ApiResult<LeadAnalysis> {
@@ -68,7 +68,7 @@ pub async fn analyze_lead_for_user(
 
 /// Mirrors `saveLeadForUser` from `lib/services/leads.ts`.
 pub async fn save_lead_for_user(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     post_id: &str,
     analysis_id: Option<&str>,
@@ -122,7 +122,7 @@ pub async fn save_lead_for_user(
 
 pub async fn generate_draft_reply_for_lead(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     now_ms: Option<f64>,
@@ -160,7 +160,7 @@ pub struct ManualImportResult {
 #[allow(clippy::too_many_arguments)]
 pub async fn import_manual_lead(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     content: &str,
     author: Option<&str>,

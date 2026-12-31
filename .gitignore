@@ -38,9 +38,5 @@ Thumbs.db
 /target/
 /runtime/target/
 
-# rust worker build output and local wrangler state
+# Rust engine crate build output
 /worker/target/
-/worker/build/
-/worker/.wrangler/
-/worker/.wrangler-dev.toml
-/worker/.wrangler-deploy.toml

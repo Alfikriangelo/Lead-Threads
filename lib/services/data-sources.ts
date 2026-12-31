@@ -9,10 +9,10 @@ import {
   normalizeDataSource,
   type DataSource,
 } from "@/lib/domain";
-import { getThreadsConfig, isWorkerMode } from "@/lib/env";
+import { getThreadsConfig, isEngineMode } from "@/lib/env";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getStore } from "@/lib/store";
-import { workerData } from "@/lib/worker";
+import { engineData } from "@/lib/engine-api";
 import {
   getThreadsHomeFeedCookieStatusForUser,
   requireHomeFeedOwner,
@@ -108,8 +108,8 @@ async function combinedLiveThreadsStatus(
 export async function listDataSourcesForUser(
   userId: string,
 ): Promise<ConnectorStatus[]> {
-  if (isWorkerMode()) {
-    const data = await workerData<{ items?: ConnectorStatus[] }>(
+  if (isEngineMode()) {
+    const data = await engineData<{ items?: ConnectorStatus[] }>(
       "/api/data-sources",
     );
     return (data.items ?? []).filter(
@@ -147,9 +147,9 @@ export async function getDataSourceForUser(
   userId: string,
   source: DataSource,
 ): Promise<ConnectorStatus> {
-  if (isWorkerMode()) {
+  if (isEngineMode()) {
     if (source === "threads_home_feed") {
-      const data = await workerData<{ user?: { email?: string | null } | null }>(
+      const data = await engineData<{ user?: { email?: string | null } | null }>(
         "/api/auth/me",
       );
       if (!isThreadsHomeFeedOwner(data.user)) {
@@ -205,8 +205,8 @@ export async function disconnectDataSourceForUser(
     );
   }
 
-  if (isWorkerMode()) {
-    const data = await workerData<{
+  if (isEngineMode()) {
+    const data = await engineData<{
       source?: DataSource;
       disconnected?: boolean;
       revoked?: boolean;

@@ -1128,7 +1128,7 @@ enum HistoryCompletion {
 
 #[allow(clippy::too_many_arguments)]
 async fn record_history(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     normalized_source: &str,
     summary: &str,
@@ -1483,7 +1483,7 @@ async fn run_search(
     input: &SearchInput,
     options: &RunSearchOptions,
 ) -> SResult<SearchOutcome> {
-    let db = env.d1("DB").map_err(ApiError::internal)?;
+    let db = env.db().map_err(ApiError::internal)?;
     let is_live = input.source == "ckelepel_threads" || input.source == "threads_home_feed";
     let normalized_source: String = if is_live {
         "ckelepel_threads".to_string()
@@ -2268,7 +2268,7 @@ async fn run_search(
 #[allow(clippy::too_many_arguments)]
 async fn postprocess_search(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     input: &SearchInput,
     options: &RunSearchOptions,

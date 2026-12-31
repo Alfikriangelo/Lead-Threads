@@ -5,7 +5,7 @@ import { DemoStore } from "./demo-store";
 import { createSupabaseAdminClient } from "./supabase/admin";
 import { createSupabaseServerClient } from "./supabase/server";
 import { SupabaseStore } from "./supabase-store";
-import { WorkerStore } from "./worker-store";
+import { EngineStore } from "./engine-store";
 import type { DataStore } from "./types";
 
 export type { DataStore } from "./types";
@@ -16,8 +16,8 @@ export type { DataStore } from "./types";
  */
 export async function getStore(): Promise<DataStore> {
   const mode = getAppMode();
-  if (mode === "worker") {
-    return new WorkerStore();
+  if (mode === "engine") {
+    return new EngineStore();
   }
   if (mode === "supabase") {
     return new SupabaseStore(await createSupabaseServerClient());
@@ -31,10 +31,10 @@ export async function getStore(): Promise<DataStore> {
  * same local JSON workspace as getStore().
  */
 export async function getAdminStore(): Promise<DataStore> {
-  if (getAppMode() === "worker") {
+  if (getAppMode() === "engine") {
     throw new ApiError(
       "ADMIN_NOT_AVAILABLE",
-      "Scheduled jobs run in the backend worker.",
+      "Scheduled jobs run in the Rust engine.",
       503,
     );
   }

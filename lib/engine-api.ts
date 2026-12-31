@@ -1,13 +1,13 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { ApiError } from "@/lib/api";
-import { getWorkerApiOrigin, isCookieSecure } from "@/lib/env";
+import { getEngineApiOrigin, isCookieSecure } from "@/lib/env";
 
-type WorkerEnvelope<T> =
+type EngineEnvelope<T> =
   | { success: true; data: T }
   | { success: false; error?: { code?: string; message?: string } };
 
-export type WorkerRequestOptions = {
+export type EngineRequestOptions = {
   method?: string;
   body?: unknown;
   searchParams?: Record<string, string | number | boolean | null | undefined>;
@@ -15,7 +15,7 @@ export type WorkerRequestOptions = {
   cookie?: string;
 };
 
-export type WorkerRawResponse = {
+export type EngineRawResponse = {
   status: number;
   ok: boolean;
   data: unknown;
@@ -34,14 +34,14 @@ async function currentCookieHeader(): Promise<string> {
   }
 }
 
-export async function fetchWorkerRaw(
+export async function fetchEngineRaw(
   path: string,
-  options: WorkerRequestOptions = {},
-): Promise<WorkerRawResponse> {
-  const origin = getWorkerApiOrigin();
+  options: EngineRequestOptions = {},
+): Promise<EngineRawResponse> {
+  const origin = getEngineApiOrigin();
   if (!origin) {
     throw new ApiError(
-      "WORKER_NOT_CONFIGURED",
+      "ENGINE_NOT_CONFIGURED",
       "The backend service is not configured.",
       503,
     );
@@ -75,7 +75,7 @@ export async function fetchWorkerRaw(
     });
   } catch {
     throw new ApiError(
-      "WORKER_UNAVAILABLE",
+      "ENGINE_UNAVAILABLE",
       "The backend service is unavailable. Please try again.",
       503,
     );
@@ -98,17 +98,17 @@ export async function fetchWorkerRaw(
   };
 }
 
-export async function workerData<T>(
+export async function engineData<T>(
   path: string,
-  options: WorkerRequestOptions = {},
+  options: EngineRequestOptions = {},
 ): Promise<T> {
-  const response = await fetchWorkerRaw(path, options);
+  const response = await fetchEngineRaw(path, options);
   if (!response.ok) {
     const failure =
       response.data &&
       typeof response.data === "object" &&
-      (response.data as WorkerEnvelope<unknown>).success === false
-        ? (response.data as Extract<WorkerEnvelope<unknown>, { success: false }>)
+      (response.data as EngineEnvelope<unknown>).success === false
+        ? (response.data as Extract<EngineEnvelope<unknown>, { success: false }>)
             .error
         : undefined;
     throw new ApiError(
@@ -121,7 +121,7 @@ export async function workerData<T>(
   if (
     payload &&
     typeof payload === "object" &&
-    (payload as WorkerEnvelope<T>).success === true &&
+    (payload as EngineEnvelope<T>).success === true &&
     "data" in payload
   ) {
     return (payload as { success: true; data: T }).data;
@@ -195,8 +195,8 @@ function parseCookieAttributes(raw: string): {
   return { name, value, options };
 }
 
-/** Copies Worker `Set-Cookie` headers onto the Next response cookies. */
-export async function applyWorkerSetCookies(
+/** Copies engine `Set-Cookie` headers onto the Next response cookies. */
+export async function applyEngineSetCookies(
   headers: Headers,
 ): Promise<void> {
   const extended = headers as Headers & { getSetCookie?: () => string[] };

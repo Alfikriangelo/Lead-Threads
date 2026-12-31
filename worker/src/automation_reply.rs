@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Map, Value};
-use worker::{D1Database, Env};
+use worker::{EngineDatabase, Env};
 
 use crate::api::{date_iso_from_ms, now_ms, ApiError, ApiResult};
 use crate::db;
@@ -100,7 +100,7 @@ pub struct ImmediateAutomationContext {
 
 /// Mirrors `loadScheduledAutomationSendState`.
 pub async fn load_scheduled_automation_send_state(
-    db: &D1Database,
+    db: &EngineDatabase,
     schedule: &SearchSchedule,
     now_ms_value: f64,
 ) -> ApiResult<AutomationSendState> {
@@ -226,7 +226,7 @@ pub fn matches_schedule_goal_strictly(history: &SearchHistoryRecord, item: &Sear
 }
 
 async fn read_recent_auto_reply_errors(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     now_value: f64,
 ) -> Option<i64> {
@@ -256,7 +256,7 @@ async fn read_recent_auto_reply_errors(
     )
 }
 
-async fn count_recent_auto_reply_errors(db: &D1Database, user_id: &str) -> i64 {
+async fn count_recent_auto_reply_errors(db: &EngineDatabase, user_id: &str) -> i64 {
     read_recent_auto_reply_errors(db, user_id, now_ms())
         .await
         .unwrap_or(0)
@@ -267,7 +267,7 @@ async fn count_recent_auto_reply_errors(db: &D1Database, user_id: &str) -> i64 {
 /// scheduler tick so an old alert cannot stay active merely because no new
 /// reply was sent.
 pub async fn reconcile_recurring_reply_error_alert(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     now_value: f64,
 ) {
@@ -280,7 +280,7 @@ pub async fn reconcile_recurring_reply_error_alert(
 }
 
 async fn maybe_raise_recurring_reply_error_alert(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     lead_id: &str,
     post_id: &str,
@@ -311,14 +311,14 @@ async fn maybe_raise_recurring_reply_error_alert(
     .await;
 }
 
-async fn complete_reply_job(db: &D1Database, user_id: &str, job_id: Option<&str>) {
+async fn complete_reply_job(db: &EngineDatabase, user_id: &str, job_id: Option<&str>) {
     let Some(job_id) = job_id else {
         return;
     };
     let _ = db::complete_automation_job(db, user_id, job_id).await;
 }
 
-async fn retry_reply_job(db: &D1Database, user_id: &str, job_id: Option<&str>) {
+async fn retry_reply_job(db: &EngineDatabase, user_id: &str, job_id: Option<&str>) {
     let Some(job_id) = job_id else {
         return;
     };
@@ -326,7 +326,7 @@ async fn retry_reply_job(db: &D1Database, user_id: &str, job_id: Option<&str>) {
 }
 
 async fn fail_reply_job(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     job_id: Option<&str>,
     message: &str,
@@ -349,7 +349,7 @@ async fn fail_reply_job(
     .await;
 }
 
-async fn release_reply_claim(db: &D1Database, user_id: &str, post_id: &str) {
+async fn release_reply_claim(db: &EngineDatabase, user_id: &str, post_id: &str) {
     let _ = db::release_automation_reply(db, user_id, post_id).await;
 }
 
@@ -362,7 +362,7 @@ fn is_ai_deadline_error(error: &ReplySendError) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_attempt_error(
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     item: &SearchResultItem,
     lead_id: &str,
@@ -489,7 +489,7 @@ async fn handle_attempt_error(
 #[allow(clippy::too_many_arguments)]
 pub async fn send_automated_reply_for_scheduled_item(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     history: &SearchHistoryRecord,
     item: &SearchResultItem,
@@ -784,14 +784,14 @@ pub fn record_automation_outcome(
     }
 }
 
-async fn complete_analysis_job(db: &D1Database, user_id: &str, job_id: Option<&str>) {
+async fn complete_analysis_job(db: &EngineDatabase, user_id: &str, job_id: Option<&str>) {
     let Some(job_id) = job_id else {
         return;
     };
     let _ = db::complete_automation_job(db, user_id, job_id).await;
 }
 
-async fn fail_analysis_job(db: &D1Database, user_id: &str, job_id: Option<&str>, message: &str) {
+async fn fail_analysis_job(db: &EngineDatabase, user_id: &str, job_id: Option<&str>, message: &str) {
     let Some(job_id) = job_id else {
         return;
     };
@@ -814,7 +814,7 @@ async fn fail_analysis_job(db: &D1Database, user_id: &str, job_id: Option<&str>,
 /// for the next hourly scheduler pass. Mirrors `handleScheduledAnalysisItem`.
 pub async fn handle_scheduled_analysis_item(
     env: &Env,
-    db: &D1Database,
+    db: &EngineDatabase,
     user_id: &str,
     item: &SearchResultItem,
     context: &ImmediateAutomationContext,
