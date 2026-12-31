@@ -16,7 +16,7 @@ const DEFAULT_THREADS_SCOPES: &str =
 const DEFAULT_SITE_URL: &str = "https://threadsleadfinder.com";
 const KEYWORD_SEARCH_FIELDS: &str = "id,text,media_type,permalink,timestamp,username";
 const CONTAINER_NOT_READY_SUBCODE: i64 = 4279009;
-const PUBLISH_RETRY_DELAYS_MS: [u64; 4] = [1_000, 1_500, 2_000, 2_500];
+const PUBLISH_RETRY_DELAYS_MS: [u64; 5] = [1_000, 2_000, 3_000, 4_000, 5_000];
 
 // ---------------------------------------------------------------------------
 // Environment / configuration helpers
@@ -269,6 +269,20 @@ pub fn clean_message(message: Option<&str>, fallback: &str) -> String {
     }
 }
 
+/// Mirrors `isPermanentThreadsReplyError` from `lib/connectors/threads.ts`.
+pub fn is_permanent_threads_reply_error(message: Option<&str>) -> bool {
+    let Some(message) = message else {
+        return false;
+    };
+    let lower = message.to_lowercase();
+    lower.contains("the requested resource does not exist")
+        || lower.contains("no longer available to reply")
+        || lower.contains("did not return a media id")
+        || lower.contains("missing a valid public permalink")
+        || lower.contains("http 404")
+        || lower.contains("http 400")
+}
+
 pub fn classify_threads_error(
     status: u16,
     payload: Option<&Value>,
@@ -303,6 +317,23 @@ pub fn classify_threads_error(
         };
         return ConnectorError::new("not_authorized", message);
     }
+    let raw_message = payload_message(payload).unwrap_or_default();
+    let raw_lower = raw_message.to_lowercase();
+    let resource_missing = code == Some(24)
+        || raw_lower.contains("requested resource does not exist")
+        || raw_lower.contains("does not exist")
+        || raw_lower.contains("not found");
+    if resource_missing
+        && matches!(
+            action,
+            ThreadsErrorAction::Publish | ThreadsErrorAction::Replies
+        )
+    {
+        return ConnectorError::permanent(
+            "provider_error",
+            "This Threads post is no longer available to reply to. It may have been deleted, is private, or replies are restricted. Copy the reply and post it manually.",
+        );
+    }
     let fallback = match action {
         ThreadsErrorAction::Publish => "Threads could not send this reply right now. Please try again.",
         ThreadsErrorAction::Replies => {
@@ -310,7 +341,7 @@ pub fn classify_threads_error(
         }
         ThreadsErrorAction::Search => "Threads could not complete this request right now. Please try again.",
     };
-    let message = clean_message(payload_message(payload).as_deref(), fallback);
+    let message = clean_message(Some(raw_message.as_str()), fallback);
     ConnectorError::new("provider_error", message)
 }
 
@@ -1021,7 +1052,7 @@ pub async fn resolve_threads_reply_target_id(
         if let Some(media_id) = extract_threads_media_id_from_html(&response.body, &shortcode) {
             return Ok(media_id);
         }
-        last_error = Some(ConnectorError::new(
+        last_error = Some(ConnectorError::permanent(
             "provider_error",
             "Threads did not return a media ID for this post. Copy the reply and post it yourself.",
         ));
@@ -1034,7 +1065,7 @@ pub async fn resolve_threads_reply_target_id(
             continue;
         }
         return Err(last_error.take().unwrap_or_else(|| {
-            ConnectorError::new(
+            ConnectorError::permanent(
                 "provider_error",
                 "Threads did not return a media ID for this post. Copy the reply and post it yourself.",
             )
@@ -1053,14 +1084,25 @@ pub async fn resolve_threads_reply_target_id(
 // ---------------------------------------------------------------------------
 
 fn is_container_not_ready(payload: Option<&Value>) -> bool {
-    payload
-        .and_then(|value| value.get("error"))
-        .map(|error| {
-            error.get("code").and_then(Value::as_i64) == Some(24)
-                && error.get("error_subcode").and_then(Value::as_i64)
-                    == Some(CONTAINER_NOT_READY_SUBCODE)
-        })
-        .unwrap_or(false)
+    let Some(payload) = payload else {
+        return false;
+    };
+    let error = payload.get("error");
+    let code = error
+        .and_then(|value| value.get("code"))
+        .and_then(Value::as_i64)
+        .or_else(|| payload.get("code").and_then(Value::as_i64));
+    let subcode = error
+        .and_then(|value| value.get("error_subcode"))
+        .and_then(Value::as_i64);
+    let message = payload_message(Some(payload))
+        .unwrap_or_default()
+        .to_lowercase();
+    code == Some(24)
+        || subcode == Some(CONTAINER_NOT_READY_SUBCODE)
+        || message.contains("requested resource does not exist")
+        || message.contains("not ready")
+        || message.contains("try again in a few seconds")
 }
 
 async fn post_graph_form(

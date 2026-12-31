@@ -1777,6 +1777,59 @@ describe("hourly search scheduler", () => {
     );
   });
 
+  it("clears stale dead-lettered reply jobs whose Threads target is permanently unavailable", async () => {
+    const store = new DemoStore();
+    const userId = `sched-dead-permanent-${crypto.randomUUID()}`;
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, { autoReply: false }),
+    );
+    const job = await store.enqueueAutomationJob({
+      userId,
+      type: "reply",
+      dedupeKey: `reply:dead-permanent:${nowMs}`,
+      maxAttempts: 1,
+      availableAt: new Date(nowMs - 60_000).toISOString(),
+      payload: { leadId: "lead-1" },
+    });
+    await store.claimAutomationJob({
+      userId,
+      types: ["reply"],
+      jobId: job.id,
+      nowIso: new Date(nowMs - 30_000).toISOString(),
+      leaseExpiresAt: new Date(nowMs - 10_000).toISOString(),
+    });
+    await store.failAutomationJob(userId, job.id, {
+      error: "The requested resource does not exist",
+      nowIso: new Date(nowMs - 5_000).toISOString(),
+      deadLetter: true,
+    });
+
+    await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => nowDate,
+      budgetMs: 30_000,
+    });
+
+    const jobs = await store.listAutomationJobs(userId, { type: "reply" });
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].status, "completed");
+    assert.equal(jobs[0].lastError, null);
+    const alerts = await store.listAutomationAlerts(userId);
+    assert.equal(
+      alerts.some((item) => item.alertKey === "automation_jobs_dead_letter"),
+      false,
+    );
+    const blocked = await store.listAutomationEvents(userId, {
+      kind: "auto_reply_blocked",
+    });
+    assert.equal(blocked.length, 1);
+    assert.equal(blocked[0].metadata.permanent, true);
+    assert.match(blocked[0].message, /requested resource does not exist/i);
+  });
+
   it("reconciles stale schedule summaries without overwriting newer runs", async () => {
     const store = new DemoStore();
     const nowMs = Date.now();

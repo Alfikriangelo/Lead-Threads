@@ -243,6 +243,9 @@ async fn count_recent_auto_reply_errors(db: &D1Database, user_id: &str) -> i64 {
     events
         .iter()
         .filter(|event| {
+            if event.metadata.get("permanent").and_then(Value::as_bool) == Some(true) {
+                return false;
+            }
             crate::http_client::parse_time_ms(&event.created_at)
                 .map(|created| created >= cutoff)
                 .unwrap_or(false)
@@ -381,7 +384,33 @@ async fn handle_attempt_error(
         *claimed_reply = false;
         release_reply_claim(db, user_id, &item.post.id).await;
     }
-    fail_reply_job(db, user_id, reply_job_id, &message, permanent).await;
+    if permanent {
+        // The post itself cannot be replied to (deleted, private, restricted,
+        // or its media ID could not be resolved). Retrying or dead-lettering
+        // would only create repeated failure alerts, so treat it as a terminal
+        // skip and keep the job completed.
+        complete_reply_job(db, user_id, reply_job_id).await;
+        let mut metadata = Map::new();
+        metadata.insert("postId".into(), json!(item.post.id));
+        metadata.insert("leadId".into(), json!(lead_id));
+        metadata.insert("trigger".into(), json!(trigger));
+        metadata.insert("permanent".into(), json!(true));
+        if let Some(code) = &connector_code {
+            metadata.insert("code".into(), json!(code));
+        }
+        let metadata = Value::Object(metadata);
+        record_event_safe(
+            db,
+            user_id,
+            "auto_reply_blocked",
+            "warning",
+            &message,
+            Some(&metadata),
+        )
+        .await;
+        return AutomatedReplyOutcome::Skipped;
+    }
+    fail_reply_job(db, user_id, reply_job_id, &message, false).await;
     let global_error = connector_code
         .as_deref()
         .map(|code| GLOBAL_REPLY_ERROR_CODES.contains(&code))

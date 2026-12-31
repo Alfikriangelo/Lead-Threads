@@ -420,6 +420,73 @@ describe("Meta Threads reply publishing", () => {
     assert.equal(calls[2].url, calls[1].url);
   });
 
+  it("retries threads_publish when Meta returns resource-not-found without a subcode", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+      if (calls.length === 1) return jsonResponse({ id: "creation-1" });
+      if (calls.length === 2) {
+        return jsonResponse(
+          {
+            error: {
+              message: "The requested resource does not exist",
+              code: 24,
+              type: "OAuthException",
+            },
+          },
+          400,
+        );
+      }
+      return jsonResponse({ id: "reply-1" });
+    }) as typeof fetch;
+
+    const result = await publishThreadsReply(
+      {
+        threadsUserId: "threads-user-1",
+        accessToken: "token",
+        text: "Halo",
+        replyToId: "9876543210",
+      },
+      { retryDelaysMs: [0, 0] },
+    );
+
+    assert.equal(result.remoteReplyId, "reply-1");
+    assert.equal(calls.length, 3);
+  });
+
+  it("treats a resource-not-found reply target as permanently unavailable", async () => {
+    const calls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      calls.push(String(input));
+      return jsonResponse(
+        {
+          error: {
+            message: "The requested resource does not exist",
+            code: 24,
+            type: "OAuthException",
+          },
+        },
+        400,
+      );
+    }) as typeof fetch;
+
+    await assert.rejects(
+      publishThreadsReply({
+        threadsUserId: "threads-user-1",
+        accessToken: "token",
+        text: "Halo",
+        replyToId: "9876543210",
+      }),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.permanent === true &&
+        /no longer available to reply/i.test(error.message),
+    );
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /\/threads$/);
+  });
+
   it("fails clearly when the reply container never becomes publishable", async () => {
     let calls = 0;
     globalThis.fetch = (async () => {
@@ -881,6 +948,33 @@ describe("Threads media ID resolution", () => {
     );
     assert.equal(calls, 3);
     assert.deepEqual(delays, [100, 200]);
+  });
+
+  it("marks a post without an exposed media ID permanent after attempts", async () => {
+    let calls = 0;
+    await assert.rejects(
+      resolveThreadsReplyTargetId(
+        {
+          source: "ckelepel_threads",
+          externalPostId: "4058907362031199220",
+          permalink: "https://www.threads.com/@needkingdom/post/DhUIr2iFmP0",
+        },
+        {
+          timeoutMs: 5_000,
+          retryDelayMs: 1,
+          sleep: async () => {},
+          fetchImpl: (async () => {
+            calls += 1;
+            return new Response("<html>no post here</html>", { status: 200 });
+          }) as typeof fetch,
+        },
+      ),
+      (error: unknown) =>
+        error instanceof ConnectorError &&
+        error.permanent === true &&
+        /did not return a media ID/i.test(error.message),
+    );
+    assert.equal(calls, 3);
   });
 
   it("marks non-transient HTTP failures permanent without retrying", async () => {

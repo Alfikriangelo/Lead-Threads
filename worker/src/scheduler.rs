@@ -239,6 +239,31 @@ async fn alert_for_queue_health(
     user_id: &str,
     now_value: f64,
 ) {
+    // Older permanent reply-target failures were dead-lettered. Retrying
+    // cannot fix them, so complete them quietly and clear stale alerts.
+    if let Ok(jobs) = db::list_automation_jobs(db, user_id, 200).await {
+        for job in jobs.iter().filter(|job| {
+            job.status == "dead_letter"
+                && job.job_type == "reply"
+                && crate::threads::is_permanent_threads_reply_error(job.last_error.as_deref())
+        }) {
+            if db::complete_automation_job(db, user_id, &job.id).await.is_ok() {
+                let message = job.last_error.clone().unwrap_or_else(|| {
+                    "Skipped a reply to a Threads post that is no longer available.".to_string()
+                });
+                let metadata = json!({ "jobId": job.id, "permanent": true });
+                record_event_safe(
+                    db,
+                    user_id,
+                    "auto_reply_blocked",
+                    "warning",
+                    &message,
+                    Some(&metadata),
+                )
+                .await;
+            }
+        }
+    }
     let Ok(counts) = db::automation_queue_health_counts(db, user_id, now_value).await else {
         return;
     };

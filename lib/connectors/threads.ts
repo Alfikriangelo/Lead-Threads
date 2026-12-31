@@ -20,7 +20,25 @@ const KEYWORD_SEARCH_FIELDS =
 // Text reply containers can briefly return code 24 / subcode 4279009 while
 // Meta finishes preparing them. Retry only this known transient publish error.
 const CONTAINER_NOT_READY_SUBCODE = 4279009;
-const PUBLISH_RETRY_DELAYS_MS = [1_000, 1_500, 2_000, 2_500] as const;
+const PUBLISH_RETRY_DELAYS_MS = [1_000, 2_000, 3_000, 4_000, 5_000] as const;
+
+/**
+ * Recognizes stored Threads errors that cannot succeed on retry because the
+ * target post or its media ID is permanently unavailable. Used to clear stale
+ * dead-lettered reply jobs left behind before permanent failures were skipped.
+ */
+export function isPermanentThreadsReplyError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("the requested resource does not exist") ||
+    lower.includes("no longer available to reply") ||
+    lower.includes("did not return a media id") ||
+    lower.includes("missing a valid public permalink") ||
+    lower.includes("http 404") ||
+    lower.includes("http 400")
+  );
+}
 
 type GraphErrorPayload = {
   error?: {
@@ -84,10 +102,27 @@ function classifyThreadsError(
           : "Your Threads connection is missing permission for this request. Reconnect Threads in Settings and approve the requested permissions.",
     );
   }
+  const rawMessage = payload?.error?.message ?? payload?.error_message ?? "";
+  const rawLower = rawMessage.toLowerCase();
+  const resourceMissing =
+    code === 24 ||
+    rawLower.includes("requested resource does not exist") ||
+    rawLower.includes("does not exist") ||
+    rawLower.includes("not found");
+  if (
+    resourceMissing &&
+    (action === "publish" || action === "replies")
+  ) {
+    return new ConnectorError(
+      "provider_error",
+      "This Threads post is no longer available to reply to. It may have been deleted, is private, or replies are restricted. Copy the reply and post it manually.",
+      { permanent: true },
+    );
+  }
   return new ConnectorError(
     "provider_error",
     cleanMessage(
-      payload?.error?.message ?? payload?.error_message,
+      rawMessage,
       action === "publish"
         ? "Threads could not send this reply right now. Please try again."
         : action === "replies"
@@ -387,6 +422,7 @@ export async function resolveThreadsReplyTargetId(
     lastError = new ConnectorError(
       "provider_error",
       "Threads did not return a media ID for this post. Copy the reply and post it yourself.",
+      { permanent: true },
     );
     if (attempt < attempts - 1 && (await waitBeforeRetry(attempt))) continue;
     throw lastError;
@@ -498,9 +534,19 @@ export type PublishThreadsReplyOptions = {
 type GraphPostPayload = GraphErrorPayload & { id?: unknown };
 
 function isContainerNotReadyError(payload: GraphPostPayload | null): boolean {
+  const code = payload?.error?.code ?? payload?.code;
+  const subcode = payload?.error?.error_subcode;
+  const message = (
+    payload?.error?.message ??
+    payload?.error_message ??
+    ""
+  ).toLowerCase();
   return (
-    payload?.error?.code === 24 &&
-    payload?.error?.error_subcode === CONTAINER_NOT_READY_SUBCODE
+    code === 24 ||
+    subcode === CONTAINER_NOT_READY_SUBCODE ||
+    message.includes("requested resource does not exist") ||
+    message.includes("not ready") ||
+    message.includes("try again in a few seconds")
   );
 }
 

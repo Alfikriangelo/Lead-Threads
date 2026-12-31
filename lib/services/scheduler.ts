@@ -32,6 +32,7 @@ import {
 } from "./automation-reply";
 import { saveLeadForUser } from "./leads";
 import { isOrphanedAutomationJob } from "@/lib/automation-jobs";
+import { isPermanentThreadsReplyError } from "@/lib/connectors/threads";
 import { recoverOrphanedAutomationJobsForUser } from "./automation-job-recovery";
 import {
   raiseAutomationAlertSafe,
@@ -217,6 +218,36 @@ async function alertForQueueHealth(input: {
   const { store, userId, now } = input;
   try {
     const jobs = await store.listAutomationJobs(userId, { limit: 200 });
+    let changed = false;
+    for (const job of jobs) {
+      if (
+        job.status !== "dead_letter" ||
+        job.type !== "reply" ||
+        !isPermanentThreadsReplyError(job.lastError)
+      ) {
+        continue;
+      }
+      // Older permanent reply-target failures were dead-lettered. Retrying
+      // cannot fix them, so complete them quietly and clear the stale alert.
+      const previousError = job.lastError;
+      const completed = await store.completeAutomationJob(userId, job.id);
+      if (!completed) continue;
+      job.status = "completed";
+      job.lastError = null;
+      changed = true;
+      await recordAutomationEventSafe(store, userId, {
+        kind: "auto_reply_blocked",
+        level: "warning",
+        message:
+          previousError ??
+          "Skipped a reply to a Threads post that is no longer available.",
+        metadata: { jobId: job.id, permanent: true },
+      });
+    }
+    if (changed) {
+      const refreshed = await store.listAutomationJobs(userId, { limit: 200 });
+      jobs.splice(0, jobs.length, ...refreshed);
+    }
     const deadLetter = jobs.filter((job) => job.status === "dead_letter").length;
     const stalePending = jobs.filter(
       (job) =>

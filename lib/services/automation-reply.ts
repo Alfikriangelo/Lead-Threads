@@ -53,6 +53,7 @@ async function countRecentAutoReplyErrors(
     });
     const cutoff = Date.now() - RECURRING_REPLY_ERROR_WINDOW_MS;
     return events.filter((event) => {
+      if (event.metadata?.permanent === true) return false;
       const createdMs = Date.parse(event.createdAt);
       return Number.isFinite(createdMs) && createdMs >= cutoff;
     }).length;
@@ -532,14 +533,31 @@ export async function sendAutomatedReplyForScheduledItem(input: {
     const permanent =
       error instanceof ConnectorError && error.permanent === true;
     await releaseReplyClaim();
-    // Permanent errors (invalid permalink, 404 post) cannot succeed on retry,
-    // so the reply job dead-letters immediately. Transient errors keep bounded
-    // retry/backoff ownership on the reply job.
-    await failReplyJob(message, permanent);
+    if (permanent) {
+      // The post itself cannot be replied to (deleted, private, restricted,
+      // or its media ID could not be resolved). Retrying or dead-lettering
+      // would only create repeated failure alerts, so treat it as a terminal
+      // skip and keep the job completed.
+      await finishReplyJob();
+      await recordAutomationEventSafe(store, userId, {
+        kind: "auto_reply_blocked",
+        level: "warning",
+        message,
+        metadata: {
+          postId: item.post.id,
+          leadId: lead.id,
+          trigger,
+          permanent: true,
+          ...(error instanceof ConnectorError ? { code: error.code } : {}),
+        },
+      });
+      return { kind: "skipped" };
+    }
+    // Transient errors keep bounded retry/backoff ownership on the reply job.
+    await failReplyJob(message, false);
     const globalError =
       error instanceof ConnectorError &&
-      GLOBAL_REPLY_ERROR_CODES.has(error.code) &&
-      !permanent;
+      GLOBAL_REPLY_ERROR_CODES.has(error.code);
     await recordAutomationEventSafe(store, userId, {
       kind: globalError ? "auto_reply_global_error" : "auto_reply_error",
       level: "error",

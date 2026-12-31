@@ -117,8 +117,8 @@ export class ConnectorError extends Error {
   readonly code: ConnectorErrorCode;
   /**
    * True when retrying the exact same request cannot succeed (for example an
-   * invalid permalink or a 404 post). Automation workers dead-letter these
-   * immediately instead of burning retry attempts.
+   * invalid permalink or a 404 post). Automation treats these as a terminal
+   * skipped reply instead of burning retries or dead-letter alerts.
    */
   readonly permanent: boolean;
 

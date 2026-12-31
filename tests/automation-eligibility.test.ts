@@ -979,7 +979,7 @@ describe("manual retry auto-reply service", () => {
     assert.equal(jobs[0].lastError?.includes("abcdefgh12345"), false);
   });
 
-  it("completes the analysis job and dead-letters the reply job on a permanent failure", async () => {
+  it("completes the analysis job and skips an unavailable reply target on a permanent failure", async () => {
     const store = new DemoStore();
     const seeded = await seedLead(store, {
       source: "ckelepel_threads",
@@ -1018,9 +1018,9 @@ describe("manual retry auto-reply service", () => {
       type: "reply",
     });
     assert.equal(replyJobs.length, 1);
-    assert.equal(replyJobs[0].status, "dead_letter");
+    assert.equal(replyJobs[0].status, "completed");
     assert.equal(replyJobs[0].attempts, 1);
-    assert.match(replyJobs[0].lastError ?? "", /HTTP 404/);
+    assert.equal(replyJobs[0].lastError, null);
 
     const after = await store.getLeadDetail(seeded.userId, seeded.lead.id);
     assert.equal(after?.status, "New");
@@ -1035,8 +1035,14 @@ describe("manual retry auto-reply service", () => {
     const errors = await store.listAutomationEvents(seeded.userId, {
       kind: "auto_reply_error",
     });
-    assert.equal(errors.length, 1);
-    assert.equal(errors[0].metadata.permanent, true);
+    assert.equal(errors.length, 0);
+    const blocked = await store.listAutomationEvents(seeded.userId, {
+      kind: "auto_reply_blocked",
+    });
+    assert.equal(blocked.length, 1);
+    assert.equal(blocked[0].level, "warning");
+    assert.match(blocked[0].message, /HTTP 404/);
+    assert.equal(blocked[0].metadata.permanent, true);
     assert.equal((await store.listAutomationAlerts(seeded.userId)).length, 0);
   });
 
