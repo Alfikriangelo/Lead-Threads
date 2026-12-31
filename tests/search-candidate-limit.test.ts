@@ -136,6 +136,41 @@ class PaginatedPoolConnector extends AuthorizedDataConnector {
   }
 }
 
+class ListConnector extends AuthorizedDataConnector {
+  readonly source = "demo" as const;
+  readonly capabilities = {
+    multiKeyword: true,
+    dateFilters: true,
+    pagination: false,
+    requiresAccount: false,
+    isLive: false,
+    testData: true,
+  };
+
+  constructor(private readonly postList: ConnectorPost[]) {
+    super();
+  }
+
+  isConfigured(): boolean {
+    return true;
+  }
+
+  getStatus(): ConnectorStatus {
+    return emptyConnectorStatus(this.source, {
+      label: "List test",
+      kind: "mock",
+      state: "available",
+      available: true,
+      message: "List test",
+      testData: true,
+    });
+  }
+
+  async search(input: ConnectorSearchInput): Promise<ConnectorSearchResult> {
+    return { posts: this.postList.slice(0, input.limit), hasMore: false };
+  }
+}
+
 describe("search candidate pool", () => {
   it("computes a bounded candidate limit for seen/suppressed backfill", () => {
     assert.equal(getSearchCandidateLimit(1), 3);
@@ -249,5 +284,49 @@ describe("search candidate pool", () => {
       second.items.map((item) => item.post.externalPostId),
       Array.from({ length: 10 }, (_, index) => `pool-${index + 10}`),
     );
+  });
+  it("selects relevant fresh posts ahead of newer noise for scheduled goal runs", async () => {
+    const store = new DemoStore();
+    const base = Date.parse("2026-12-25T09:00:00.000Z");
+    const connector = new ListConnector([
+      {
+        externalPostId: "new-noise",
+        authorIdentifier: "notes_user",
+        content: "I downloaded this app and it is cool",
+        permalink: null,
+        publishedAt: new Date(base).toISOString(),
+        retrievedAt: "2026-12-25T09:30:00.000Z",
+      },
+      {
+        externalPostId: "old-buyer",
+        authorIdentifier: "bakery_owner",
+        content: "Butuh website untuk toko kue di Bandung",
+        permalink: null,
+        publishedAt: new Date(base - 60_000).toISOString(),
+        retrievedAt: "2026-12-25T09:30:00.000Z",
+      },
+      {
+        externalPostId: "mid-buyer",
+        authorIdentifier: "cafe_owner",
+        content: "Looking for a web developer for my cafe website",
+        permalink: null,
+        publishedAt: new Date(base - 30_000).toISOString(),
+        retrievedAt: "2026-12-25T09:30:00.000Z",
+      },
+    ]);
+
+    const outcome = await runSearch(
+      "candidate-relevance-user",
+      searchSchema.parse({
+        goal: "cari pemilik toko kue di bandung yang butuh website",
+        source: "demo",
+        limit: 1,
+        analyze: false,
+      }),
+      { store, connector, scheduled: true },
+    );
+
+    assert.equal(outcome.items.length, 1);
+    assert.equal(outcome.items[0].post.externalPostId, "old-buyer");
   });
 });

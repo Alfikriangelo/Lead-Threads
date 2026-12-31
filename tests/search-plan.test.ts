@@ -513,6 +513,43 @@ describe("goal search planner", () => {
   });
 });
 
+describe("goal context qualifiers", () => {
+  it("keeps niche and location context in website buyer plans", () => {
+    const plan = planSearchWithRules({
+      goal: "cari pemilik toko kue di bandung yang butuh website",
+      maxQueries: 8,
+    });
+    assert.deepEqual(plan.criteria.intents, ["needs_service"]);
+    assert.ok(
+      plan.queries.some((query) => /toko kue bandung/i.test(query)),
+      `expected a targeted Indonesian query, got ${plan.queries.join(" | ")}`,
+    );
+    assert.ok(
+      plan.queries.some((query) =>
+        /need website for bakery bandung/i.test(query),
+      ),
+      `expected a targeted English query, got ${plan.queries.join(" | ")}`,
+    );
+    assert.ok(plan.criteria.includeKeywords.includes("toko kue bandung"));
+    assert.ok(plan.criteria.includeKeywords.includes("bandung"));
+    assert.ok(plan.criteria.includeKeywords.includes("bakery bandung"));
+  });
+
+  it("does not inject qualifier noise for a generic website goal", () => {
+    const plan = planSearchWithRules({
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 5,
+    });
+    assert.ok(
+      plan.queries.every(
+        (query) => !/untuk\s*$|for\s*$/i.test(query),
+      ),
+    );
+    assert.ok(!plan.criteria.includeKeywords.includes("customer"));
+    assert.ok(!plan.criteria.includeKeywords.includes("saya"));
+  });
+});
+
 describe("goal criteria matching", () => {
   it("matches completed analyses by intent and topic keywords", () => {
     const matching = makeItem({

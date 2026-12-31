@@ -3,7 +3,7 @@ import { MAX_SEARCH_CANDIDATE_LIMIT, getSearchLimits } from "@/lib/env";
 import { isSearchPostLanguage } from "@/lib/domain";
 import { matchesPostLanguage } from "@/lib/post-language";
 import { isWithinWibDateRange } from "@/lib/search-date-range";
-import { collectQueryTerms, matchesQueryTerms } from "./query-terms";
+import { matchesQueryKeywords } from "./query-terms";
 import {
   AuthorizedDataConnector,
   ConnectorError,
@@ -607,13 +607,12 @@ export class ThreadsHomeFeedConnector extends AuthorizedDataConnector {
 
     const retrievedAt = this.now().toISOString();
     const normalized = normalizeHomeFeedHtml(html, retrievedAt);
-    const queryTerms = collectQueryTerms(keywords);
     const filtered = normalized.posts
       .filter((post) =>
         isWithinWibDateRange(post.publishedAt, input.dateFrom, input.dateTo),
       )
       .filter((post) => matchesPostLanguage(post.content, input.language))
-      .filter((post) => matchesQueryTerms(post.content, queryTerms));
+      .filter((post) => matchesQueryKeywords(post.content, keywords));
     const deduped = dedupeConnectorPosts(filtered);
     if (deduped.duplicates > 0) {
       normalized.diagnostics.push({

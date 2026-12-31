@@ -57,11 +57,19 @@ hardening, and the fail-closed third-party connector adapter).
   bikin website", "butuh website", "need a website", "need a web app",
   "aplikasi mobile", "mobile app") are included so live Threads search finds
   those posts rather than only noise.
-  Optional topic keywords keep the search focused. If the AI planner is
-  unavailable or returns invalid output, a deterministic rules planner with the
-  same bilingual behavior is used. The goal and generated plan are stored with
-  search history and shown with the results. Results are ordered by post
-  publish date, newest first (posts without a valid date go last).
+  Optional topic keywords keep the search focused, and concrete niche,
+  audience, or location details in the goal (for example "toko kue bandung")
+  are preserved in targeted plan queries and criteria instead of being dropped
+  behind generic "butuh website" queries. Local connector filtering matches
+  each query phrase's meaningful terms (with bilingual topic aliases), so a
+  generic word from one query cannot let unrelated posts through. Scheduled goal
+  runs rank the fresh candidate pool by query and criteria relevance before
+  selecting the requested result limit, so older strong buyer posts are not
+  buried by newer noise. If the AI planner is unavailable or returns invalid
+  output, a deterministic rules planner with the same bilingual behavior is
+  used. The goal and generated plan are stored with search history and shown
+  with the results. Results are ordered by post publish date, newest first
+  (posts without a valid date go last).
 - **Search.** Multi-keyword search (comma or new line separated, up to the
   configured limit), goal-driven search, result limit, optional AI analysis,
   optional post language filter (all languages, Indonesian, or English),

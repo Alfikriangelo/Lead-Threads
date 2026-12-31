@@ -10,7 +10,7 @@ import {
 import { isSearchPostLanguage } from "@/lib/domain";
 import { matchesPostLanguage } from "@/lib/post-language";
 import { isWithinWibDateRange } from "@/lib/search-date-range";
-import { collectQueryTerms, matchesQueryTerms } from "./query-terms";
+import { matchesQueryKeywords } from "./query-terms";
 import {
   AuthorizedDataConnector,
   ConnectorError,
@@ -673,11 +673,11 @@ export class CkelepelThreadsConnector extends AuthorizedDataConnector {
     };
 
     // The provider's loose/collected results can include posts unrelated to
-    // any requested query term. Validate locally before counting strict results
-    // (which decides whether the loose fallback runs) and before returning.
-    const queryTerms = collectQueryTerms(keywords);
+    // any requested query phrase. Validate locally per query before counting
+    // strict results (which decides whether the loose fallback runs) and before
+    // returning.
     const matchesQuery = (post: ConnectorPost) =>
-      matchesQueryTerms(post.content, queryTerms);
+      matchesQueryKeywords(post.content, keywords);
     const filterPosts = (posts: ConnectorPost[]): ConnectorPost[] =>
       dedupeConnectorPosts(posts)
         .posts.filter((post) =>

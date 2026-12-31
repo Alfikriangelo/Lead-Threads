@@ -944,6 +944,141 @@ export function rotateQueriesDeterministically(
   return rotateListDeterministically(queries, rotationSeed, 0);
 }
 
+const GOAL_QUALIFIER_IGNORE = new Set([
+  ...STOP_WORDS,
+  "pemilik",
+  "owner",
+  "pembeli",
+  "buyer",
+  "buyers",
+  "bisnis",
+  "business",
+  "usaha",
+  "umkm",
+  "ukm",
+  "brand",
+  "merek",
+  "perusahaan",
+  "company",
+  "baru",
+  "lama",
+  "kecil",
+  "besar",
+]);
+
+const SERVICE_CORE_WORDS = new Set([
+  "web",
+  "website",
+  "situs",
+  "site",
+  "webapp",
+  "webapps",
+  "aplikasi",
+  "app",
+  "apps",
+  "application",
+  "mobile",
+  "sistem",
+  "system",
+  "software",
+  "inventory",
+  "inventaris",
+  "inventori",
+  "stok",
+  "stock",
+  "gudang",
+  "warehouse",
+  "sku",
+  "barcode",
+  "kasir",
+  "pos",
+  "erp",
+  "crm",
+  "developer",
+  "developers",
+  "programmer",
+  "pengembang",
+  "pemrogram",
+  "frontend",
+  "backend",
+  "fullstack",
+  "jasa",
+  "layanan",
+  "service",
+  "services",
+  "pembuatan",
+  "bikin",
+  "buat",
+  "dibuat",
+  "dibuatkan",
+  "landing",
+  "page",
+  "company",
+  "profile",
+]);
+
+/**
+ * Extracts concrete niche, audience, or location words from the goal (for
+ * example "toko kue" and "bandung") so website/developer plans do not lose
+ * them behind generic "butuh website" queries.
+ */
+export function extractGoalQualifiers(goal: string): string[] {
+  const words = cleanPhrase(goal.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const qualifiers: string[] = [];
+  for (const word of words) {
+    if (word.length < 3) continue;
+    if (GOAL_QUALIFIER_IGNORE.has(word)) continue;
+    if (SERVICE_CORE_WORDS.has(word)) continue;
+    if (qualifiers.includes(word)) continue;
+    qualifiers.push(word);
+    if (qualifiers.length >= 4) break;
+  }
+  return qualifiers;
+}
+
+function addQualifierQueries(
+  queries: readonly string[],
+  qualifiers: readonly string[],
+  options: {
+    maxQueries: number;
+    language: SearchPostLanguage;
+    leadingCount: number;
+    service: string;
+    englishService: string;
+  },
+): string[] {
+  const qualifierPhrase = qualifiers.join(" ");
+  const englishQualifiers = englishTopicVariant(qualifierPhrase);
+  const targeted: string[] = [];
+  if (options.language !== "en") {
+    targeted.push(`butuh ${options.service} untuk ${qualifierPhrase}`);
+  }
+  if (options.language !== "id") {
+    targeted.push(`need ${options.englishService} for ${englishQualifiers}`);
+  }
+  if (targeted.length === 0) return [...queries];
+  if (options.maxQueries === 1) return [targeted[0]];
+  const result = queries.slice(0, options.maxQueries);
+  const seen = new Set(result.map((query) => query.toLowerCase()));
+  let replaceIndex = result.length - 1;
+  for (const query of targeted) {
+    const key = query.toLowerCase();
+    if (seen.has(key)) continue;
+    if (result.length < options.maxQueries) {
+      result.push(query);
+      seen.add(key);
+      continue;
+    }
+    while (replaceIndex >= options.leadingCount) {
+      result[replaceIndex] = query;
+      seen.add(key);
+      replaceIndex -= 1;
+      break;
+    }
+  }
+  return result;
+}
+
 function extractGenericTopic(
   goal: string,
   keywords: readonly string[] | undefined,
@@ -1580,14 +1715,44 @@ export function planSearchWithRules(input: {
     promoteInventory:
       intent === "needs_service" && hasWebsiteTopic && !hasInventoryTopic,
   });
-  const queries = cleanQueries(candidates, maxQueries, keywords);
+  let queries = cleanQueries(candidates, maxQueries, keywords);
   if (queries.length === 0) {
     queries.push(goal.slice(0, 100) || "website");
   }
+  const qualifiers =
+    intent === "needs_service" &&
+    (hasWebsiteTopic || hasDeveloperTopic || hasInventoryTopic)
+      ? extractGoalQualifiers(goal)
+      : [];
+  if (qualifiers.length > 0) {
+    queries = addQualifierQueries(queries, qualifiers, {
+      maxQueries,
+      language,
+      leadingCount: cleanKeywords(input.keywords ?? [], maxQueries).length,
+      service: hasInventoryTopic
+        ? "aplikasi inventory"
+        : hasWebsiteTopic
+          ? "website"
+          : "web developer",
+      englishService: hasInventoryTopic
+        ? "inventory app"
+        : hasWebsiteTopic
+          ? "website"
+          : "web developer",
+    });
+  }
+  const qualifierTerms =
+    qualifiers.length > 0
+      ? [
+          qualifiers.join(" "),
+          englishTopicVariant(qualifiers.join(" ")),
+          ...qualifiers,
+        ]
+      : [];
 
   const criteria: SearchPlanCriteria = {
     intents: [intent],
-    includeKeywords: cleanKeywords(topicTerms, 90),
+    includeKeywords: cleanKeywords([...qualifierTerms, ...topicTerms], 90),
     excludeKeywords:
       intent === "needs_service"
         ? [

@@ -1,9 +1,8 @@
 /**
  * Lightweight local query relevance check for connectors whose upstream
  * provider can return loose or collected posts unrelated to the query terms.
- * This is intentionally broad enough to keep genuine matches (including
- * bilingual phrasing) while rejecting posts that mention none of the query's
- * meaningful terms.
+ * Matching is evaluated per keyword phrase so one query's generic topic word
+ * cannot make every other unrelated post pass.
  */
 
 const QUERY_STOP_WORDS = new Set([
@@ -102,7 +101,6 @@ const QUERY_STOP_WORDS = new Set([
   "bisnis",
   "business",
   "usaha",
-  "web",
   "online",
   "digital",
   "solution",
@@ -116,22 +114,73 @@ const TOKEN_ALIASES: Record<string, string> = {
   apps: "app",
   application: "app",
   applications: "app",
-  webapp: "app",
-  webapps: "app",
   aplikasi: "app",
   site: "website",
   sites: "website",
   situs: "website",
+  web: "website",
+  webpage: "website",
+  webpages: "website",
   ecommerce: "commerce",
+  developer: "developer",
+  developers: "developer",
+  pengembang: "developer",
+  programmer: "developer",
+  programmers: "developer",
+  pemrogram: "developer",
+  dev: "developer",
+  system: "system",
+  systems: "system",
+  sistem: "system",
+  inventory: "inventory",
+  inventari: "inventory",
+  inventaris: "inventory",
+  inventori: "inventory",
+  stock: "inventory",
+  stocks: "inventory",
+  stok: "inventory",
+  persediaan: "inventory",
+  store: "store",
+  stores: "store",
+  toko: "store",
+  shop: "store",
+  shops: "store",
+  desain: "design",
+  designs: "design",
+  kafe: "cafe",
+  cafes: "cafe",
+  restoran: "restaurant",
+  kue: "bakery",
+  cake: "bakery",
+  cakes: "bakery",
+  kasir: "pos",
+  cashier: "pos",
+  point: "pos",
 };
 
+const PHRASE_ALIASES: Array<[RegExp, string]> = [
+  [/\bpoint\s+of\s+sale\b/gu, " pos "],
+  [/\bweb\s+apps?\b/gu, " web app "],
+  [/\bwebapps?\b/gu, " web app "],
+  [/\bweb\s+sites?\b/gu, " website "],
+  [/\bsitus\s+web\b/gu, " website "],
+  [/\bonline\s+store\b/gu, " ecommerce "],
+  [/\btoko\s+online\b/gu, " ecommerce "],
+];
+
+function normalizeQueryText(text: string): string {
+  let normalized = text.toLowerCase().normalize("NFKC");
+  for (const [pattern, replacement] of PHRASE_ALIASES) {
+    normalized = normalized.replace(pattern, replacement);
+  }
+  return normalized;
+}
+
 function tokenizeQueryText(text: string): string[] {
-  const matches =
-    text
-      .toLowerCase()
-      .normalize("NFKC")
-      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  const matches = normalizeQueryText(text).match(/[\p{L}\p{N}]+/gu) ?? [];
   return matches.map((raw) => {
+    const direct = TOKEN_ALIASES[raw];
+    if (direct) return direct;
     const stemmed =
       raw.length > 3 && raw.endsWith("s") && !raw.endsWith("ss")
         ? raw.slice(0, -1)
@@ -140,11 +189,17 @@ function tokenizeQueryText(text: string): string[] {
   });
 }
 
+function keywordTerms(keyword: string): string[] {
+  const all = Array.from(
+    new Set(tokenizeQueryText(keyword).filter((token) => token.length >= 2)),
+  );
+  const specific = all.filter((token) => !QUERY_STOP_WORDS.has(token));
+  return specific.length > 0 ? specific : all;
+}
+
 /**
  * Extracts the meaningful terms a post must mention to pass local relevance.
- * Generic intent words ("need", "jasa", "pembuatan") are ignored when more
- * specific terms exist; if a keyword has only generic words, all of its tokens
- * are kept so filtering stays fail-open for unusual single-word queries.
+ * Retained for callers that only inspect the pooled term list.
  */
 export function collectQueryTerms(keywords: readonly string[]): string[] {
   const all = new Set<string>();
@@ -160,6 +215,47 @@ export function collectQueryTerms(keywords: readonly string[]): string[] {
   return [...(specific.size > 0 ? specific : all)];
 }
 
+/**
+ * Scores how strongly a post matches a list of keyword phrases. Each phrase is
+ * checked independently: 1-2 meaningful terms must all match, while longer
+ * phrases require at least two terms (matching the provider's own strict
+ * matcher). The returned score grows with the number of matched phrases.
+ */
+export function scoreQueryRelevance(
+  content: string,
+  keywords: readonly string[],
+): number {
+  if (!Array.isArray(keywords) || keywords.length === 0) return 0;
+  const tokens = new Set(tokenizeQueryText(content));
+  let matchedQueries = 0;
+  let bestCoverage = 0;
+  for (const keyword of keywords) {
+    if (typeof keyword !== "string") continue;
+    const terms = keywordTerms(keyword);
+    if (terms.length === 0) continue;
+    const matched = terms.filter((term) => tokens.has(term)).length;
+    const required = terms.length <= 2 ? terms.length : 2;
+    if (matched >= required) {
+      matchedQueries += 1;
+      bestCoverage = Math.max(bestCoverage, matched / terms.length);
+    }
+  }
+  return matchedQueries === 0 ? 0 : matchedQueries + bestCoverage;
+}
+
+export function matchesQueryKeywords(
+  content: string,
+  keywords: readonly string[],
+): boolean {
+  if (!Array.isArray(keywords) || keywords.length === 0) return true;
+  return scoreQueryRelevance(content, keywords) > 0;
+}
+
+/**
+ * Legacy pooled-term matcher kept for compatibility. New callers should use
+ * matchesQueryKeywords / scoreQueryRelevance so each query is matched as a
+ * phrase rather than as a union of unrelated tokens.
+ */
 export function matchesQueryTerms(
   content: string,
   terms: readonly string[],

@@ -15,6 +15,7 @@ import type {
   ConnectorPost,
   ConnectorSearchResult,
 } from "@/lib/connectors/types";
+import { scoreQueryRelevance } from "@/lib/connectors/query-terms";
 import { decryptSecret } from "@/lib/crypto";
 import {
   ApiError,
@@ -253,58 +254,73 @@ function applyAnalysisFilters(
  * the most promising posts first while the rest stay queued for background
  * batches instead of being permanently skipped.
  */
+function scoreCandidatePost(
+  post: ConnectorPost,
+  parameters: SearchParameters,
+): number {
+  const content = post.content.toLowerCase();
+  const include = parameters.plan?.criteria.includeKeywords ?? [];
+  const exclude = parameters.plan?.criteria.excludeKeywords ?? [];
+  const targetIntents = new Set(parameters.plan?.criteria.intents ?? []);
+  const prefiltered = prefilterNonRelevant({
+    content: post.content,
+    authorIdentifier: post.authorIdentifier,
+    publishedAt: post.publishedAt,
+  });
+  // A null prefilter result means the post is a potential lead candidate.
+  // Clearly non-leads only stay competitive when their detected intent is
+  // exactly what this plan is looking for (e.g. hiring posts for a job goal).
+  let score = 0;
+  if (!prefiltered) {
+    score += 60;
+  } else if (prefiltered.postIntent && targetIntents.has(prefiltered.postIntent)) {
+    score += 60;
+  } else if (
+    prefiltered.postIntent &&
+    targetIntents.size > 0 &&
+    !targetIntents.has(prefiltered.postIntent)
+  ) {
+    score -= 30;
+  }
+  // For goal plans, stronger query matches (multiple planned query phrases or
+  // fuller phrase coverage) should outrank weak single-token matches from the
+  // candidate pool. Manual keyword-only searches keep their date-ordered pool.
+  if (parameters.plan) {
+    score += scoreQueryRelevance(post.content, parameters.keywords ?? []) * 15;
+  }
+  let includeMatches = 0;
+  for (const keyword of include) {
+    const normalized = keyword.toLowerCase();
+    if (normalized && content.includes(normalized)) includeMatches += 1;
+  }
+  score += Math.min(40, includeMatches * 10);
+  for (const keyword of exclude) {
+    const normalized = keyword.toLowerCase();
+    if (normalized && content.includes(normalized)) score -= 30;
+  }
+  const engagement = post.engagement;
+  if (engagement) {
+    score += Math.min(
+      10,
+      Math.floor(
+        ((engagement.likes ?? 0) +
+          (engagement.replies ?? 0) * 2 +
+          (engagement.reposts ?? 0) * 2) /
+          5,
+      ),
+    );
+  }
+  return score;
+}
+
 function rankPostsForAnalysis(
   posts: ConnectorPost[],
   parameters: SearchParameters,
 ): number[] {
-  const include = (parameters.plan?.criteria.includeKeywords ?? []).map(
-    (keyword) => keyword.toLowerCase(),
-  );
-  const exclude = (parameters.plan?.criteria.excludeKeywords ?? []).map(
-    (keyword) => keyword.toLowerCase(),
-  );
-  const targetIntents = new Set(parameters.plan?.criteria.intents ?? []);
-  const scored = posts.map((post, index) => {
-    const content = post.content.toLowerCase();
-    const prefiltered = prefilterNonRelevant({
-      content: post.content,
-      authorIdentifier: post.authorIdentifier,
-      publishedAt: post.publishedAt,
-    });
-    // A null prefilter result means the post is a potential lead candidate.
-    // Clearly non-leads only stay competitive when their detected intent is
-    // exactly what this plan is looking for (e.g. hiring posts for a job goal).
-    let score = 0;
-    if (!prefiltered) {
-      score += 60;
-    } else if (
-      prefiltered.postIntent &&
-      targetIntents.has(prefiltered.postIntent)
-    ) {
-      score += 60;
-    }
-    let includeMatches = 0;
-    for (const keyword of include) {
-      if (keyword && content.includes(keyword)) includeMatches += 1;
-    }
-    score += Math.min(40, includeMatches * 10);
-    for (const keyword of exclude) {
-      if (keyword && content.includes(keyword)) score -= 30;
-    }
-    const engagement = post.engagement;
-    if (engagement) {
-      score += Math.min(
-        10,
-        Math.floor(
-          ((engagement.likes ?? 0) +
-            (engagement.replies ?? 0) * 2 +
-            (engagement.reposts ?? 0) * 2) /
-            5,
-        ),
-      );
-    }
-    return { index, score };
-  });
+  const scored = posts.map((post, index) => ({
+    index,
+    score: scoreCandidatePost(post, parameters),
+  }));
   scored.sort((a, b) => b.score - a.score || a.index - b.index);
   return scored.map((entry) => entry.index);
 }
@@ -1799,7 +1815,21 @@ export async function runSearch(
     const { allowed: allowedSourcePosts, suppressed: suppressedSourcePosts } =
       partitionSuppressedPosts(freshSourcePosts, learningProfile?.preferences);
     const skippedSuppressedCount = suppressedSourcePosts.length;
-    const sourcePosts = allowedSourcePosts.slice(0, input.limit);
+    const sourcePosts =
+      parameters.plan && parameters.schedule === true
+      ? sortByPublishedAtDesc(
+          allowedSourcePosts
+            .map((post, index) => ({
+              post,
+              index,
+              score: scoreCandidatePost(post, parameters),
+            }))
+            .sort((a, b) => b.score - a.score || a.index - b.index)
+            .slice(0, input.limit)
+            .map((entry) => entry.post),
+          (post) => post.publishedAt,
+        )
+      : allowedSourcePosts.slice(0, input.limit);
     let nextCursor: string | null;
     let hasMore: boolean;
     if (combinedCursorContext) {
