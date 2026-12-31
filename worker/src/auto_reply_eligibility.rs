@@ -193,7 +193,7 @@ async fn evaluate_lead_auto_reply_eligibility(
 
     let auto_send_ok = schedule.as_ref().map(|s| s.auto_reply).unwrap_or(false);
     let auto_send_detail = match schedule.as_ref() {
-        None => "Set up hourly automation in Settings first.".to_string(),
+        None => "Set up scheduled automation in Settings first.".to_string(),
         Some(schedule) if schedule.auto_reply => {
             "Auto-send is turned on in the saved schedule.".to_string()
         }
@@ -303,14 +303,14 @@ async fn evaluate_lead_auto_reply_eligibility(
         ),
         check(
             "reply_budget",
-            "Auto-reply budget remains this hour",
+            "Auto-reply budget remains for this run",
             budget_ok,
             match (schedule.as_ref(), max_replies_per_run) {
                 (Some(_), Some(max)) => match remaining_replies {
                     Some(remaining) => format!(
-                        "{remaining} of {max} auto-replies remain in this hour's budget (maxRepliesPerRun)."
+                        "{remaining} of {max} auto-replies remain in this run's budget (maxRepliesPerRun)."
                     ),
-                    None => "Could not read this hour's auto-reply usage.".to_string(),
+                    None => "Could not read this run's auto-reply usage.".to_string(),
                 },
                 _ => "Save an automation schedule to set maxRepliesPerRun.".to_string(),
             },
@@ -370,7 +370,7 @@ pub async fn get_lead_auto_reply_eligibility(
 }
 
 /// Manual retry from the lead page. Uses the exact same eligibility gates as
-/// hourly auto-send and the same atomic per-post claim + durable reply job, so
+/// scheduled auto-send and the same atomic per-post claim + durable reply job, so
 /// overlapping workers can still never duplicate a reply.
 pub async fn retry_automated_reply_for_lead(
     env: &Env,

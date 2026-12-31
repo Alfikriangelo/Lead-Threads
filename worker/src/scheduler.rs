@@ -52,6 +52,8 @@ const MIN_ANALYSIS_ITEM_BUDGET_MS: f64 = 10_000.0;
 /// Discovery leaves at least one analysis slot before the next background handoff.
 const SEARCH_ANALYSIS_RESERVE_MS: f64 = MIN_ANALYSIS_ITEM_BUDGET_MS;
 const RECENT_SCHEDULED_HISTORY_LIMIT: i64 = 100;
+/// Scheduled automation cadence, matching the Supabase pg_cron sweep.
+const AUTOMATION_INTERVAL_MS: f64 = 20.0 * 60_000.0;
 /// Cron invocations process bounded slices inside their wall-clock budget and
 /// leave any remainder for the next minute tick (pending result rows / active
 /// histories / automation jobs). The item cap keeps a single Vercel Rust
@@ -60,7 +62,7 @@ const RECENT_SCHEDULED_HISTORY_LIMIT: i64 = 100;
 const CRON_MAX_SCHEDULES_PER_RUN: usize = 1;
 const CRON_ANALYSIS_ITEMS_PER_RUN: i64 = 10;
 /// Reserve most of each queue tick for active scheduled histories so abandoned
-/// manual searches cannot starve hourly automation.
+/// manual searches cannot starve scheduled automation.
 const CRON_MANUAL_SWEEP_ITEMS_PER_RUN: i64 = 4;
 const CRON_MAX_REPLIES_PER_INVOCATION: i64 = 1;
 
@@ -870,7 +872,7 @@ async fn run_one_schedule_inner(
     .min(analysis_deadline_ms - SEARCH_ANALYSIS_RESERVE_MS);
     if now_ms() < deadline_ms - MIN_SEARCH_START_BUDGET_MS && now_ms() < search_deadline_ms {
         let search_start = now_ms();
-        let rotation_seed = (search_start / 3_600_000.0).floor() as i64;
+        let rotation_seed = (search_start / AUTOMATION_INTERVAL_MS).floor() as i64;
         let search_deadline_at = now_ms() + (search_deadline_ms - search_start).max(0.0);
         let input =
             build_schedule_search_input(env, schedule, search_start, &effective_community_ids)?;
@@ -894,7 +896,7 @@ async fn run_one_schedule_inner(
     let mut reply_blocked_reasons: Vec<String> = Vec::new();
     let mut lead_result_new_leads = 0i64;
     if background_cron {
-        // Hourly cron only runs discovery; the per-minute queue drains pending
+        // Scheduled cron only runs discovery; the per-minute queue drains pending
         // analyses and sends replies so this invocation stays inside free limits.
         if queued_new_history_id.is_some() || had_active_history {
             progress.analysis_pending = true;
@@ -1069,7 +1071,7 @@ async fn run_one_schedule_inner(
     } else if let Some(error_message) = &error_message {
         format!("Automation run finished with notes: {error_message}")
     } else {
-        "Hourly automation run completed.".to_string()
+        "Scheduled automation run completed.".to_string()
     };
     let mut metadata = Map::new();
     metadata.insert("trigger".into(), json!(trigger));
@@ -1137,19 +1139,19 @@ async fn run_one_schedule(
     } else {
         schedule.updated_at.clone()
     };
-    let hour_bucket = (started_at / 3_600_000.0).floor() as i64;
-    // Hourly schedules are locked to one discovery job per UTC hour so
-    // overlapping pg_cron/HTTP cron triggers cannot both execute the same
-    // hourly run. Manual runs keep their schedule revision in
-    // the key so an owner can still trigger a fresh run after editing.
+    let interval_bucket = (started_at / AUTOMATION_INTERVAL_MS).floor() as i64;
+    // Scheduled automation is locked to one discovery job per 20-minute
+    // interval so overlapping pg_cron/HTTP cron triggers cannot both execute
+    // the same run. Manual runs keep their schedule revision in the key so an
+    // owner can still trigger a fresh run after editing.
     let dedupe_key = if trigger == "hourly" {
-        format!("discovery:{user_id}:{hour_bucket}")
+        format!("discovery:{user_id}:{interval_bucket}")
     } else {
-        format!("discovery:{user_id}:{updated_at}:{hour_bucket}")
+        format!("discovery:{user_id}:{updated_at}:{interval_bucket}")
     };
     let payload = json!({ "trigger": trigger });
     let mut discovery_job_id: Option<String> = None;
-    let mut already_ran_this_hour = false;
+    let mut already_ran_this_interval = false;
     match db::enqueue_automation_job(
         db,
         db::EnqueueAutomationJobInput {
@@ -1178,13 +1180,13 @@ async fn run_one_schedule(
                 .await
                 {
                     Ok(Some(claimed)) => discovery_job_id = Some(claimed.id),
-                    Ok(None) if trigger == "hourly" => already_ran_this_hour = true,
+                    Ok(None) if trigger == "hourly" => already_ran_this_interval = true,
                     _ => {}
                 }
             } else if trigger == "hourly" {
                 // A completed or dead-lettered discovery job already exists
-                // for this hour, so this is a duplicate trigger.
-                already_ran_this_hour = true;
+                // for this 20-minute interval, so this is a duplicate trigger.
+                already_ran_this_interval = true;
             }
         }
         Err(_) => {
@@ -1192,7 +1194,7 @@ async fn run_one_schedule(
             // schedule from running.
         }
     }
-    if already_ran_this_hour {
+    if already_ran_this_interval {
         return ScheduleRunResult {
             user_id,
             status: "skipped".to_string(),
@@ -1321,7 +1323,7 @@ pub async fn run_scheduled_searches(env: &Env) -> ApiResult<ScheduledSearchSumma
         let remaining_ms = sweep_deadline_ms - now_ms();
         if remaining_ms < 1_000.0 {
             // Leave the remaining schedule untouched (including updated_at)
-            // so it stays at the front of the next hourly cron tick.
+            // so it stays at the front of the next scheduled cron tick.
             break;
         }
         results.push(
@@ -1495,7 +1497,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
 
     let mut remaining_analysis_items = CRON_ANALYSIS_ITEMS_PER_RUN;
     // Recover abandoned manual searches first, but cap this pass so enabled
-    // hourly schedules always keep their analysis/reply budget.
+    // scheduled schedules always keep their analysis/reply budget.
     let manual_sweep_deadline_ms = (started_at + GLOBAL_ANALYSIS_SWEEP_BUDGET_MS)
         .min(analysis_deadline_ms);
     let mut manual_analysis_items =

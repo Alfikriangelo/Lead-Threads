@@ -92,8 +92,8 @@ export default function LeadAutoReplyPanel({
 
       {!eligibility.scheduleEnabled && eligibility.scheduleConfigured ? (
         <p className="mt-2 text-xs leading-relaxed text-muted">
-          Hourly automation is paused; manual retry is still allowed when every
-          rule below passes.
+          Scheduled automation is paused; manual retry is still allowed when
+          every rule below passes.
         </p>
       ) : null}
 

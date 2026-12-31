@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 /**
  * Manual learning entry point: immediately rebuilds the signed-in user's
  * learned preference profile from their latest feedback instead of waiting
- * for the hourly cron sweep. The feedback fingerprint still gates writes.
+ * for the scheduled cron sweep. The feedback fingerprint still gates writes.
  */
 export async function POST() {
   try {

@@ -265,10 +265,9 @@ describe("automation monitoring UI contract", () => {
     assert.match(src, /view\.analysisProgressText/);
     assert.match(src, /view\.analysisEtaText/);
 
-    // Next run aligns with the pg_cron minute-7 schedule.
-    assert.match(src, /const HOURLY_SCHEDULE_UTC_MINUTE = 7/);
-    assert.match(src, /next\.setUTCMinutes\(HOURLY_SCHEDULE_UTC_MINUTE\)/);
-    assert.match(src, /Every hour at :07 UTC/);
+    // Next run aligns with the pg_cron every-20-minutes schedule (:07, :27, :47 UTC).
+    assert.match(src, /AUTOMATION_SCHEDULE_UTC_MINUTES/);
+    assert.match(src, /Every 20 minutes at :07, :27, :47 UTC/);
     assert.match(src, /const upcomingRun = nextScheduledRun\(now\)/);
 
     // Durable jobs with retry for dead-lettered or stuck analysis/discovery work

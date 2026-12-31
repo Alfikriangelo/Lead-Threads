@@ -1,9 +1,9 @@
-name: Hourly Automation (Rust engine)
+name: Scheduled Automation (Rust engine)
 
 on:
   # Manual fallback for the shared Rust engine batch: feedback learning,
   # scheduled searches, and the queued analysis/reply drain. Production runs
-  # these hourly/per-minute through Supabase pg_cron + pg_net against the
+  # these every 20 minutes (and per minute for the queue) through Supabase pg_cron + pg_net against the
   # Vercel Rust routes because GitHub Actions schedules were not reliable.
   workflow_dispatch:
     inputs:

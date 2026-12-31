@@ -41,7 +41,7 @@ pub async fn handle_request(req: Request, env: Env) -> Result<Response> {
     api::handle(req, env).await
 }
 
-/// Hourly learning profile refresh.
+/// Scheduled learning profile refresh (every 20 minutes).
 pub async fn run_learning(env: &Env) -> Result<Value> {
     let db = env
         .db()
@@ -51,7 +51,7 @@ pub async fn run_learning(env: &Env) -> Result<Value> {
         .map_err(|error| Error::new(error.message))
 }
 
-/// Hourly scheduled search automation.
+/// Scheduled search automation (every 20 minutes).
 pub async fn run_scheduled_searches(env: &Env) -> Result<Value> {
     let summary = scheduler::run_scheduled_searches(env)
         .await

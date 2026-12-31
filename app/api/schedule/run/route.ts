@@ -12,7 +12,7 @@ import { getStore } from "@/lib/store";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-/** Runs the signed-in user's saved hourly automation once, immediately. */
+/** Runs the signed-in user's saved scheduled automation once, immediately. */
 export async function POST() {
   try {
     const user = await getSessionUser();
@@ -23,7 +23,7 @@ export async function POST() {
     if (!schedule) {
       return jsonError(
         "SCHEDULE_NOT_CONFIGURED",
-        "Set up hourly automation in Settings first.",
+        "Set up scheduled automation in Settings first.",
         404,
       );
     }

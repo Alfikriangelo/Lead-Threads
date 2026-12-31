@@ -222,7 +222,7 @@ async fn data_sources_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Re
             "state": if ck_base_available { "available" } else { "disabled" },
             "available": ck_base_available,
             "message": if ck_base_available {
-                "Public Threads search is enabled. Save your Threads session cookie below to add home-feed and Threads Communities posts to the same searches and hourly automation."
+                "Public Threads search is enabled. Save your Threads session cookie below to add home-feed and Threads Communities posts to the same searches and scheduled automation."
             } else {
                 "Live public Threads search is unavailable right now. Save your Threads session cookie below to include home-feed and Threads Communities posts in searches."
             },

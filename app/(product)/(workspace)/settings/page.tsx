@@ -175,11 +175,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const threadsExpired = connection?.connectionStatus === "expired";
   const autoReplyAvailable = threadsConfigured && threadsConnected;
   const autoReplyUnavailableReason = !threadsConfigured
-    ? "Auto-send is currently unavailable. The hourly search still runs and saves leads, but replies stay unsent."
+    ? "Auto-send is currently unavailable. The scheduled search still runs and saves leads, but replies stay unsent."
     : threadsExpired
       ? "Your Threads connection is expired. Reconnect Threads above to enable auto-send."
       : !threadsConnected
-        ? "Connect your Threads account above to enable auto-send. Until then, the hourly search still runs and saves leads."
+        ? "Connect your Threads account above to enable auto-send. Until then, the scheduled search still runs and saves leads."
         : null;
 
   const threadsKey =
@@ -353,7 +353,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="settings-schedule-title" className={sectionTitleClass}>
-                Hourly automation
+                20-minute automation
               </h2>
               <span
                 className={
@@ -364,7 +364,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               </span>
             </div>
             <p className="mt-1 text-xs text-muted">
-              Runs your saved search every hour and saves matching leads.
+              Runs your saved search every 20 minutes and saves matching leads.
             </p>
             <SettingsScheduleForm
               initial={initialSchedule}

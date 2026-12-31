@@ -41,7 +41,7 @@ export default function RunScheduleButton() {
     setMessage(
       `Run finished: ${result.fetchedCount} fetched, ${result.leadsSavedCount} leads saved, ${result.repliedCount} auto-sent.${
         result.analysisPending
-          ? " Some analyses will continue on the next hour."
+          ? " Some analyses will continue on the next scheduled run."
           : ""
       }`,
     );

@@ -2034,7 +2034,7 @@ export function matchesSearchItemCriteria(
   if (wantsBuyers && detectNonBuyerGuard(item.post.content)) {
     // Safety net for stored analyses produced before non-buyer guards existed:
     // provider ads, informational posts, and discussions must never satisfy a
-    // buyer-lead goal or be auto-contacted by the hourly scheduler.
+    // buyer-lead goal or be auto-contacted by the scheduled scheduler.
     return false;
   }
   if (criteria.intents.length > 0) {

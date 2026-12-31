@@ -13,7 +13,7 @@ async function handle(request: Request) {
   return jsonSuccess(summary);
 }
 
-/** Hourly automation entry point: search, analyze, and optionally reply. */
+/** Scheduled automation entry point (every 20 minutes): search, analyze, and optionally reply. */
 export async function GET(request: Request) {
   try {
     return await handle(request);

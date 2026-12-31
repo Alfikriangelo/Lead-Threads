@@ -83,7 +83,7 @@ async function combinedLiveThreadsStatus(
     return {
       ...base,
       message:
-        "Public Threads search is enabled. Save your Threads session cookie below to add home-feed and Threads Communities posts to the same searches and hourly automation.",
+        "Public Threads search is enabled. Save your Threads session cookie below to add home-feed and Threads Communities posts to the same searches and scheduled automation.",
     };
   }
   if (!base.available) {

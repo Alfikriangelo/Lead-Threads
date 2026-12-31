@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AuthorizedDataConnector } from "@/lib/connectors";
 import {
   AUTO_REPLY_MIN_SCORE,
+  AUTOMATION_INTERVAL_MS,
   defaultThreadsCommunityIds,
   isThreadsReplyTarget,
   type SearchHistoryRecord,
@@ -99,7 +100,7 @@ export type RunScheduleOptions = {
   communityConnector?: AuthorizedDataConnector;
   now?: () => Date;
   budgetMs?: number;
-  /** Whether the execution came from the hourly sweep or a manual run. */
+  /** Whether the execution came from the scheduled sweep or a manual run. */
   trigger?: SearchScheduleRunTrigger;
 };
 
@@ -195,7 +196,7 @@ async function saveScheduleRun(
       errorMessage: input.errorMessage,
     });
   } catch {
-    // Run history must never break the hourly sweep or auto-send state.
+    // Run history must never break the scheduled sweep or auto-send state.
   }
 }
 
@@ -356,7 +357,7 @@ function buildScheduleSearchInput(
   communityIds: readonly ThreadsCommunityId[] = schedule.communityIds ?? [],
 ) {
   const limits = getSearchLimits();
-  // Hourly automation should find current buying signals, not years-old posts
+  // Scheduled automation should find current buying signals, not years-old posts
   // that accumulate stale matches. Use the same inclusive WIB 7-day window as
   // the search form's "1 week" preset.
   const freshnessWindow = getQuickSearchDateRange("1w", now);
@@ -653,7 +654,7 @@ async function runOneSchedule(
     const queued = await ctx.store.enqueueAutomationJob({
       userId,
       type: "discovery",
-      dedupeKey: `discovery:${userId}:${scheduleForRun.updatedAt || "default"}:${Math.floor(startedAt.getTime() / 3_600_000)}`,
+      dedupeKey: `discovery:${userId}:${scheduleForRun.updatedAt || "default"}:${Math.floor(startedAt.getTime() / AUTOMATION_INTERVAL_MS)}`,
       maxAttempts: 3,
       availableAt: startedAt.toISOString(),
       payload: { trigger: ctx.trigger },
@@ -730,7 +731,7 @@ async function runOneSchedule(
       ctx.now().getTime() < searchDeadlineMs
     ) {
       const searchStart = ctx.now();
-      const rotationSeed = Math.floor(searchStart.getTime() / 3_600_000);
+      const rotationSeed = Math.floor(searchStart.getTime() / AUTOMATION_INTERVAL_MS);
       // runSearch and connectors compare deadlines against the real clock, so
       // translate the scheduler's remaining budget onto Date.now(). Reserve
       // time after discovery for saving leads and sending pending replies.
@@ -891,7 +892,7 @@ async function runOneSchedule(
           }).`
         : errorMessage
           ? `Automation run finished with notes: ${errorMessage}`
-          : "Hourly automation run completed.",
+          : "Scheduled automation run completed.",
       metadata: {
         trigger: ctx.trigger,
         status,
@@ -1001,8 +1002,8 @@ export async function runSearchSchedule(
 }
 
 /**
- * Hourly automation sweep: each enabled schedule runs its goal/keywords
- * search, analyzes fresh posts, saves relevant leads, and optionally sends
+ * Scheduled automation sweep: each enabled schedule runs its goal/keywords
+ * search every 20 minutes, analyzes fresh posts, saves relevant leads, and optionally sends
  * reply drafts to eligible live Threads posts scoring 75 or higher using the
  * connected account.
  */
@@ -1031,7 +1032,7 @@ export async function runScheduledSearches(
     const remainingMs = sweepDeadlineMs - ctx.now().getTime();
     if (remainingMs < 1_000) {
       const message =
-        "Skipped because the hourly automation time budget was reached. This schedule will retry on the next hourly run.";
+        "Skipped because the automation time budget was reached. This schedule will retry on the next scheduled run.";
       const startedAt = ctx.now();
       try {
         await store.updateSearchScheduleRun(schedule.userId, {
@@ -1117,11 +1118,11 @@ export async function runScheduledSearches(
 
 /**
  * Frequent queue worker (wired every minute through pg_cron) that drains
- * pending scheduled analyses between hourly sweeps. It uses the same
- * lease-protected batch path as the hourly sweep, so qualifying leads are
+ * pending scheduled analyses between scheduled sweeps. It uses the same
+ * lease-protected batch path as the scheduled sweep, so qualifying leads are
  * auto-replied the moment their classification completes instead of waiting
- * for the next hour. The hourly sweep still starts new searches and records
- * run history; this worker only finishes already-queued analyses.
+ * for the next scheduled run. The schedule sweep still starts new searches and
+ * records run history; this worker only finishes already-queued analyses.
  */
 export async function runScheduledAnalysisQueue(
   options: RunScheduledQueueOptions = {},

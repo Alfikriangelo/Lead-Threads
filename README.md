@@ -48,7 +48,7 @@ hardening, and the fail-closed third-party connector adapter).
   Indonesian and English phrasings even when the goal is written in one
   language, so Indonesian posts are not drowned out by English-only queries.
   Plans now produce up to 20 query variations (default `SEARCH_MAX_KEYWORDS`
-  is 20), with a larger query pool in the rules planner so hourly runs can
+  is 20), with a larger query pool in the rules planner so scheduled runs can
   rotate through fresh phrasings. An optional post language filter limits
   results to Indonesian, English, or all languages; when Indonesian or English
   is selected, the planner returns queries in that language. Natural buyer and
@@ -104,10 +104,10 @@ hardening, and the fail-closed third-party connector adapter).
   Threads reply limit. Drafts are not sent automatically by default. When the
   optional Meta Threads API integration is enabled and a Threads account is
   connected with `threads_content_publish`, you can explicitly confirm Send to
-  publish a reply from that account, or turn on auto-send in the hourly
-  scheduler.
+  publish a reply from that account, or turn on auto-send in the scheduled
+  automation.
 - **Feedback learning.** Relevant and Not relevant feedback updates the
-  user's learned preference profile on the hourly schedule, gated by a
+  user's learned preference profile on the 20-minute schedule, gated by a
   feedback fingerprint. Settings shows the active profile counts and last
   trained time, and Retrain now rebuilds the profile immediately so new
   searches and analyses use fresh feedback without waiting for the schedule.
@@ -117,15 +117,15 @@ hardening, and the fail-closed third-party connector adapter).
 - **Dashboard.** Lead stats, distributions by status, priority, and category,
   recent leads, recent searches linked to Search History, quick search, and
   live data-source statuses.
-- **Hourly automation.** Configure a per-user hourly search in Settings with a
-  goal and/or keywords, source, post language, result limit, and optional
-  auto-send of replies to matching leads. The same saved goal sentence is used
-  for every hourly search, and auto-send only targets posts found by scheduled
-  searches for that current goal (or keyword set when no goal is set), so
-  changing the goal never sends to older-goal posts. Each hourly scheduled run
-  rotates the planner query choices deterministically using the current hour as
-  a seed, so repeated runs explore fresh phrasings while still using the same
-  saved goal sentence. Scheduled goal searches keep strict plan filtering so
+- **Scheduled automation.** Configure a per-user search in Settings that runs
+  every 20 minutes, with a goal and/or keywords, source, post language, result
+  limit, and optional auto-send of replies to matching leads. The same saved
+  goal sentence is used for every scheduled search, and auto-send only targets
+  posts found by scheduled searches for that current goal (or keyword set when
+  no goal is set), so changing the goal never sends to older-goal posts. Each
+  scheduled run rotates the planner query choices deterministically using the
+  current 20-minute interval as a seed, so repeated runs explore fresh
+  phrasings while still using the same saved goal sentence. Scheduled goal searches keep strict plan filtering so
   auto-send only sees matching posts. Relevant analyzed posts are
   saved as leads automatically, and auto-send publishes from the connected
   Threads account to their post owners only for eligible live posts whose lead
@@ -138,7 +138,7 @@ hardening, and the fail-closed third-party connector adapter).
   fetched posts, saved leads, auto-sent replies, notes, and links to the
   matching search results.
 - **Settings.** Profile, data sources with live connector statuses and
-  disconnect controls, hourly automation, AI provider status, feedback
+  disconnect controls, scheduled automation, AI provider status, feedback
   learning with a Retrain now button, privacy links, self-service workspace
   data deletion, and account deletion instructions.
 - **Consistent API envelopes.** Success responses use
@@ -165,11 +165,11 @@ Product pages (all require a signed-in session except auth pages):
 | `/dashboard` | Overview, stats, distributions, recent activity, source statuses, quick search |
 | `/search` | Goal search, optional topic keywords, source queries, filters, results, recent search history, manual import |
 | `/history` | Full search history with pagination and per-entry delete |
-| `/automation` | Hourly automation status, latest run, Run now, auto-sent post insights (hourly vs manual-run filter, post/reply details, lead links), and paginated run history with timestamps and links to matching search results |
+| `/automation` | Scheduled automation status, latest run, Run now, auto-sent post insights (scheduled vs manual-run filter, post/reply details, lead links), and paginated run history with timestamps and links to matching search results |
 | `/leads` | Switchable Threads leads and Local business leads views; Threads leads include filters, source filter, and pagination, while Local business leads shows contacted local leads |
 | `/leads/[id]` | Lead detail: post, AI analysis, requirements, re-analysis, notes, status, reply drafts |
 | `/local-leads` | Google Maps local business discovery, website and contact-status filters, saved lead details with contacted/uncontacted toggle, and Leaflet map |
-| `/settings` | Profile, data sources, hourly automation, AI status, privacy and deletion, session |
+| `/settings` | Profile, data sources, 20-minute automation, AI status, privacy and deletion, session |
 
 API routes (all JSON routes use the response envelope above):
 
@@ -188,8 +188,8 @@ API routes (all JSON routes use the response envelope above):
 - `POST /api/learning/retrain` (signed-in user rebuilds their learned feedback profile immediately)
 - `POST /api/import`
 - `PATCH /api/profile`
-- `GET/PUT /api/schedule` (per-user hourly automation configuration)
-- `POST /api/schedule/run` (signed-in user runs their saved hourly schedule once immediately)
+- `GET/PUT /api/schedule` (per-user scheduled automation configuration)
+- `POST /api/schedule/run` (signed-in user runs their saved schedule once immediately)
 - `GET/POST /api/cron/learn`, `GET/POST /api/cron/schedule`, `GET/POST /api/cron/process` (cron-secret protected)
 - `DELETE /api/workspace/data`
 - `GET /api/data-sources`, `POST /api/data-sources/[source]/disconnect`
@@ -355,6 +355,8 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261230000002_engine_schema.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261231000001_twenty_minute_automation.sql
    ```
 
    The `20261230000002_engine_schema.sql` migration creates the dedicated
@@ -391,12 +393,12 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    again in later searches for the same user. The eighth migration adds
    `lead_analysis.feedback_updated_at` and the `user_learning_profiles` table
    with RLS. The ninth migration adds `search_schedules` for the per-user
-   hourly automation configuration and last-run summary, with RLS and an
+   scheduled automation configuration and last-run summary, with RLS and an
    `updated_at` trigger. The tenth migration adds `search_schedule_runs` for
    the Automation page history, with RLS, a user/start-time index, and a
    nullable link to `search_history` that is cleared when a history entry is
    deleted. The eleventh migration installs `pg_cron` + `pg_net` and schedules
-   the hourly learn/schedule HTTP jobs using the `lead_threads_cron_secret`
+   the learn/schedule HTTP jobs using the `lead_threads_cron_secret`
    Vault entry. The twelfth migration adds `reply_suggestions.send_source`
    (`manual`, `hourly_automation`, or `manual_automation`) plus an index for
    the Automation page's auto-sent post insights. Existing sent replies keep
@@ -415,7 +417,7 @@ final production origin before `npm run build`. Trailing slashes are stripped.
    Preserve all migrations; do not replace them. Existing deployments
    must apply the third through nineteenth migrations before using search
    history details, per-post analysis states, goal filtering, reply send
-   tracking, cross-search result deduplication, feedback learning, hourly
+   tracking, cross-search result deduplication, feedback learning, scheduled
    automation, Automation run history, auto-sent post insights, and Local
    Leads.
 3. In Supabase Auth settings, set the Site URL to your app origin and add
@@ -432,19 +434,22 @@ running live smoke tests; the runtime expects those columns.
 
 ### Shared Rust engine deployment
 
-One Rust search engine serves both manual/API traffic and hourly automation:
+One Rust search engine serves both manual/API traffic and scheduled automation:
 
 - **Manual/API:** `api/engine.rs` is a Vercel Rust Function (`lead-threads-engine`
   package at the repository root). Set `RUST_ENGINE_ENABLED=true` on Vercel;
   the Next.js app rewrites `/api/*` to `/api/engine` and the store calls it on
   the same origin using `SUPABASE_DB_URL` against the `engine` schema. Keep
   `SUPABASE_URL` and `SUPABASE_ANON_KEY` in the Vercel environment as well.
-- **Hourly automation:** Supabase `pg_cron` + `pg_net` calls the Vercel Rust
-  routes `/api/cron/learn` (minute 6), `/api/cron/schedule` (minute 7), and
-  `/api/cron/process` (every minute), so scheduled searches, queued analysis
-  drain, and auto-replies run through the same Rust engine on Vercel. Store
-  `CRON_SECRET` in Supabase Vault as `lead_threads_cron_secret` and apply
-  `supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql`.
+- **Scheduled automation:** Supabase `pg_cron` + `pg_net` calls the Vercel Rust
+  routes `/api/cron/learn` (minutes 6, 26, 46), `/api/cron/schedule` (minutes 7,
+  27, 47), and `/api/cron/process` (every minute), so scheduled searches, queued
+  analysis drain, and auto-replies run through the same Rust engine on Vercel
+  every 20 minutes. Store `CRON_SECRET` in Supabase Vault as
+  `lead_threads_cron_secret` and apply
+  `supabase/migrations/20261231000001_twenty_minute_automation.sql` (which
+  supersedes the hourly schedule from
+  `20261230000003_reinstate_pg_cron_engine_triggers.sql`).
   `.github/workflows/learn.yml` remains as a manual `workflow_dispatch`
   fallback that builds the Rust batch binary (`cargo build --release
   -p lead-threads-batch --bin batch`) and runs `batch check` followed by
@@ -521,7 +526,7 @@ probability:
 - Opportunity 15%
 
 Scores of 75 or more are High priority, 50 to 74 are Medium, and below 50 is
-Low. Hourly auto-send only replies to High priority leads (score 75 or more,
+Low. Scheduled auto-send only replies to High priority leads (score 75 or more,
 `AUTO_REPLY_MIN_SCORE`); lower-scoring relevant leads are still saved for
 manual review. The formula lives in `lib/domain.ts` (`LEAD_SCORE_WEIGHTS`,
 `PRIORITY_THRESHOLDS`, `AUTO_REPLY_MIN_SCORE`, `computeLeadScore`) and is
@@ -556,8 +561,9 @@ set.
   apps, commerce, design, and hiring. The AI planner schema accepts up to 20
   queries and 24 include keywords, and the rules planner keeps 20-entry
   Indonesian and English candidate pools for common buyer, hiring, offering,
-  and discussion goals so hourly rotation has fresh phrasings. Scheduled runs pass a deterministic hourly
-  rotation seed so the planner varies its query choices; manual searches stay
+  and discussion goals so scheduled rotation has fresh phrasings. Scheduled runs
+  pass a deterministic 20-minute interval rotation seed so the planner varies
+  its query choices; manual searches stay
   deterministic.
   Groq is used when configured; invalid output, provider errors, or a missing
   key fall back to the deterministic rules planner. Both planners mix
@@ -654,8 +660,9 @@ set.
 
 Users can mark analyses as `relevant` or `irrelevant` through
 `POST /api/analysis/[id]/feedback`. A scheduled learning job
-(`POST /api/cron/learn`) is triggered hourly by Supabase `pg_cron` + `pg_net`
-(`supabase/migrations/20261225000003_hourly_pg_cron.sql`) and rebuilds a
+(`POST /api/cron/learn`) is triggered every 20 minutes by Supabase `pg_cron` +
+`pg_net` (`supabase/migrations/20261231000001_twenty_minute_automation.sql`)
+and rebuilds a
 per-user learned preference profile (`lib/learning.ts`) from all labelled
 feedback:
 
@@ -679,27 +686,31 @@ the run is skipped. Supabase mode requires `SUPABASE_SECRET_KEY` (service role)
 for the cron endpoints and `CRON_SECRET` to authorize scheduled cron calls
 (sent as `Authorization: Bearer <CRON_SECRET>`). Vercel Hobby only permits
 daily cron and GitHub Actions scheduled workflows were not firing reliably for
-this repository, so the hourly cadence runs from Postgres via `pg_cron` and
-`pg_net`: `hourly-automation-learn` at minute 6 and
-`hourly-automation-schedule` at minute 7 each hour. Store the bearer token in
-Supabase Vault under the name `lead_threads_cron_secret` before applying
-`supabase/migrations/20261225000003_hourly_pg_cron.sql`. The GitHub Actions
+this repository, so the 20-minute cadence runs from Postgres via `pg_cron` and
+`pg_net`: `hourly-automation-learn` at minutes 6, 26, and 46 and
+`hourly-automation-schedule` at minutes 7, 27, and 47. The job names keep the
+historical `hourly-automation-*` prefix for compatibility. Store the bearer
+token in Supabase Vault under the name `lead_threads_cron_secret` before
+applying
+`supabase/migrations/20261231000001_twenty_minute_automation.sql`. The GitHub Actions
 workflow `.github/workflows/learn.yml` remains available for manual
 `workflow_dispatch` runs only. See
 `supabase/migrations/20261224000006_feedback_learning.sql` for the
 `feedback_updated_at` column and `user_learning_profiles` table with RLS.
 
-### Hourly automation scheduler
+### Scheduled automation (every 20 minutes)
 
 With the shared Rust engine deployment, Supabase `pg_cron` + `pg_net` calls
 the Vercel Rust routes `/api/cron/learn`, `/api/cron/schedule`, and
 `/api/cron/process` on the same schedules as before. The earlier
 `supabase/migrations/20261230000001_unschedule_pg_cron_worker_triggers.sql`
 migration is kept for history; `supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql`
-restores the jobs idempotently. `.github/workflows/learn.yml` (`batch hourly`)
+restored the jobs, and
+`supabase/migrations/20261231000001_twenty_minute_automation.sql` reschedules
+them to run every 20 minutes idempotently. `.github/workflows/learn.yml` (`batch hourly`)
 remains available for manual `workflow_dispatch` runs only.
 
-Each user can configure one hourly schedule from Settings or
+Each user can configure one scheduled search from Settings or
 `GET/PUT /api/schedule`: enabled toggle, natural-language goal and/or keywords,
 source (`demo`, `threads`, or `ckelepel_threads`), post language, result limit
 (up to `SEARCH_MAX_RESULTS`, default 200), auto-send toggle, and maximum
@@ -707,14 +718,14 @@ auto-sent replies per run (1 to 20, default 3). Settings are stored in
 `search_schedules` (`supabase/migrations/20261225000001_search_schedules.sql`).
 When no goal or keyword is set, validation rejects the schedule.
 
-The hourly job (`POST /api/cron/schedule`, authorized with `CRON_SECRET`)
+The scheduled job (`POST /api/cron/schedule`, authorized with `CRON_SECRET`)
 iterates enabled schedules:
 
 - **Search and analyze.** It runs the schedule's saved goal/keywords search
   with the same goal planner, candidate pool, seen-post deduplication, and
   learned suppression as manual searches, marks the search history with
   `parameters.schedule = true`, then drains the queued analysis in bounded
-  batches. If the previous scheduled analysis is still queued, the next hourly
+  batches. If the previous scheduled analysis is still queued, the next 20-minute
   run drains it before starting a new search. The whole sweep stays inside a
   48-second budget (under the route's 60-second limit), and every AI, search,
   and reply call receives that deadline so it fails fast instead of waiting
@@ -723,7 +734,7 @@ iterates enabled schedules:
   in the same run when they qualify. Work left over is released back to
   pending, recorded as `partial`, and drained by the frequent queue worker
   (`POST /api/cron/process`, every minute) so it does not wait for the next
-  hourly sweep; once that worker finishes, the run resolves to finished in the
+  scheduled sweep; once that worker finishes, the run resolves to finished in the
   UI and logs a completion event. Only schedules skipped after the sweep
   budget is spent are recorded as `failed`.
 - **Save relevant leads.** Every analyzed relevant post in scheduled search
@@ -735,7 +746,7 @@ iterates enabled schedules:
   75 or higher (`AUTO_REPLY_MIN_SCORE`, aligned with the High priority
   threshold), up to `maxRepliesPerRun` per run. A qualifying lead is replied to
   immediately when its analysis batch finishes (including batches drained by
-  the every-minute queue worker) instead of waiting for the next hourly sweep.
+  the every-minute queue worker) instead of waiting for the next scheduled sweep.
   Lower-scoring relevant posts are still saved as leads but are left for manual
   review. Histories from an older goal are excluded, so changing the goal never
   sends replies to old-goal posts. It skips posts that already have a sent reply
@@ -761,11 +772,11 @@ iterates enabled schedules:
   paginated on `/automation` and removed by Delete workspace data.
 - **Manual run.** `POST /api/schedule/run` runs the signed-in user's saved
   schedule immediately with trigger `manual`. It uses the same search,
-  analysis, lead saving, and optional auto-send rules as the hourly sweep and
+  analysis, lead saving, and optional auto-send rules as the scheduled sweep and
   records its result in the same history.
 - **Auto-sent post insights.** Every published reply stores `send_source`
   (`manual`, `hourly_automation`, or `manual_automation`) in
-  `reply_suggestions`. The Automation page shows separate counts for hourly
+  `reply_suggestions`. The Automation page shows separate counts for scheduled
   and manual-run auto-sends plus a filterable, paginated list of those posts
   with post text, lead score/priority/status, sent reply text, sent timestamp,
   Threads reply ID, and links to the lead and original post. Replies sent by
@@ -773,16 +784,18 @@ iterates enabled schedules:
 
 Auto-send cannot be used with manual imports, and unreachable or legacy
 demo-sourced posts are skipped. If a run runs out of time while sending, the
-remaining eligible leads are retried on the next hourly run.
+remaining eligible leads are retried on the next scheduled run.
 
-Hourly and queue triggering runs in Supabase `pg_cron` + `pg_net` and reads the
+Scheduled and queue triggering runs in Supabase `pg_cron` + `pg_net` and reads the
 bearer token from Supabase Vault, so a missing secret or failed HTTP call is
 visible in `cron.job_run_details` and `net._http_response` instead of silently
-returning 401. `20261225000003_hourly_pg_cron.sql` schedules the hourly learn
-and sweep jobs; `20261226000002_queue_pg_cron.sql` schedules the queue worker
+returning 401. `20261225000003_hourly_pg_cron.sql` originally scheduled the
+learn and sweep jobs (now every 20 minutes via
+`20261231000001_twenty_minute_automation.sql`); `20261226000002_queue_pg_cron.sql` schedules the queue worker
 every minute; and `20261230000003_reinstate_pg_cron_engine_triggers.sql`
-restores those jobs for the Vercel Rust engine routes after an earlier
-migration moved them to GitHub Actions. The GitHub Actions workflow remains as
+restored those jobs for the Vercel Rust engine routes after an earlier
+migration moved them to GitHub Actions; `20261231000001_twenty_minute_automation.sql`
+changes the learn and schedule jobs to every 20 minutes. The GitHub Actions workflow remains as
 a manual `workflow_dispatch` fallback with a secret check and `curl
 --fail-with-body`.
 
@@ -844,7 +857,7 @@ stores `sent_at` and `remote_reply_id` on the draft. Sends are rate limited, req
 confirmation in the UI, and a draft that was already sent is rejected with
 `REPLY_ALREADY_SENT`. A `403` or Meta error code `10`/`200` is mapped to
 `SOURCE_NOT_AUTHORIZED` with a reconnect message. Manual sends always require
-explicit confirmation; the only automatic path is the opt-in hourly scheduler
+explicit confirmation; the only automatic path is the opt-in scheduled automation
 auto-send described above.
 
 ### Live Threads connector: ckelepel-threads
@@ -998,7 +1011,7 @@ limit and 600-candidate pool, strict-first/loose-fallback connector behavior,
 numeric cursor pagination, goal planning with query rotation and expanded
 bilingual synonyms, goal criteria matching, analysis prioritization, feedback
 learning including manual retraining,
-hourly scheduler search/lead/auto-send behavior, schedule validation and cron
+scheduled automation search/lead/auto-send behavior, schedule validation and cron
 authentication, Google Places local lead parsing/classification/filtering,
 local lead persistence and owner isolation, and API error-code mapping. Live
 Supabase, Groq, Threads, and Google Places smoke checks remain
@@ -1110,26 +1123,29 @@ environment-dependent and require credentials and the latest migrations.
   to the live project before sending replies, because the store reads and writes
   `reply_suggestions.sent_at` and `remote_reply_id`. The eighth migration
   `20261224000006_feedback_learning.sql` must be applied before scheduled
-  learning and the ninth `20261225000001_search_schedules.sql` before hourly
+  learning and the ninth `20261225000001_search_schedules.sql` before scheduled
   automation. The tenth migration
   `20261225000002_search_schedule_runs.sql` must be applied before the
   Automation page and run history are used, the eleventh
-  `20261225000003_hourly_pg_cron.sql` installs the hourly Postgres cron jobs
-  (after storing `CRON_SECRET` in Vault as `lead_threads_cron_secret`), and
+  `20261225000003_hourly_pg_cron.sql` installs the Postgres cron jobs
+  (after storing `CRON_SECRET` in Vault as `lead_threads_cron_secret`;
+  `20261231000001_twenty_minute_automation.sql` sets the learn and schedule
+  cadence to every 20 minutes), and
   the twelfth `20261225000004_reply_send_source.sql` must be applied before
-  sending replies so auto-sent post insights can classify hourly vs manual-run
+  sending replies so auto-sent post insights can classify scheduled vs manual-run
   sends.
 - Replies are never sent automatically unless the user enables auto-send in
-  the hourly scheduler. Manual Send needs the optional Meta Threads API
+  the scheduled automation. Manual Send needs the optional Meta Threads API
   enabled, a connected Threads account with `threads_content_publish`, and a
   live Threads post with a numeric ID. Demo and manual posts must be replied
-  to by hand. The hourly scheduler runs through Supabase `pg_cron` + `pg_net`
+  to by hand. The scheduled automation runs through Supabase `pg_cron` + `pg_net`
   (not Vercel cron) and needs `CRON_SECRET` stored in Supabase Vault as
   `lead_threads_cron_secret` with the same value as the production deployment,
   plus, in Supabase mode, `SUPABASE_SECRET_KEY`. The ninth migration
-  `20261225000001_search_schedules.sql` must be applied before using hourly
+  `20261225000001_search_schedules.sql` must be applied before using scheduled
   automation, the tenth `20261225000002_search_schedule_runs.sql` before
   opening the Automation page, the eleventh
-  `20261225000003_hourly_pg_cron.sql` to enable the hourly cron jobs, and the
+  `20261231000001_twenty_minute_automation.sql` to enable the 20-minute cron
+  jobs, and the
   twelfth `20261225000004_reply_send_source.sql` before sending replies so the
-  auto-sent post insights on the Automation page can classify hourly sends.
+  auto-sent post insights on the Automation page can classify scheduled sends.

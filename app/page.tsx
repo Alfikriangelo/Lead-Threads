@@ -53,8 +53,8 @@ const steps = [
   {
     label: "Reply or automate",
     title: "Reply or run on autopilot",
-    body: "Send replies yourself, or let hourly searches find new matches and auto-reply when you turn it on.",
-    meta: "Hourly schedule · score 75+ only when auto-send is on",
+    body: "Send replies yourself, or let scheduled searches find new matches every 20 minutes and auto-reply when you turn it on.",
+    meta: "20-minute schedule · score 75+ only when auto-send is on",
   },
 ] as const;
 

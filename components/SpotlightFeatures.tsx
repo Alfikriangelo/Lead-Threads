@@ -15,7 +15,7 @@ const FEATURES = [
   {
     icon: IconTarget,
     title: "One goal. Many smart searches.",
-    body: "Write what you want to find. The planner expands it into up to ten bilingual queries, rotates fresh phrasings hourly, and keeps only matching posts.",
+    body: "Write what you want to find. The planner expands it into up to ten bilingual queries, rotates fresh phrasings every 20 minutes, and keeps only matching posts.",
     meta: "Up to 10 query variations · English + Indonesian",
   },
   {
@@ -32,8 +32,8 @@ const FEATURES = [
   },
   {
     icon: IconClock,
-    title: "Your search runs every hour.",
-    body: "Set a goal and schedule. It runs hourly with fresh phrasings, saves new relevant leads, and auto-replies only to High priority posts scoring 75 or more, within your per-run limit.",
+    title: "Your search runs every 20 minutes.",
+    body: "Set a goal and schedule. It runs every 20 minutes with fresh phrasings, saves new relevant leads, and auto-replies only to High priority posts scoring 75 or more, within your per-run limit.",
     meta: "Score 75+ only · Manual approval or auto-send",
   },
   {

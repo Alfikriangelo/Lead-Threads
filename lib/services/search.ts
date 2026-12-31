@@ -1273,9 +1273,9 @@ export type RunSearchOptions = {
   homeFeedConnector?: AuthorizedDataConnector;
   /** Owner-only Threads Communities connector merged into live search. */
   communityConnector?: AuthorizedDataConnector;
-  /** Marks the search as created by the hourly automation schedule. */
+  /** Marks the search as created by the scheduled automation. */
   scheduled?: boolean;
-  /** Deterministic seed (e.g. current hour) for rotating planner queries. */
+  /** Deterministic seed (e.g. current 20-minute interval) for rotating planner queries. */
   rotationSeed?: number;
   /** Absolute epoch-ms deadline for planning and connector calls. */
   deadlineAt?: number;

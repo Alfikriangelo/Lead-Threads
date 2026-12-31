@@ -2081,7 +2081,7 @@ pub async fn plan_search(
     ];
     if let Some(seed) = rotation_seed {
         user_lines.push(format!(
-            "Rotation seed: {seed}. Vary which valid query phrasings and topic synonyms you emphasize so hourly searches explore fresh phrasings."
+            "Rotation seed: {seed}. Vary which valid query phrasings and topic synonyms you emphasize so scheduled searches explore fresh phrasings."
         ));
     }
     user_lines.push(

@@ -558,7 +558,7 @@ export interface DataStore {
     userId: string,
     patch: UpdateSearchScheduleRunInput,
   ): Promise<SearchSchedule | null>;
-  /** Enabled schedules across all users for the hourly cron sweep. */
+  /** Enabled schedules across all users for the scheduled cron sweep. */
   listEnabledSearchSchedules(): Promise<SearchSchedule[]>;
   createSearchScheduleRun(run: SearchScheduleRun): Promise<SearchScheduleRun>;
   updateSearchScheduleRunRecord(
@@ -577,7 +577,7 @@ export interface DataStore {
     userId: string,
     historyId: string,
   ): Promise<SearchHistoryAutomationOutcomeCounts>;
-  /** Posts whose reply was sent by hourly automation or a manual Run now. */
+  /** Posts whose reply was sent by scheduled automation or a manual Run now. */
   listAutomationSentReplies(
     userId: string,
     options?: ListAutomationSentRepliesOptions,

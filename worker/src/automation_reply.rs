@@ -811,7 +811,7 @@ async fn fail_analysis_job(db: &EngineDatabase, user_id: &str, job_id: Option<&s
 
 /// Saves a matching scheduled lead as soon as its analysis completes and, when
 /// auto-send is enabled, sends the reply in the same moment instead of waiting
-/// for the next hourly scheduler pass. Mirrors `handleScheduledAnalysisItem`.
+/// for the next scheduled automation pass. Mirrors `handleScheduledAnalysisItem`.
 pub async fn handle_scheduled_analysis_item(
     env: &Env,
     db: &EngineDatabase,

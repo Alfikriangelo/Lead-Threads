@@ -93,7 +93,7 @@ export default function ReplyPanel({
           </h2>
           <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
             Draft a helpful reply, then edit and copy it. Replies are not
-            posted automatically unless you turn on hourly auto-send in
+            posted automatically unless you turn on scheduled auto-send in
             Settings. When direct send is available, the Send button publishes
             the reply from your connected Threads account only after you
             confirm.

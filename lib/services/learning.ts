@@ -96,8 +96,9 @@ export async function learnUserPreferences(
 }
 
 /**
- * Scheduled learning sweep: learns only for users that have feedback and
- * skips any user whose feedback fingerprint is unchanged since the last run.
+ * Scheduled learning sweep (every 20 minutes): learns only for users that have
+ * feedback and skips any user whose feedback fingerprint is unchanged since
+ * the last run.
  */
 export async function runScheduledLearning(
   options: {

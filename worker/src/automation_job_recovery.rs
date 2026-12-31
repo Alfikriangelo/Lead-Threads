@@ -16,7 +16,7 @@ use crate::observability::{record_event_safe, safe_error_from_api, safe_error_te
 
 /// Keep each engine invocation within serverless subrequest and CPU budgets.
 /// Recover and execute at most one orphaned job per tick; remaining jobs keep
-/// their expired lease and are picked up on the next minute/hour tick.
+/// their expired lease and are picked up on the next cron tick.
 const ORPHAN_RECOVERY_JOB_LIMIT: i64 = 1;
 
 #[derive(Debug, Clone, Default)]

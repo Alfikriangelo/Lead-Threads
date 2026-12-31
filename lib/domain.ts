@@ -276,8 +276,14 @@ export function isScheduleRunStatus(
   );
 }
 
+/** Scheduled automation cadence, matching the Supabase pg_cron job. */
+export const AUTOMATION_INTERVAL_MINUTES = 20;
+export const AUTOMATION_INTERVAL_MS = AUTOMATION_INTERVAL_MINUTES * 60_000;
+/** UTC minutes when the scheduled automation sweep runs. */
+export const AUTOMATION_SCHEDULE_UTC_MINUTES = [7, 27, 47] as const;
+
 /**
- * Per-user hourly automation: fetch fresh posts for a goal/keywords, analyze
+ * Per-user scheduled automation: fetch fresh posts for a goal/keywords, analyze
  * them, and optionally send reply drafts automatically to eligible live posts.
  */
 export type SearchSchedule = {
@@ -329,7 +335,7 @@ export function isReplySendSource(value: unknown): value is ReplySendSource {
 
 export const REPLY_SEND_SOURCE_LABELS: Record<ReplySendSource, string> = {
   manual: "Manual send",
-  hourly_automation: "Hourly automation",
+  hourly_automation: "Scheduled automation",
   manual_automation: "Manual Run now",
 };
 
@@ -342,7 +348,7 @@ export function replySendSourcesForTrigger(
   return ["hourly_automation", "manual_automation"];
 }
 
-/** One recorded execution of a user's hourly automation schedule. */
+/** One recorded execution of a user's scheduled automation. */
 export type SearchScheduleRun = {
   id: string;
   userId: string;
@@ -466,7 +472,7 @@ export type SearchParameters = {
   analyze?: boolean;
   /** Post language filter; omitted means all languages. */
   language?: SearchPostLanguage;
-  /** True when the search was created by the hourly automation schedule. */
+  /** True when the search was created by the scheduled automation. */
   schedule?: boolean;
   dateFrom?: string;
   dateTo?: string;
@@ -582,7 +588,7 @@ export type ReplySuggestionRecord = {
   sentAt: string | null;
   /** Threads reply ID returned by the Meta API after publishing. */
   remoteReplyId: string | null;
-  /** Whether the reply was sent by hand, hourly automation, or a manual run. */
+  /** Whether the reply was sent by hand, scheduled automation, or a manual run. */
   sendSource: ReplySendSource;
   createdAt: string;
   updatedAt: string;
@@ -905,7 +911,7 @@ export const PRIORITY_THRESHOLDS = {
 } as const;
 
 /**
- * Hourly auto-send only publishes replies for High priority leads at or above
+ * Scheduled auto-send only publishes replies for High priority leads at or above
  * this lead score. Lower-scoring leads are still saved for manual review.
  */
 export const AUTO_REPLY_MIN_SCORE = PRIORITY_THRESHOLDS.high;

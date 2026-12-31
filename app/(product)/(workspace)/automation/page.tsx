@@ -41,6 +41,8 @@ import {
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import {
+  AUTOMATION_INTERVAL_MS,
+  AUTOMATION_SCHEDULE_UTC_MINUTES,
   DATA_SOURCE_LABELS,
   REPLY_SEND_SOURCE_LABELS,
   normalizeSearchSource,
@@ -66,7 +68,7 @@ import { getStore } from "@/lib/store";
 export const metadata: Metadata = {
   title: "Automation",
   description:
-    "Monitor hourly automation status, results, and complete run history.",
+    "Monitor scheduled automation status, results, and complete run history.",
 };
 
 type AutomationPageProps = {
@@ -390,16 +392,19 @@ function scheduleLabel(
   return schedule.goal.trim() || schedule.keywords.join(", ") || "Saved search";
 }
 
-/** pg_cron runs the hourly sweep at minute 7 of every UTC hour. */
-const HOURLY_SCHEDULE_UTC_MINUTE = 7;
-
+/** pg_cron runs the scheduled sweep every 20 minutes at :07, :27, and :47 UTC. */
 function nextScheduledRun(now: Date): Date {
   const next = new Date(now);
   next.setUTCSeconds(0, 0);
-  next.setUTCMinutes(HOURLY_SCHEDULE_UTC_MINUTE);
-  if (next.getTime() <= now.getTime()) {
-    next.setUTCHours(next.getUTCHours() + 1);
+  for (const minute of AUTOMATION_SCHEDULE_UTC_MINUTES) {
+    const candidate = new Date(next);
+    candidate.setUTCMinutes(minute);
+    if (candidate.getTime() > now.getTime()) {
+      return candidate;
+    }
   }
+  next.setUTCHours(next.getUTCHours() + 1);
+  next.setUTCMinutes(AUTOMATION_SCHEDULE_UTC_MINUTES[0], 0, 0);
   return next;
 }
 
@@ -674,7 +679,7 @@ export default async function AutomationPage({
     count: number;
   }> = [
     { value: "all", label: "All auto-sent", count: allSentTotal },
-    { value: "hourly", label: "Hourly automation", count: hourlySentTotal },
+    { value: "hourly", label: "Scheduled automation", count: hourlySentTotal },
     { value: "manual", label: "Manual Run now", count: manualSentTotal },
   ];
 
@@ -688,7 +693,7 @@ export default async function AutomationPage({
   const stale =
     Boolean(schedule?.enabled) &&
     latestActivityMs > 0 &&
-    now.getTime() - latestActivityMs >= 2 * 60 * 60 * 1_000;
+    now.getTime() - latestActivityMs >= 2 * AUTOMATION_INTERVAL_MS;
 
   return (
     <div className="space-y-5">
@@ -696,7 +701,7 @@ export default async function AutomationPage({
         <div className="min-w-0">
           <h1 className={pageTitleClass}>Automation</h1>
           <p className="mt-1 text-sm text-body">
-            Hourly runs, auto-replies, and run history.
+            Scheduled runs every 20 minutes, auto-replies, and run history.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -724,8 +729,8 @@ export default async function AutomationPage({
               Automation is not set up yet
             </h2>
             <p className="mx-auto mt-1 max-w-sm text-sm text-body">
-              Save a goal in Settings to run searches every hour and save
-              relevant leads automatically.
+              Save a goal in Settings to run searches every 20 minutes and
+              save relevant leads automatically.
             </p>
           </div>
           <Link href="/settings#hourly-automation" className={buttonPrimary}>
@@ -770,7 +775,7 @@ export default async function AutomationPage({
                 ) : null}
               </div>
               <span className="rounded-control border border-line bg-paper px-2.5 py-1 text-xs font-medium text-body">
-                Every hour at :07 UTC
+                Every 20 minutes at :07, :27, :47 UTC
               </span>
             </div>
 
@@ -800,7 +805,7 @@ export default async function AutomationPage({
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted">Posts per hour</dt>
+                <dt className="text-xs text-muted">Posts per run</dt>
                 <dd className="mt-0.5 text-sm font-medium tabular-nums text-ink">
                   Up to {schedule.limit}
                 </dd>
@@ -809,7 +814,7 @@ export default async function AutomationPage({
                 <dt className="text-xs text-muted">Auto-send</dt>
                 <dd className="mt-0.5 text-sm font-medium text-ink">
                   {schedule.autoReply
-                    ? `On, up to ${schedule.maxRepliesPerRun} replies per hour (High priority only)`
+                    ? `On, up to ${schedule.maxRepliesPerRun} replies per 20-minute run (High priority only)`
                     : "Off"}
                 </dd>
               </div>
@@ -820,7 +825,7 @@ export default async function AutomationPage({
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-ink">Latest run</h3>
                   <span className={`${badgeBase} border-line bg-paper text-muted`}>
-                    {latestRun.trigger === "manual" ? "Manual" : "Hourly"}
+                    {latestRun.trigger === "manual" ? "Manual" : "Scheduled"}
                   </span>
                   <ScheduleRunStatusBadge status={latestRunView.status} />
                   <span className="ml-auto text-xs tabular-nums text-muted">
@@ -1532,7 +1537,7 @@ export default async function AutomationPage({
               </p>
               <p className="mt-1 text-[0.8125rem] leading-relaxed text-muted">
                 {allSentTotal === 0
-                  ? "When hourly automation or Run now publishes a reply, the post and its sent reply will appear here."
+                  ? "When scheduled automation or Run now publishes a reply, the post and its sent reply will appear here."
                   : "Try All auto-sent to see posts sent by the other automation trigger."}
               </p>
             </div>
@@ -1660,7 +1665,7 @@ export default async function AutomationPage({
                 No automation runs yet
               </p>
               <p className="mt-1 text-[0.8125rem] leading-relaxed text-muted">
-                Runs will appear here after the next scheduled hour or after
+                Runs will appear here after the next scheduled run or after
                 you use Run now.
               </p>
             </div>
@@ -1685,7 +1690,9 @@ export default async function AutomationPage({
                       <span
                         className={`${badgeBase} border-line bg-paper text-muted`}
                       >
-                        {run.trigger === "manual" ? "Manual run" : "Hourly run"}
+                        {run.trigger === "manual"
+                          ? "Manual run"
+                          : "Scheduled run"}
                       </span>
                       <ScheduleRunStatusBadge status={view.status} />
                     </div>
@@ -1782,7 +1789,7 @@ export default async function AutomationPage({
                             >
                               {run.trigger === "manual"
                                 ? "Manual run"
-                                : "Hourly run"}
+                                : "Scheduled run"}
                             </span>
                             <ScheduleRunStatusBadge status={view.status} />
                           </div>

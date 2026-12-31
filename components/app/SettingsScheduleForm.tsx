@@ -194,8 +194,8 @@ export default function SettingsScheduleForm({
     setKeywordInput(keywords.join(", "));
     setSavedMessage(
       enabled
-        ? "Hourly automation saved. It will run at the next scheduled hour."
-        : "Hourly automation saved and paused.",
+        ? "Scheduled automation saved. It runs every 20 minutes."
+        : "Scheduled automation saved and paused.",
     );
     router.refresh();
   }
@@ -264,9 +264,9 @@ export default function SettingsScheduleForm({
           className="mt-0.5 h-4 w-4 rounded border-line-strong accent-accent"
         />
         <span>
-          Run this search every hour
+          Run this search every 20 minutes
           <span className="mt-1 block text-xs leading-relaxed text-muted">
-            When enabled, the hourly job searches for fresh matching posts,
+            When enabled, the scheduled job searches for fresh matching posts,
             analyzes them, and saves relevant leads automatically.
           </span>
         </span>
@@ -291,8 +291,8 @@ export default function SettingsScheduleForm({
         />
         <p className={hintClass}>
           Optional when keywords are filled. This saved goal is used for every
-          hourly search, and auto-send only replies to posts found by the same
-          goal.
+          scheduled search, and auto-send only replies to posts found by the
+          same goal.
         </p>
       </div>
 
@@ -402,8 +402,8 @@ export default function SettingsScheduleForm({
           </div>
           <p className={hintClass}>
             Matching posts from all joined communities are included by default.
-            Uncheck any community to exclude it from hourly searches; if all are
-            unchecked, every joined community is still used by default.
+            Uncheck any community to exclude it from scheduled searches; if all
+            are unchecked, every joined community is still used by default.
           </p>
         </fieldset>
       ) : null}
@@ -423,7 +423,7 @@ export default function SettingsScheduleForm({
             onChange={(event) => setLimit(event.target.value)}
             className={inputClass}
           />
-          <p className={hintClass}>Up to {maxResults} fresh posts per hour.</p>
+          <p className={hintClass}>Up to {maxResults} fresh posts per run.</p>
         </div>
         <div>
           <label htmlFor="schedule-max-replies" className={labelClass}>
@@ -480,7 +480,7 @@ export default function SettingsScheduleForm({
         className={`${buttonSmallPrimary} w-full sm:w-auto`}
         disabled={saving}
       >
-        {saving ? "Saving..." : "Save hourly automation"}
+        {saving ? "Saving..." : "Save 20-minute automation"}
       </button>
     </form>
   );

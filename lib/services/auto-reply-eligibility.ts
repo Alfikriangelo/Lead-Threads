@@ -179,7 +179,7 @@ async function evaluateLeadAutoReplyEligibility(
       label: "Auto-send is enabled",
       passed: Boolean(schedule?.autoReply),
       detail: !schedule
-        ? "Set up hourly automation in Settings first."
+        ? "Set up scheduled automation in Settings first."
         : schedule.autoReply
           ? "Auto-send is turned on in the saved schedule."
           : "Turn on auto-send in Settings to let automation send replies.",
@@ -253,13 +253,13 @@ async function evaluateLeadAutoReplyEligibility(
     },
     {
       id: "reply_budget",
-      label: "Auto-reply budget remains this hour",
+      label: "Auto-reply budget remains for this run",
       passed: budgetOk,
       detail:
         schedule && maxRepliesPerRun !== null
           ? remainingReplies !== null
-            ? `${remainingReplies} of ${maxRepliesPerRun} auto-replies remain in this hour's budget (maxRepliesPerRun).`
-            : "Could not read this hour's auto-reply usage."
+            ? `${remainingReplies} of ${maxRepliesPerRun} auto-replies remain in this run's budget (maxRepliesPerRun).`
+            : "Could not read this run's auto-reply usage."
           : "Save an automation schedule to set maxRepliesPerRun.",
     },
   ];
@@ -314,8 +314,8 @@ export type RetryAutoReplyResult = {
 
 /**
  * Manual retry from the lead page. Uses the exact same eligibility gates as
- * hourly auto-send (goal match, freshness, score 75+, sendable lead, reply
- * readiness, per-hour budget) and the same atomic per-post claim + durable
+ * scheduled auto-send (goal match, freshness, score 75+, sendable lead, reply
+ * readiness, per-run budget) and the same atomic per-post claim + durable
  * reply job, so overlapping workers can still never duplicate a reply.
  */
 export async function retryAutomatedReplyForLead(

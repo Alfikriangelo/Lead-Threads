@@ -145,7 +145,7 @@ export function createAutomationSendState(
 }
 
 /**
- * Rebuilds the per-run reply budget from the schedule's last hourly run.
+ * Rebuilds the per-run reply budget from the schedule's last scheduled run.
  * Replies sent after that run by the minute worker count against the same
  * maxRepliesPerRun cap so overlapping workers never exceed the configured cap.
  */
@@ -184,7 +184,7 @@ export async function loadScheduledAutomationSendState(input: {
 }
 
 export type ScheduledAutomationOptions = {
-  /** Whether the work came from the hourly sweep or a manual Run now. */
+  /** Whether the work came from the scheduled sweep or a manual Run now. */
   trigger: SearchScheduleRunTrigger;
   /** A manual scheduler run may finish even if the saved schedule is disabled. */
   allowDisabledSchedule?: boolean;
@@ -415,7 +415,7 @@ export async function sendAutomatedReplyForScheduledItem(input: {
     }
   };
 
-  // Atomic per-post claim with a lease so hourly and minute workers (or
+  // Atomic per-post claim with a lease so scheduled and minute workers (or
   // concurrent requests) can never publish two replies for the same post.
   let claimedReply = false;
   try {
@@ -658,7 +658,7 @@ export function recordAutomationOutcome(
 /**
  * Saves a matching scheduled lead as soon as its analysis completes and, when
  * auto-send is enabled, sends the reply in the same moment instead of waiting
- * for the next hourly scheduler pass.
+ * for the next scheduled automation pass.
  */
 export async function handleScheduledAnalysisItem(input: {
   store: DataStore;

@@ -267,7 +267,7 @@ async fn run_now_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respons
     let Some(schedule) = schedule else {
         return Err(ApiError::new(
             "SCHEDULE_NOT_CONFIGURED",
-            "Set up hourly automation in Settings first.",
+            "Set up scheduled automation in Settings first.",
             404,
         ));
     };
