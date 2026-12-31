@@ -495,6 +495,17 @@ export type LocalLeadContactedInput = z.output<
   typeof localLeadContactedSchema
 >;
 
+/** Requests an AI-generated WhatsApp outreach message for a saved local lead. */
+export const localLeadOutreachRequestSchema = z
+  .object({
+    leadId: z.string().trim().min(1).max(100),
+  })
+  .strict();
+
+export type LocalLeadOutreachRequestInput = z.output<
+  typeof localLeadOutreachRequestSchema
+>;
+
 /** Server-side pagination and filters for saved/local business leads. */
 export const localLeadListQuerySchema = z
   .object({

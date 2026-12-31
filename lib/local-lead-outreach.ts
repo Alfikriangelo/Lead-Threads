@@ -7,6 +7,13 @@ import type { LocalBusinessLeadRecord } from "@/lib/domain";
 import { PORTFOLIO_URL } from "@/lib/site";
 
 export const LOCAL_LEAD_DEMO_URL = "https://larasari.vercel.app/";
+export const LOCAL_LEAD_OUTREACH_MAX_CHARS = 1800;
+
+const DEMO_LINK_PATTERN =
+  /https?:\/\/(?:www\.)?larasari\.vercel\.app\/?/gi;
+const PORTFOLIO_LINK_PATTERN =
+  /https?:\/\/(?:www\.)?alfikriportfolio\.vercel\.app\/?/gi;
+const ANY_URL_PATTERN = /https?:\/\/[^\s<>()"']+/gi;
 
 const INDONESIAN_PROVINCES = new Set([
   "aceh",
@@ -173,7 +180,7 @@ function resolveOutreachProfile(
   };
 }
 
-function extractCity(address: string | null): string | null {
+export function extractLocalLeadCity(address: string | null): string | null {
   if (!address) return null;
   const parts = address
     .split(",")
@@ -249,7 +256,7 @@ export function buildLocalLeadOutreachMessage(
   options: LocalLeadOutreachMessageOptions = {},
 ): string {
   const profile = resolveOutreachProfile(lead);
-  const city = extractCity(lead.address);
+  const city = extractLocalLeadCity(lead.address);
   const name = lead.name.trim();
   const businessLabel =
     city && !name.toLowerCase().includes(city.toLowerCase())
@@ -295,4 +302,64 @@ export function buildLocalLeadWhatsAppUrl(
       greeting: options.greeting,
     });
   return buildWhatsAppUrl(lead.phone, message);
+}
+
+function keepFirstLinkOnce(message: string, link: string): string {
+  const first = message.indexOf(link);
+  if (first === -1) return message;
+  const before = message.slice(0, first + link.length);
+  const after = message.slice(first + link.length).split(link).join("");
+  return `${before}${after}`;
+}
+
+/**
+ * Normalizes an LLM-written outreach message before it is shown or sent to
+ * WhatsApp: canonicalizes our two links, drops unknown links, and guarantees
+ * both demo and portfolio links are present exactly once.
+ */
+export function normalizeGeneratedLocalLeadOutreachMessage(
+  raw: string,
+): string {
+  let message = raw
+    .replace(/\r\n?/g, "\n")
+    .replace(DEMO_LINK_PATTERN, LOCAL_LEAD_DEMO_URL)
+    .replace(PORTFOLIO_LINK_PATTERN, PORTFOLIO_URL)
+    .replace(ANY_URL_PATTERN, (url) =>
+      url === LOCAL_LEAD_DEMO_URL || url === PORTFOLIO_URL ? url : "",
+    )
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  message = keepFirstLinkOnce(message, LOCAL_LEAD_DEMO_URL);
+  message = keepFirstLinkOnce(message, PORTFOLIO_URL);
+
+  const missing: string[] = [];
+  if (!message.includes(LOCAL_LEAD_DEMO_URL)) {
+    missing.push(`Demo website:\n${LOCAL_LEAD_DEMO_URL}`);
+  }
+  if (!message.includes(PORTFOLIO_URL)) {
+    missing.push(`Portfolio:\n${PORTFOLIO_URL}`);
+  }
+  if (missing.length > 0) {
+    message = [message, ...missing].filter(Boolean).join("\n\n");
+  }
+  return message.trim();
+}
+
+/** Rejects unusable model output so the caller can use the template fallback. */
+export function isUsableGeneratedLocalLeadOutreachMessage(
+  message: string,
+): boolean {
+  const textWithoutLinks = message.replace(ANY_URL_PATTERN, " ").toLowerCase();
+  return (
+    message.length >= 120 &&
+    message.length <= LOCAL_LEAD_OUTREACH_MAX_CHARS + 400 &&
+    /\bfikri\b/.test(textWithoutLinks) &&
+    textWithoutLinks.includes("google maps") &&
+    message.includes(LOCAL_LEAD_DEMO_URL) &&
+    message.includes(PORTFOLIO_URL)
+  );
 }

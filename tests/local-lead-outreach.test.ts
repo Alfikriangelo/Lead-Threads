@@ -7,6 +7,8 @@ import {
   buildLocalLeadWhatsAppUrl,
   buildWhatsAppUrl,
   getLocalLeadGreeting,
+  isUsableGeneratedLocalLeadOutreachMessage,
+  normalizeGeneratedLocalLeadOutreachMessage,
   normalizeWhatsAppPhone,
 } from "@/lib/local-lead-outreach";
 import { PORTFOLIO_URL } from "@/lib/site";
@@ -116,6 +118,48 @@ describe("local lead WhatsApp outreach helpers", () => {
       /Saya mendapatkan kontak Indri MakeUp Artist Jakarta Selatan dari Google Maps\./,
     );
     assert.doesNotMatch(message, /Jakarta Selatan Jakarta Selatan/);
+  });
+
+  it("normalizes AI messages, strips unknown links, and appends missing links", () => {
+    const normalized = normalizeGeneratedLocalLeadOutreachMessage(
+      "  Halo kak, selamat siang! 😊\n\n" +
+        "Saya Fikri, menemukan bisnis ini di Google Maps. Promo di https://example.com/promo\n\n" +
+        "Demo: http://larasari.vercel.app\n\n" +
+        `Demo lagi: ${LOCAL_LEAD_DEMO_URL}`,
+    );
+    assert.ok(normalized.includes(LOCAL_LEAD_DEMO_URL));
+    assert.equal(normalized.split(LOCAL_LEAD_DEMO_URL).length - 1, 1);
+    assert.ok(normalized.includes(PORTFOLIO_URL));
+    assert.equal(normalized.split(PORTFOLIO_URL).length - 1, 1);
+    assert.ok(!normalized.includes("example.com"));
+    assert.ok(!normalized.includes("http://larasari.vercel.app\n"));
+  });
+
+  it("appends both links when the model omitted them", () => {
+    const normalized = normalizeGeneratedLocalLeadOutreachMessage(
+      "Halo kak! Saya Fikri, dapat kontak dari Google Maps.",
+    );
+    assert.ok(normalized.includes(LOCAL_LEAD_DEMO_URL));
+    assert.ok(normalized.includes(PORTFOLIO_URL));
+    assert.ok(normalized.indexOf(LOCAL_LEAD_DEMO_URL) < normalized.indexOf(PORTFOLIO_URL));
+  });
+
+  it("validates AI output usability", () => {
+    const good =
+      "Halo kak, selamat siang! 😊\n\n" +
+      "Perkenalkan, saya Fikri. Saya mendapatkan kontak bisnis ini dari Google Maps dan ingin menawarkan pembuatan website yang cocok untuk usaha kakak.\n\n" +
+      `Demo: ${LOCAL_LEAD_DEMO_URL}\nPortfolio: ${PORTFOLIO_URL}`;
+    assert.equal(isUsableGeneratedLocalLeadOutreachMessage(good), true);
+    assert.equal(
+      isUsableGeneratedLocalLeadOutreachMessage(
+        good.replace("Fikri", "seseorang"),
+      ),
+      false,
+    );
+    assert.equal(
+      isUsableGeneratedLocalLeadOutreachMessage(good.replace(LOCAL_LEAD_DEMO_URL, "")),
+      false,
+    );
   });
 
   it("tailors a different category and handles existing websites", () => {

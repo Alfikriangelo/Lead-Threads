@@ -1,11 +1,22 @@
 import "server-only";
-import type { LearnedPreferences } from "@/lib/domain";
+import type { LearnedPreferences, LocalBusinessLeadRecord } from "@/lib/domain";
 import { getGroqConfig, isAiHeuristicFallbackEnabled } from "@/lib/env";
+import {
+  buildLocalLeadOutreachMessage,
+  getLocalLeadGreeting,
+  isUsableGeneratedLocalLeadOutreachMessage,
+  normalizeGeneratedLocalLeadOutreachMessage,
+} from "@/lib/local-lead-outreach";
 import { calibrateAnalysisWithLearning } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { AiError } from "./errors";
-import { analyzeWithGroq, generateReplyWithGroq, type GroqDeps } from "./groq";
+import {
+  analyzeWithGroq,
+  generateLocalOutreachMessageWithGroq,
+  generateReplyWithGroq,
+  type GroqDeps,
+} from "./groq";
 import {
   analyzeHeuristic,
   applyContentAwareGuards,
@@ -26,6 +37,95 @@ import {
 export type { AiAnalysis, AnalyzeInput };
 export { AiError, AI_PROMPT_VERSION };
 export { planSearch } from "./planner";
+
+export type LocalLeadOutreachLead = Pick<
+  LocalBusinessLeadRecord,
+  | "name"
+  | "category"
+  | "address"
+  | "websiteUrl"
+  | "websiteStatus"
+  | "rating"
+  | "reviewCount"
+  | "businessStatus"
+>;
+
+/**
+ * Generates a WhatsApp outreach message from the Google Maps business data via
+ * Groq, with a deterministic Indonesian template fallback when the provider is
+ * not configured, rate-limited, or returns unusable output.
+ */
+export async function generateLocalLeadOutreach(
+  lead: LocalLeadOutreachLead,
+  options: {
+    now?: Date;
+    forceTemplate?: boolean;
+    fallbackToTemplate?: boolean;
+    groqDeps?: GroqDeps;
+  } = {},
+): Promise<{
+  message: string;
+  modelProvider: string;
+  source: "ai" | "template";
+}> {
+  const now = options.now ?? new Date();
+  const templateMessage = () => buildLocalLeadOutreachMessage(lead, { now });
+  const provider = getAiProviderInfo();
+  if (provider.kind === "heuristic" || options.forceTemplate) {
+    return {
+      message: templateMessage(),
+      modelProvider: "template",
+      source: "template",
+    };
+  }
+
+  const config = getGroqConfig();
+  let usedModel = config.model;
+  try {
+    const raw = await generateLocalOutreachMessageWithGroq(
+      { lead, greeting: getLocalLeadGreeting(now) },
+      config.apiKeys,
+      config.model,
+      {
+        fallbackModels: config.fallbackModels,
+        // Interactive generation should fail over quickly rather than sleep
+        // through long provider rate-limit windows.
+        rateLimitMaxAttempts: 1,
+        ...options.groqDeps,
+        onModelUsed: (model) => {
+          usedModel = model;
+          options.groqDeps?.onModelUsed?.(model);
+        },
+      },
+    );
+    const message = normalizeGeneratedLocalLeadOutreachMessage(raw);
+    if (!isUsableGeneratedLocalLeadOutreachMessage(message)) {
+      throw new AiError(
+        "invalid_response",
+        "The AI returned an unusable WhatsApp message. Please try again.",
+      );
+    }
+    return {
+      message,
+      modelProvider:
+        usedModel === provider.model ? provider.name : `groq:${usedModel}`,
+      source: "ai",
+    };
+  } catch (error) {
+    if (error instanceof AiError && error.deadlineExhausted) throw error;
+    const fallbackEnabled =
+      options.fallbackToTemplate ?? isAiHeuristicFallbackEnabled();
+    if (fallbackEnabled && error instanceof AiError) {
+      recordMetric("local_outreach_template_fallbacks_total");
+      return {
+        message: templateMessage(),
+        modelProvider: "template",
+        source: "template",
+      };
+    }
+    throw error;
+  }
+}
 
 export type AiProviderInfo = {
   kind: "groq" | "heuristic";

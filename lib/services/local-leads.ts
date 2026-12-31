@@ -323,6 +323,31 @@ export async function listCurrentLocalLeadsPageForUser(
   return buildLocalLeadPage(await store.listLocalLeads(userId), storeQuery);
 }
 
+export async function getLocalLeadForUser(
+  userId: string,
+  leadId: string,
+  options: { store?: DataStore } = {},
+): Promise<LocalBusinessLeadRecord> {
+  if (isWorkerMode() && !options.store) {
+    for (let page = 1; page <= 5; page += 1) {
+      const result = await workerData<LocalLeadPageResult>("/api/local-leads", {
+        searchParams: { page, limit: 100 },
+      });
+      const found = result.items?.find((lead) => lead.id === leadId);
+      if (found) return found;
+      if (!result.hasMore) break;
+    }
+    throw new ApiError("NOT_FOUND", "Local lead not found.", 404);
+  }
+  const store = options.store ?? (await getStore());
+  const leads = await store.listLocalLeads(userId);
+  const found = leads.find((lead) => lead.id === leadId);
+  if (!found) {
+    throw new ApiError("NOT_FOUND", "Local lead not found.", 404);
+  }
+  return found;
+}
+
 export async function updateLocalLeadContactedForUser(
   userId: string,
   leadId: string,
