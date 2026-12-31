@@ -16,7 +16,7 @@ fn print_usage() {
     println!(
         "Usage: batch <command> [command...]\n\n\
 Commands:\n  \
-hourly     Run learn, schedule, and process in order\n  \
+hourly     Run learn, schedule, process, and content in order\n  \
 learn      Refresh feedback learning profiles\n  \
 schedule   Run hourly scheduled searches (and enqueue analysis)\n  \
 process    Drain queued analysis/reply work\n  \
@@ -62,6 +62,7 @@ async fn main() -> ExitCode {
                     "learn".to_string(),
                     "schedule".to_string(),
                     "process".to_string(),
+                    "content".to_string(),
                 ]);
             }
             other => commands.push(other.to_string()),
@@ -75,6 +76,7 @@ async fn main() -> ExitCode {
             "learn" => lead_threads_worker::run_learning(&env).await,
             "schedule" => lead_threads_worker::run_scheduled_searches(&env).await,
             "process" => lead_threads_worker::run_scheduled_analysis_queue(&env).await,
+            "content" => lead_threads_worker::run_scheduled_content(&env).await,
             "check" => run_check().await,
             unknown => {
                 eprintln!("[batch] unknown command: {unknown}\n");

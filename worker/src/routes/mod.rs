@@ -3,6 +3,7 @@ pub mod auth;
 pub mod auth_threads;
 pub mod auto_reply;
 pub mod automation;
+pub mod content;
 pub mod cron;
 pub mod dashboard;
 pub mod health;

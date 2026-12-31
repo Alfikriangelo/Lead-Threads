@@ -82,3 +82,13 @@ async fn learn_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response>
     let summary = learning::run_scheduled_learning(&ctx.env, &db).await?;
     Ok(json_success(summary, 200))
 }
+
+pub async fn content(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(content_inner(req, ctx).await))
+}
+
+async fn content_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    verify_cron(&req, &ctx.env)?;
+    let summary = crate::content::run_scheduled_content(&ctx.env).await?;
+    Ok(json_success(summary, 200))
+}

@@ -12,6 +12,7 @@ mod automation_run_reconcile;
 mod automation_run_status;
 mod ckelepel;
 mod connectors;
+mod content;
 mod crypto;
 mod db;
 mod demo_data;
@@ -62,6 +63,14 @@ pub async fn run_scheduled_searches(env: &Env) -> Result<Value> {
 /// Analysis/reply queue drain.
 pub async fn run_scheduled_analysis_queue(env: &Env) -> Result<Value> {
     let summary = scheduler::run_scheduled_analysis_queue(env)
+        .await
+        .map_err(|error| Error::new(error.message))?;
+    serde_json::to_value(summary).map_err(Error::from)
+}
+
+/// Scheduled tech content automation tick (cron + batch).
+pub async fn run_scheduled_content(env: &Env) -> Result<Value> {
+    let summary = content::run_scheduled_content(env)
         .await
         .map_err(|error| Error::new(error.message))?;
     serde_json::to_value(summary).map_err(Error::from)

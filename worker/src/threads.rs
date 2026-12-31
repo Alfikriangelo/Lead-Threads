@@ -11,8 +11,7 @@ pub const AUTHORIZE_URL: &str = "https://threads.com/oauth/authorize";
 const TOKEN_URL: &str = "https://graph.threads.com/oauth/access_token";
 const LONG_LIVED_URL: &str = "https://graph.threads.com/access_token";
 const REQUEST_TIMEOUT_MS: u32 = 20_000;
-const DEFAULT_THREADS_SCOPES: &str =
-    "threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies";
+const DEFAULT_THREADS_SCOPES: &str = "threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies,threads_manage_insights,threads_delete";
 const DEFAULT_SITE_URL: &str = "https://threadsleadfinder.com";
 const KEYWORD_SEARCH_FIELDS: &str = "id,text,media_type,permalink,timestamp,username";
 const CONTAINER_NOT_READY_SUBCODE: i64 = 4279009;
@@ -196,6 +195,7 @@ pub enum ThreadsErrorAction {
     Search,
     Publish,
     Replies,
+    Content,
 }
 
 /// JavaScript truthiness for the error fields inspected by the connector:
@@ -299,6 +299,9 @@ pub fn classify_threads_error(
             ThreadsErrorAction::Search => {
                 "Threads rate limit reached. Wait a few minutes before searching again."
             }
+            ThreadsErrorAction::Content => {
+                "Threads rate limit reached. Wait a few minutes before publishing content again."
+            }
         };
         return ConnectorError::new("rate_limited", message);
     }
@@ -313,6 +316,7 @@ pub fn classify_threads_error(
             ThreadsErrorAction::Publish => "Your Threads connection is not allowed to publish replies. Reconnect Threads in Settings and approve reply publishing permission.",
             ThreadsErrorAction::Replies => "Your Threads connection is missing permission to read replies. Reconnect Threads in Settings and approve reply reading permission.",
             ThreadsErrorAction::Search => "Your Threads connection is missing permission for this request. Reconnect Threads in Settings and approve the requested permissions.",
+            ThreadsErrorAction::Content => "Your Threads connection is missing permission for content automation. Reconnect Threads in Settings and approve publishing, insights, and delete permissions.",
         };
         return ConnectorError::new("not_authorized", message);
     }
@@ -339,6 +343,7 @@ pub fn classify_threads_error(
             "Threads could not check this post's replies right now. Please try again."
         }
         ThreadsErrorAction::Search => "Threads could not complete this request right now. Please try again.",
+        ThreadsErrorAction::Content => "Threads could not complete this content request right now. Please try again.",
     };
     let message = clean_message(Some(raw_message.as_str()), fallback);
     ConnectorError::new("provider_error", message)
@@ -1746,4 +1751,411 @@ pub async fn search_threads(
 #[allow(dead_code)]
 fn _json_marker() -> Value {
     json!({})
+}
+
+// ---------------------------------------------------------------------------
+// Content automation Graph API helpers (trends, top-level publish, insights, delete)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrendingTopic {
+    pub title: String,
+    pub description: String,
+    pub trend_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadsPostMetrics {
+    pub views: i64,
+    pub likes: i64,
+    pub replies: i64,
+    pub reposts: i64,
+    pub quotes: i64,
+    pub shares: i64,
+}
+
+impl ThreadsPostMetrics {
+    pub fn engagement(&self) -> i64 {
+        self.likes + self.replies + self.reposts + self.quotes + self.shares
+    }
+}
+
+/// App access token format documented by Meta for Trending Topics.
+pub fn threads_app_access_token(env: &Env) -> Option<String> {
+    let config = get_threads_config(env);
+    match (config.app_id, config.app_secret) {
+        (Some(app_id), Some(app_secret)) => Some(format!("TH|{app_id}|{app_secret}")),
+        _ => None,
+    }
+}
+
+fn parse_metric_value(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|n| n.round() as i64))
+            .unwrap_or(0),
+        Some(Value::String(text)) => text.trim().parse::<i64>().unwrap_or(0),
+        Some(Value::Object(object)) => parse_metric_value(object.get("value")),
+        _ => 0,
+    }
+}
+
+fn parse_trending_payload(payload: &Value) -> Vec<TrendingTopic> {
+    let items = payload
+        .get("trends")
+        .and_then(Value::as_array)
+        .or_else(|| payload.get("data").and_then(Value::as_array));
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    let mut topics = Vec::new();
+    for item in items {
+        let title = item
+            .get("title")
+            .or_else(|| item.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if title.is_empty() {
+            continue;
+        }
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let trend_id = item
+            .get("trend_id")
+            .or_else(|| item.get("id"))
+            .and_then(|value| {
+                value
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| value.as_i64().map(|n| n.to_string()))
+            })
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        topics.push(TrendingTopic {
+            title: title.chars().take(160).collect(),
+            description: description.chars().take(400).collect(),
+            trend_id,
+        });
+        if topics.len() >= 25 {
+            break;
+        }
+    }
+    topics
+}
+
+pub async fn fetch_threads_trending_topics(
+    env: &Env,
+    region: &str,
+) -> Result<Vec<TrendingTopic>, ConnectorError> {
+    let Some(app_token) = threads_app_access_token(env) else {
+        return Err(ConnectorError::new(
+            "not_configured",
+            "Threads Trending Topics is not configured.",
+        ));
+    };
+    let region = region.trim().to_uppercase();
+    let mut url = Url::parse(&format!("{GRAPH_BASE}/v1.0/trending_topics"))
+        .map_err(|error| ConnectorError::new("provider_error", error.to_string()))?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("country_code", &region);
+        pairs.append_pair("access_token", &app_token);
+    }
+    let response = http_client::request_with_timeout(
+        Method::Get,
+        url.as_str(),
+        &[("Accept", "application/json")],
+        None,
+        Some(REQUEST_TIMEOUT_MS),
+    )
+    .await
+    .map_err(|error| {
+        if error == "timeout" {
+            ConnectorError::new(
+                "timeout",
+                "Threads Trending Topics took too long to respond.",
+            )
+        } else {
+            ConnectorError::new(
+                "provider_error",
+                "Could not reach Threads Trending Topics right now.",
+            )
+        }
+    })?;
+    let payload = response.json();
+    if !response.ok() || payload_has_error(payload.as_ref()) {
+        if response.status == 403
+            || matches!(
+                payload_error_code(payload.as_ref()),
+                Some(10 | 200)
+            )
+        {
+            return Err(ConnectorError::new(
+                "not_authorized",
+                "Threads Trending Topics is not available for this app or region. Curated tech topics will be used instead.",
+            ));
+        }
+        return Err(classify_threads_error(
+            response.status,
+            payload.as_ref(),
+            ThreadsErrorAction::Content,
+        ));
+    }
+    Ok(payload
+        .as_ref()
+        .map(parse_trending_payload)
+        .unwrap_or_default())
+}
+
+/// Publishes a top-level text post (no reply target) and returns the media id.
+pub async fn publish_threads_text_with_delays(
+    threads_user_id: &str,
+    access_token: &str,
+    text: &str,
+    retry_delays_ms: Option<&[u64]>,
+    deadline_at: Option<f64>,
+) -> Result<String, ConnectorError> {
+    let user_id = encode_component(threads_user_id);
+    let container = post_graph_form(
+        &format!("/v1.0/{user_id}/threads"),
+        access_token,
+        &[("media_type", "TEXT"), ("text", text)],
+        false,
+        None,
+        deadline_at,
+    )
+    .await?;
+    let creation_id = container
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if creation_id.is_empty() {
+        return Err(ConnectorError::new(
+            "invalid_response",
+            "Threads did not return a post draft id. Please try again.",
+        ));
+    }
+    let published = post_graph_form(
+        &format!("/v1.0/{user_id}/threads_publish"),
+        access_token,
+        &[("creation_id", &creation_id)],
+        true,
+        retry_delays_ms,
+        deadline_at,
+    )
+    .await?;
+    let remote_post_id = published
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if remote_post_id.is_empty() {
+        return Err(ConnectorError::new(
+            "invalid_response",
+            "Threads did not confirm the published post. Check your Threads profile before trying again.",
+        ));
+    }
+    Ok(remote_post_id)
+}
+
+pub async fn publish_threads_text(
+    threads_user_id: &str,
+    access_token: &str,
+    text: &str,
+    deadline_at: Option<f64>,
+) -> Result<String, ConnectorError> {
+    publish_threads_text_with_delays(threads_user_id, access_token, text, None, deadline_at).await
+}
+
+pub async fn fetch_threads_post_permalink(media_id: &str, access_token: &str) -> Option<String> {
+    let mut url = Url::parse(&format!(
+        "{GRAPH_BASE}/v1.0/{}",
+        encode_component(media_id)
+    ))
+    .ok()?;
+    url.query_pairs_mut().append_pair("fields", "permalink");
+    let response = http_client::request_with_timeout(
+        Method::Get,
+        url.as_str(),
+        &[
+            ("Authorization", &format!("Bearer {access_token}")),
+            ("Accept", "application/json"),
+        ],
+        None,
+        Some(10_000),
+    )
+    .await
+    .ok()?;
+    if !response.ok() {
+        return None;
+    }
+    let payload = response.json()?;
+    payload
+        .get("permalink")
+        .and_then(Value::as_str)
+        .and_then(|value| safe_http_url_str(value))
+}
+
+pub async fn fetch_threads_post_insights(
+    media_id: &str,
+    access_token: &str,
+    deadline_at: Option<f64>,
+) -> Result<ThreadsPostMetrics, ConnectorError> {
+    let mut url = Url::parse(&format!(
+        "{GRAPH_BASE}/v1.0/{}/insights",
+        encode_component(media_id)
+    ))
+    .map_err(|error| ConnectorError::new("provider_error", error.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("metric", "views,likes,replies,reposts,quotes,shares");
+    let timeout = match deadline_at {
+        Some(deadline) => (deadline - now_ms()).max(1.0).min(REQUEST_TIMEOUT_MS as f64) as u32,
+        None => REQUEST_TIMEOUT_MS,
+    };
+    let response = http_client::request_with_timeout(
+        Method::Get,
+        url.as_str(),
+        &[
+            ("Authorization", &format!("Bearer {access_token}")),
+            ("Accept", "application/json"),
+        ],
+        None,
+        Some(timeout),
+    )
+    .await
+    .map_err(|error| {
+        if error == "timeout" {
+            ConnectorError::new("timeout", "Threads took too long to load post insights.")
+        } else {
+            ConnectorError::new("provider_error", "Could not reach Threads for post insights.")
+        }
+    })?;
+    let payload = response.json();
+    if !response.ok() || payload_has_error(payload.as_ref()) {
+        return Err(classify_threads_error(
+            response.status,
+            payload.as_ref(),
+            ThreadsErrorAction::Content,
+        ));
+    }
+    let mut metrics = ThreadsPostMetrics::default();
+    if let Some(Value::Array(items)) = payload.as_ref().and_then(|value| value.get("data")) {
+        for item in items {
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase();
+            let metric_value = if let Some(total) = item
+                .get("total_value")
+                .and_then(|total| total.get("value"))
+            {
+                parse_metric_value(Some(total))
+            } else if let Some(values) = item.get("values").and_then(Value::as_array) {
+                values
+                    .iter()
+                    .map(|entry| parse_metric_value(Some(entry)))
+                    .sum::<i64>()
+            } else {
+                parse_metric_value(item.get("value"))
+            };
+            match name.as_str() {
+                "views" => metrics.views = metric_value,
+                "likes" => metrics.likes = metric_value,
+                "replies" => metrics.replies = metric_value,
+                "reposts" => metrics.reposts = metric_value,
+                "quotes" => metrics.quotes = metric_value,
+                "shares" => metrics.shares = metric_value,
+                _ => {}
+            }
+        }
+    }
+    Ok(metrics)
+}
+
+pub async fn delete_threads_post(
+    media_id: &str,
+    access_token: &str,
+    deadline_at: Option<f64>,
+) -> Result<(), ConnectorError> {
+    let mut url = Url::parse(&format!(
+        "{GRAPH_BASE}/v1.0/{}",
+        encode_component(media_id)
+    ))
+    .map_err(|error| ConnectorError::new("provider_error", error.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("access_token", access_token);
+    let timeout = match deadline_at {
+        Some(deadline) => (deadline - now_ms()).max(1.0).min(REQUEST_TIMEOUT_MS as f64) as u32,
+        None => REQUEST_TIMEOUT_MS,
+    };
+    let response = http_client::request_with_timeout(
+        Method::Delete,
+        url.as_str(),
+        &[("Accept", "application/json")],
+        None,
+        Some(timeout),
+    )
+    .await
+    .map_err(|error| {
+        if error == "timeout" {
+            ConnectorError::new("timeout", "Threads took too long to delete the post.")
+        } else {
+            ConnectorError::new("provider_error", "Could not reach Threads to delete the post.")
+        }
+    })?;
+    let payload = response.json();
+    if response.ok() && !payload_has_error(payload.as_ref()) {
+        return Ok(());
+    }
+    let code = payload_error_code(payload.as_ref());
+    let raw_message = payload_message(payload.as_ref()).unwrap_or_default();
+    let raw_lower = raw_message.to_lowercase();
+    if response.status == 404
+        || code == Some(24)
+        || raw_lower.contains("does not exist")
+        || raw_lower.contains("not found")
+    {
+        return Ok(());
+    }
+    if response.status == 429 || matches!(code, Some(4 | 17 | 32 | 613)) {
+        return Err(ConnectorError::new(
+            "rate_limited",
+            "Threads rate limit reached. Wait a few minutes before deleting again.",
+        ));
+    }
+    if code == Some(190) || response.status == 401 {
+        return Err(ConnectorError::new(
+            "token_expired",
+            "Your Threads connection has expired. Reconnect Threads in Settings.",
+        ));
+    }
+    if response.status == 403 || code == Some(10) || code == Some(200) {
+        return Err(ConnectorError::new(
+            "not_authorized",
+            "Your Threads connection is missing permission to delete posts. Reconnect Threads in Settings and approve threads_delete.",
+        ));
+    }
+    Err(ConnectorError::new(
+        "provider_error",
+        clean_message(
+            if raw_message.is_empty() {
+                None
+            } else {
+                Some(raw_message.as_str())
+            },
+            "Threads could not delete this post right now. Please try again.",
+        ),
+    ))
 }

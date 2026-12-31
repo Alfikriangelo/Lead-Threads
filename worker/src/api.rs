@@ -406,7 +406,27 @@ pub fn build_router() -> Router<'static, ()> {
         )
         // Learning
         .post_async("/api/learning/retrain", routes::learning::retrain)
+        // Tech content automation
+        .get_async("/api/content/settings", routes::content::get_settings)
+        .put_async("/api/content/settings", routes::content::put_settings)
+        .get_async("/api/content/dashboard", routes::content::dashboard)
+        .get_async("/api/content/posts", routes::content::list_posts)
+        .post_async("/api/content/posts/generate", routes::content::generate_draft)
+        .put_async("/api/content/posts/:id", routes::content::update_post)
+        .patch_async("/api/content/posts/:id", routes::content::update_post)
+        .post_async("/api/content/posts/:id/approve", routes::content::approve_post)
+        .post_async("/api/content/posts/:id/publish", routes::content::publish_post)
+        .delete_async("/api/content/posts/:id", routes::content::delete_post)
+        .post_async(
+            "/api/content/posts/:id/insights",
+            routes::content::refresh_post_insights,
+        )
+        .get_async("/api/content/trends", routes::content::get_trends)
+        .post_async("/api/content/trends/refresh", routes::content::refresh_trends)
+        .post_async("/api/content/run", routes::content::run_now)
         // Cron jobs
+        .get_async("/api/cron/content", routes::cron::content)
+        .post_async("/api/cron/content", routes::cron::content)
         .get_async("/api/cron/learn", routes::cron::learn)
         .post_async("/api/cron/learn", routes::cron::learn)
         .get_async("/api/cron/schedule", routes::cron::schedule)

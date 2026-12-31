@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { signOutAction } from "@/app/actions/auth";
+import ContentSettingsForm from "@/components/app/ContentSettingsForm";
 import DeleteWorkspaceDataButton from "@/components/app/DeleteWorkspaceDataButton";
 import RetrainLearningButton from "@/components/app/RetrainLearningButton";
 import SettingsProfileForm from "@/components/app/SettingsProfileForm";
@@ -44,6 +45,7 @@ import { normalizeLearnedPreferences } from "@/lib/learning-preferences";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { CONTACT_EMAIL, privacyMailto } from "@/lib/site";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
+import { getContentSettingsData } from "@/lib/services/content";
 import { getThreadsHomeFeedCookieStatusForUser } from "@/lib/services/threads-home-feed";
 import { getStore } from "@/lib/store";
 
@@ -97,8 +99,14 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const params = await searchParams;
 
   const isOwner = isThreadsHomeFeedOwner(user);
-  const [connection, dataSources, schedule, learningProfile, homeFeedCookie] =
-    await Promise.all([
+  const [
+    connection,
+    dataSources,
+    schedule,
+    learningProfile,
+    homeFeedCookie,
+    contentSettings,
+  ] = await Promise.all([
       store.getConnection(user.id, "threads"),
       listDataSourcesForUser(user.id),
       store.getSearchSchedule(user.id),
@@ -110,6 +118,10 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
             () => ({ hasCookie: false, updatedAt: null }),
           )
         : Promise.resolve({ hasCookie: false, updatedAt: null }),
+      getContentSettingsData().catch(() => ({
+        available: false as const,
+        reason: "Tech content automation is not available right now.",
+      })),
     ]);
   const threadsStatus = dataSources.find(
     (source) => source.source === "threads",
@@ -348,6 +360,77 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 );
               })}
             </ul>
+          </section>
+
+          <section
+            id="tech-content-automation"
+            className={`${cardClass} ${cardPad} scroll-mt-6`}
+            aria-labelledby="settings-content-title"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="settings-content-title" className={sectionTitleClass}>
+                Tech content automation
+              </h2>
+              <span
+                className={
+                  contentSettings.available && contentSettings.data.settings.enabled
+                    ? pillConnected
+                    : pillNeutral
+                }
+              >
+                {contentSettings.available
+                  ? contentSettings.data.settings.enabled
+                    ? "Enabled"
+                    : "Paused"
+                  : "Unavailable"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              Publish two standalone tech Threads posts per WIB day with
+              preview, approval, insight snapshots, and learned posting times.
+            </p>
+            <ContentSettingsForm
+              initial={
+                contentSettings.available
+                  ? contentSettings.data.settings
+                  : {
+                      userId: user.id,
+                      enabled: false,
+                      autoPublish: false,
+                      region: "US",
+                      language: "en",
+                      topicFocus: "",
+                      lastRunAt: null,
+                      lastRunStatus: null,
+                      lastRunError: null,
+                      createdAt: "",
+                      updatedAt: "",
+                    }
+              }
+              slotSelection={
+                contentSettings.available
+                  ? contentSettings.data.slotSelection
+                  : null
+              }
+              connectionStatus={
+                contentSettings.available
+                  ? contentSettings.data.connectionStatus
+                  : connection?.connectionStatus ?? "not_connected"
+              }
+              available={contentSettings.available}
+              unavailableReason={
+                contentSettings.available
+                  ? undefined
+                  : contentSettings.reason
+              }
+            />
+            <Link
+              href="/content"
+              className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
+            >
+              Open Tech Content dashboard
+              <IconArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </section>
 
           <section

@@ -113,10 +113,10 @@ describe("Meta Threads API feature flag", () => {
     assert.equal(isThreadsConfigured(), false);
   });
 
-  it("requests publish and reply-read permissions by default", () => {
+  it("requests publish, insight, and delete permissions by default", () => {
     assert.equal(
       DEFAULT_THREADS_SCOPES,
-      "threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies",
+      "threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies,threads_manage_insights,threads_delete",
     );
   });
 

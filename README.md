@@ -294,7 +294,7 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `THREADS_META_API_ENABLED` | `false` | Set `true` to enable the optional official Meta Threads API connector; hidden and disabled by default |
 | `THREADS_APP_ID`, `THREADS_APP_SECRET` | empty | Optional Meta Threads API OAuth app credentials; used only when `THREADS_META_API_ENABLED=true` and all credentials are present |
 | `THREADS_REDIRECT_URI` | `${NEXT_PUBLIC_SITE_URL}/api/auth/threads/callback` | OAuth redirect URI for the optional Meta Threads API connector |
-| `THREADS_SCOPES` | `threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies` | Permissions requested during optional Meta OAuth; `threads_content_publish` is required for Send to Threads and `threads_read_replies` lets the app check existing comments before replying |
+| `THREADS_SCOPES` | `threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies,threads_manage_insights,threads_delete` | Permissions requested during optional Meta OAuth; `threads_content_publish` is required for Send to Threads and tech content posts, `threads_read_replies` checks existing comments before replying, `threads_manage_insights` collects post insights, and `threads_delete` removes app-created content posts. Reconnect Threads after adding scopes |
 | `TOKEN_ENCRYPTION_KEY` | empty | 32-byte base64 key for AES-256-GCM encryption of Threads access tokens at rest; required only for the optional Meta connector |
 | `THREADS_CKELEPEL_ENABLED` | `false` | Fail-closed flag for the live ckelepel-threads connector; only the exact value `true` opens the first gate |
 | `THREADS_CKELEPEL_AUTHORIZATION_STATUS` | `pending` | Must be `approved` for the ckelepel-threads gate to open |
@@ -787,6 +787,50 @@ iterates enabled schedules:
   schedule immediately with trigger `manual`. It uses the same search,
   analysis, lead saving, and optional auto-send rules as the scheduled sweep and
   records its result in the same history.
+
+### Tech content automation
+
+The Tech Content workspace (`/content`, also configured from Settings) uses the
+shared Rust engine and is separate from lead-search automation. It plans two
+standalone technology Threads posts per WIB day (`Asia/Jakarta`, UTC+7) and
+stores them in `engine.content_posts` with a unique `slot_key`
+(`YYYY-MM-DD|slot-{1|2}`; manual drafts use `manual|{uuid}`). Content rotates
+five pillars (tips, explainer, tools/workflow, light opinion, tech update) and
+five formats, stays under 500 characters, rejects hard-selling wording, and
+avoids duplicating recent topics or post text. Drafts can be generated from
+Meta Trending Topics for BR/JP/TW/US/VN; unsupported regions (for example ID)
+or Trending Topics failures fall back to curated tech topics.
+
+- **Settings and drafts.** `GET/PUT /api/content/settings`,
+  `GET /api/content/dashboard`, `GET /api/content/posts`,
+  `POST /api/content/posts/generate`, `PUT/PATCH /api/content/posts/:id`,
+  and `POST /api/content/posts/:id/approve`. Drafts wait for approval unless
+  auto-publish is enabled. Enable `THREADS_META_API_ENABLED` and reconnect
+  Threads after adding `threads_manage_insights` and `threads_delete`.
+- **Publishing and deletion.** `POST /api/content/posts/:id/publish` creates a
+  top-level text post with `threads_content_publish`. Status claims
+  (`draft`/`approved` -> `publishing` -> `published`) are atomic and idempotent
+  per slot; stale `publishing` rows become `failed` instead of retrying
+  automatically, preventing duplicate posts. Missed slots are marked `skipped`
+  after a 90-minute catch-up window and never auto-publish late.
+  `DELETE /api/content/posts/:id` removes app-created Threads posts through
+  `threads_delete` when a remote post exists, or deletes local drafts.
+- **Insights and learning.** `POST /api/content/posts/:id/insights` refreshes
+  metrics manually; the scheduled tick also collects T+1h, T+24h, and T+72h
+  snapshots (`views`, `likes`, `replies`, `reposts`, `quotes`, `shares`) with
+  bounded retries and audited failures. Until at least 4 published posts have
+  fetched insights across 2+ WIB hours, posting times stay on the 09:00 and
+  19:00 WIB defaults. After that, the two hours with the strongest smoothed
+  views-plus-engagement score win, and confidence becomes `learned` at 8
+  samples.
+- **Scheduling and audit.** `GET/POST /api/cron/content` is protected by
+  `CRON_SECRET` and scheduled every minute by
+  `20270101000002_content_cron.sql`. The migration
+  `20270101000001_content_automation.sql` creates
+  `content_schedules`, `content_posts`, `content_post_insights`, and
+  `content_trends`. Publish, delete, insight, fallback, stale-claim, and
+  skipped-slot events are written to `automation_events` and surfaced on
+  `/automation`; publish failures also raise `content_publish_error` alerts.
 - **Auto-sent post insights.** Every published reply stores `send_source`
   (`manual`, `hourly_automation`, or `manual_automation`) in
   `reply_suggestions`. The Automation page shows separate counts for scheduled
@@ -809,7 +853,8 @@ every minute; and `20261230000003_reinstate_pg_cron_engine_triggers.sql`
 restored those jobs for the Vercel Rust engine routes after an earlier
 migration moved them to GitHub Actions; `20261231000002_automation_at_wib_quarter_hours.sql`
 sets the learn and schedule jobs to run every 20 minutes at WIB :00, :20, :40
-(learn one minute earlier). The GitHub Actions workflow remains as
+(learn one minute earlier); and `20270101000002_content_cron.sql` runs the tech
+content tick every minute. The GitHub Actions workflow remains as
 a manual `workflow_dispatch` fallback with a secret check and `curl
 --fail-with-body`.
 
@@ -823,10 +868,12 @@ To use the official Meta Threads API anyway:
 
 1. Create a Threads app in the Meta developer dashboard, add the Threads API
    use case, and request `threads_basic`, `threads_keyword_search`,
-   `threads_content_publish` (for the reply Send button), and
-   `threads_read_replies` (to check whether you already commented on a post
-   before sending another reply). Reconnect an existing Threads account after
-   adding a permission.
+   `threads_content_publish` (for the reply Send button and tech content
+   posts), `threads_read_replies` (to check whether you already commented on a
+   post before sending another reply), `threads_manage_insights` (per-post
+   views and engagement), and `threads_delete` (manual cleanup of app-created
+   content posts). Reconnect an existing Threads account after adding a
+   permission.
 2. Set `THREADS_REDIRECT_URI` to
    `<origin>/api/auth/threads/callback` and register the same URL in the app.
 3. Set `THREADS_META_API_ENABLED=true`, `THREADS_APP_ID`,

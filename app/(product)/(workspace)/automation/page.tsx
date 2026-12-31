@@ -139,6 +139,15 @@ const EVENT_KIND_FILTERS = [
   { value: "auto_reply_already_commented", label: "Already commented" },
   { value: "scheduled_lead_save_failed", label: "Lead save failed" },
   { value: "automation_job_recovered", label: "Job recovery" },
+  { value: "content_draft_generated", label: "Content draft generated" },
+  { value: "content_published", label: "Content published" },
+  { value: "content_publish_failed", label: "Content publish failed" },
+  { value: "content_slot_skipped", label: "Content slot skipped" },
+  { value: "content_insight_collected", label: "Content insights collected" },
+  { value: "content_insight_failed", label: "Content insight failed" },
+  { value: "content_deleted", label: "Content deleted" },
+  { value: "content_delete_failed", label: "Content delete failed" },
+  { value: "content_trends_fallback", label: "Content trends fallback" },
 ] as const;
 
 type EventKindFilter = (typeof EVENT_KIND_FILTERS)[number]["value"];
