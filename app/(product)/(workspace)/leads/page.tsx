@@ -8,6 +8,7 @@ import {
   TestDataBadge,
 } from "@/components/app/Badges";
 import {
+  IconArrowLeft,
   IconArrowRight,
   IconExternal,
   IconTarget,
@@ -38,10 +39,11 @@ import {
 } from "@/lib/domain";
 import { formatDate, truncate } from "@/lib/format";
 import { listLeadsForUser } from "@/lib/services/leads";
-import { listContactedLocalLeadsForUser } from "@/lib/services/local-leads";
+import { listContactedLocalLeadsPageForUser } from "@/lib/services/local-leads";
 import {
   leadListQueryFromParams,
   leadListQuerySchema,
+  localLeadListQuerySchema,
 } from "@/lib/validation";
 
 export const metadata: Metadata = {
@@ -58,6 +60,14 @@ const DEFAULT_QUERY = {
   limit: 20,
 } as const;
 
+const LOCAL_LEADS_PAGE_SIZE = 10;
+
+function parsePositivePage(value: string | string[] | undefined): number {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw || !/^\d+$/.test(raw)) return 1;
+  return Math.min(10_000, Math.max(1, Number(raw)));
+}
+
 export default async function LeadsPage({ searchParams }: LeadsPageProps) {
   const user = await requireUser();
   const params = await searchParams;
@@ -73,14 +83,26 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     query.q || query.status || query.priority || query.category || query.source,
   );
 
-  const [result, contactedLocalLeads] = await Promise.all([
+  const localPage = parsePositivePage(params.localPage);
+  const localQuery = localLeadListQuerySchema.parse({
+    page: localPage,
+    limit: LOCAL_LEADS_PAGE_SIZE,
+    sort: "contacted",
+  });
+  const [result, contactedLocalPage] = await Promise.all([
     listLeadsForUser(user.id, query),
-    listContactedLocalLeadsForUser(user.id),
+    listContactedLocalLeadsPageForUser(user.id, localQuery),
   ]);
   const leads = result.items;
   const allLeadsCount = result.allTotal ?? result.total;
-  const hasAnyLeads =
-    allLeadsCount > 0 || contactedLocalLeads.length > 0;
+  const contactedLocalLeads = contactedLocalPage.items;
+  const contactedLocalTotal = contactedLocalPage.total;
+  const localTotalPages = Math.max(
+    1,
+    Math.ceil(contactedLocalTotal / contactedLocalPage.limit),
+  );
+  const localSafePage = Math.min(contactedLocalPage.page, localTotalPages);
+  const hasAnyLeads = allLeadsCount > 0 || contactedLocalTotal > 0;
   const requestedView = Array.isArray(params.view)
     ? params.view[0]
     : params.view;
@@ -90,7 +112,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
       : null;
   const view =
     explicitView ??
-    (allLeadsCount === 0 && contactedLocalLeads.length > 0
+    (allLeadsCount === 0 && contactedLocalTotal > 0
       ? "local"
       : "threads");
   const isLocalView = view === "local";
@@ -106,6 +128,13 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     if (query.category) search.set("category", query.category);
     if (query.source) search.set("source", query.source);
     if (page > 1) search.set("page", String(page));
+    return `/leads?${search.toString()}`;
+  }
+
+  function localPageHref(page: number): string {
+    const search = new URLSearchParams();
+    search.set("view", "local");
+    if (page > 1) search.set("localPage", String(page));
     return `/leads?${search.toString()}`;
   }
 
@@ -190,7 +219,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                   isLocalView ? "text-white/80" : "text-muted"
                 }`}
               >
-                {contactedLocalLeads.length}
+                {contactedLocalTotal}
               </span>
             </Link>
           </nav>
@@ -215,10 +244,11 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                   </p>
                 </div>
                 <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-                  {contactedLocalLeads.length} contacted
+                  {contactedLocalTotal} contacted
                 </span>
               </div>
-              {contactedLocalLeads.length > 0 ? (
+              {contactedLocalTotal > 0 ? (
+                <>
                 <ul className="mt-4 space-y-3.5">
                 {contactedLocalLeads.map((lead) => {
                   const phoneHref = lead.phone
@@ -228,7 +258,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                     <li key={`local-${lead.id}`}>
                       <article className={`${cardClass} p-4 sm:p-5`}>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="break-all text-sm font-semibold text-ink">
+                          <span className="break-words text-sm font-semibold text-ink">
                             {lead.name}
                           </span>
                           <StatusBadge status="Contacted" />
@@ -303,7 +333,10 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                         </p>
 
                         <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                          <Link href="/local-leads" className={buttonSmall}>
+                          <Link
+                            href="/local-leads"
+                            className={`${buttonSmall} min-h-11 px-4`}
+                          >
                             Open Local Leads
                             <IconArrowRight className="h-3.5 w-3.5" />
                           </Link>
@@ -313,6 +346,42 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                   );
                 })}
                 </ul>
+                {localTotalPages > 1 ? (
+                  <nav
+                    aria-label="Local business leads pagination"
+                    className="mt-6 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    {localSafePage > 1 ? (
+                      <Link
+                        href={localPageHref(localSafePage - 1)}
+                        className={`${buttonSecondary} flex-1 sm:flex-none`}
+                      >
+                        <IconArrowLeft className="h-4 w-4" />
+                        Previous
+                      </Link>
+                    ) : (
+                      <span className="hidden sm:block" />
+                    )}
+                    <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
+                      Showing {(localSafePage - 1) * contactedLocalPage.limit + 1}
+                      –{Math.min(localSafePage * contactedLocalPage.limit, contactedLocalTotal)} of{" "}
+                      {contactedLocalTotal} · Page {localSafePage} of{" "}
+                      {localTotalPages}
+                    </span>
+                    {localSafePage < localTotalPages ? (
+                      <Link
+                        href={localPageHref(localSafePage + 1)}
+                        className={`${buttonSecondary} flex-1 sm:flex-none`}
+                      >
+                        Next
+                        <IconArrowRight className="h-4 w-4" />
+                      </Link>
+                    ) : (
+                      <span className="hidden sm:block" />
+                    )}
+                  </nav>
+                ) : null}
+                </>
               ) : (
                 <div className={`${emptyStateClass} mt-4`}>
                   <div>
@@ -523,7 +592,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                         className={`${cardClass} block p-4 transition-colors hover:border-accent-line sm:p-5`}
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="break-all text-sm font-semibold text-ink">
+                          <span className="break-words text-sm font-semibold text-ink">
                             {post.authorIdentifier
                               ? `@${post.authorIdentifier}`
                               : "Unknown author"}

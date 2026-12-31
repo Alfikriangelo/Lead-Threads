@@ -17,7 +17,8 @@ import {
 import { requireUser } from "@/lib/auth";
 import { getAiAnalysisCapPerSearch } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
-import { getSearchHistoryDetailForUser } from "@/lib/services/search";
+import { getSearchHistoryResultsPageForUser } from "@/lib/services/search";
+import { searchHistoryResultsQuerySchema } from "@/lib/validation";
 
 export const metadata: Metadata = {
   title: "Search history results",
@@ -27,16 +28,33 @@ export const metadata: Metadata = {
 
 type HistoryDetailPageProps = {
   params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
+
+function firstParam(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : undefined;
+}
 
 export default async function HistoryDetailPage({
   params,
+  searchParams,
 }: HistoryDetailPageProps) {
   const { id } = await params;
   const user = await requireUser();
-  const detail = await getSearchHistoryDetailForUser(user.id, id);
+  const queryParams = await searchParams;
+  const parsedQuery = searchHistoryResultsQuerySchema.safeParse({
+    page: firstParam(queryParams.page),
+    limit: "10",
+    categories: firstParam(queryParams.categories),
+  });
+  const query = parsedQuery.success
+    ? parsedQuery.data
+    : searchHistoryResultsQuerySchema.parse({});
+  const detail = await getSearchHistoryResultsPageForUser(user.id, id, query);
   if (!detail) notFound();
-  const { history, items } = detail;
+  const { history, result } = detail;
   const aiAnalysisCap = getAiAnalysisCapPerSearch();
   const completedAt = history.completedAt ?? history.createdAt;
   const paramsSummary = summarizeParameters(history.parameters);
@@ -95,7 +113,7 @@ export default async function HistoryDetailPage({
         <SearchResultsSection
           key={history.id}
           initialHistory={history}
-          initialItems={items}
+          initialPage={result}
           analyze={history.parameters.analyze !== false}
           aiAnalysisCap={aiAnalysisCap}
           title="Stored results"

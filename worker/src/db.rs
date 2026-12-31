@@ -1002,6 +1002,154 @@ pub async fn list_local_leads(db: &D1Database, user_id: &str) -> ApiResult<Vec<L
     .await
 }
 
+pub struct LocalLeadPageQuery<'a> {
+    pub place_ids: Option<&'a [String]>,
+    pub status: Option<&'a str>,
+    pub contact: Option<&'a str>,
+    pub q: Option<&'a str>,
+    pub sort_contacted: bool,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+pub struct LocalLeadPage {
+    pub items: Vec<LocalBusinessLead>,
+    pub total: i64,
+    pub scope_total: i64,
+    pub no_website: i64,
+    pub social_only: i64,
+    pub has_website: i64,
+    pub contacted: i64,
+    pub uncontacted: i64,
+}
+
+fn local_lead_scope_clause(
+    user_id: &str,
+    place_ids: Option<&[String]>,
+) -> (String, Vec<JsValue>) {
+    let mut clause = String::from("WHERE user_id = ?");
+    let mut values = vec![js_str(user_id)];
+    if let Some(ids) = place_ids {
+        if ids.is_empty() {
+            clause.push_str(" AND 1 = 0");
+        } else {
+            let placeholders = vec!["?"; ids.len()].join(", ");
+            clause.push_str(&format!(" AND place_id IN ({placeholders})"));
+            for id in ids {
+                values.push(js_str(id));
+            }
+        }
+    }
+    (clause, values)
+}
+
+pub async fn list_local_leads_page(
+    db: &D1Database,
+    user_id: &str,
+    query: &LocalLeadPageQuery<'_>,
+) -> ApiResult<LocalLeadPage> {
+    #[derive(Deserialize)]
+    struct SummaryRow {
+        #[serde(rename = "scopeTotal")]
+        scope_total: i64,
+        #[serde(rename = "noWebsite")]
+        no_website: i64,
+        #[serde(rename = "socialOnly")]
+        social_only: i64,
+        #[serde(rename = "hasWebsite")]
+        has_website: i64,
+        contacted: i64,
+        uncontacted: i64,
+    }
+    #[derive(Deserialize)]
+    struct CountRow {
+        count: i64,
+    }
+
+    let (scope_clause, scope_values) = local_lead_scope_clause(user_id, query.place_ids);
+    let summary_sql = format!(
+        "SELECT COUNT(*) AS scopeTotal, \
+         COALESCE(SUM(CASE WHEN website_status = 'NO_WEBSITE' THEN 1 ELSE 0 END), 0) AS noWebsite, \
+         COALESCE(SUM(CASE WHEN website_status = 'SOCIAL_ONLY' THEN 1 ELSE 0 END), 0) AS socialOnly, \
+         COALESCE(SUM(CASE WHEN website_status = 'HAS_WEBSITE' THEN 1 ELSE 0 END), 0) AS hasWebsite, \
+         COALESCE(SUM(CASE WHEN contacted = 1 THEN 1 ELSE 0 END), 0) AS contacted, \
+         COALESCE(SUM(CASE WHEN contacted = 0 THEN 1 ELSE 0 END), 0) AS uncontacted \
+         FROM local_business_leads {scope_clause}"
+    );
+    let summary = query_first::<SummaryRow>(db, &summary_sql, &scope_values)
+        .await?
+        .unwrap_or(SummaryRow {
+            scope_total: 0,
+            no_website: 0,
+            social_only: 0,
+            has_website: 0,
+            contacted: 0,
+            uncontacted: 0,
+        });
+
+    let (mut filtered_clause, mut filtered_values) =
+        local_lead_scope_clause(user_id, query.place_ids);
+    if let Some(status) = query.status {
+        filtered_clause.push_str(" AND website_status = ?");
+        filtered_values.push(js_str(status));
+    }
+    if let Some(contact) = query.contact {
+        if contact == "contacted" {
+            filtered_clause.push_str(" AND contacted = 1");
+        } else if contact == "uncontacted" {
+            filtered_clause.push_str(" AND contacted = 0");
+        }
+    }
+    let search = query
+        .q
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(search) = search {
+        filtered_clause.push_str(
+            " AND (LOWER(COALESCE(name, '')) LIKE ? \
+             OR LOWER(COALESCE(category, '')) LIKE ? \
+             OR LOWER(COALESCE(address, '')) LIKE ? \
+             OR LOWER(COALESCE(phone, '')) LIKE ?)",
+        );
+        let pattern = format!("%{search}%");
+        filtered_values.push(js_str(&pattern));
+        filtered_values.push(js_str(&pattern));
+        filtered_values.push(js_str(&pattern));
+        filtered_values.push(js_str(&pattern));
+    }
+
+    let count_sql = format!(
+        "SELECT COUNT(*) AS count FROM local_business_leads {filtered_clause}"
+    );
+    let total = query_first::<CountRow>(db, &count_sql, &filtered_values)
+        .await?
+        .map(|row| row.count)
+        .unwrap_or(0);
+
+    let order = if query.sort_contacted {
+        "COALESCE(contacted_at, updated_at) DESC, updated_at DESC, id DESC"
+    } else {
+        "updated_at DESC, created_at DESC, id DESC"
+    };
+    filtered_values.push(js_int(query.limit.max(1)));
+    filtered_values.push(js_int(query.offset.max(0)));
+    let items_sql = format!(
+        "{LOCAL_LEAD_SELECT} {filtered_clause} ORDER BY {order} LIMIT ? OFFSET ?"
+    );
+    let items = query_all::<LocalBusinessLead>(db, &items_sql, &filtered_values).await?;
+
+    Ok(LocalLeadPage {
+        items,
+        total,
+        scope_total: summary.scope_total,
+        no_website: summary.no_website,
+        social_only: summary.social_only,
+        has_website: summary.has_website,
+        contacted: summary.contacted,
+        uncontacted: summary.uncontacted,
+    })
+}
+
 async fn get_local_lead(
     db: &D1Database,
     user_id: &str,
@@ -1441,6 +1589,21 @@ pub async fn list_reply_outcomes(
         &[js_str(user_id), js_int(limit), js_int(offset)],
     )
     .await
+}
+
+pub async fn count_reply_outcomes(db: &D1Database, user_id: &str) -> ApiResult<i64> {
+    #[derive(Deserialize)]
+    struct CountRow {
+        count: i64,
+    }
+    Ok(query_first::<CountRow>(
+        db,
+        "SELECT COUNT(*) AS count FROM reply_outcomes WHERE user_id = ?",
+        &[js_str(user_id)],
+    )
+    .await?
+    .map(|row| row.count)
+    .unwrap_or(0))
 }
 
 pub async fn delete_workspace_data(db: &D1Database, user_id: &str) -> ApiResult<()> {
@@ -3500,16 +3663,43 @@ pub async fn list_automation_alerts(
     user_id: &str,
     include_resolved: bool,
     limit: i64,
+    offset: i64,
 ) -> ApiResult<Vec<AutomationAlert>> {
     let limit = limit.clamp(1, 200);
+    let offset = offset.max(0);
     let mut sql = format!(
         "SELECT {AUTOMATION_ALERT_COLUMNS} FROM automation_alerts WHERE user_id = ?"
     );
     if !include_resolved {
         sql.push_str(" AND resolved_at IS NULL");
     }
-    sql.push_str(" ORDER BY last_seen_at DESC, id DESC LIMIT ?");
-    query_all(db, &sql, &[js_str(user_id), js_int(limit)]).await
+    sql.push_str(" ORDER BY last_seen_at DESC, id DESC LIMIT ? OFFSET ?");
+    query_all(
+        db,
+        &sql,
+        &[js_str(user_id), js_int(limit), js_int(offset)],
+    )
+    .await
+}
+
+pub async fn count_automation_alerts(
+    db: &D1Database,
+    user_id: &str,
+    include_resolved: bool,
+) -> ApiResult<i64> {
+    #[derive(Deserialize)]
+    struct CountRow {
+        count: i64,
+    }
+    let sql = if include_resolved {
+        "SELECT COUNT(*) AS count FROM automation_alerts WHERE user_id = ?"
+    } else {
+        "SELECT COUNT(*) AS count FROM automation_alerts WHERE user_id = ? AND resolved_at IS NULL"
+    };
+    Ok(query_first::<CountRow>(db, sql, &[js_str(user_id)])
+        .await?
+        .map(|row| row.count)
+        .unwrap_or(0))
 }
 
 pub async fn resolve_automation_alert(

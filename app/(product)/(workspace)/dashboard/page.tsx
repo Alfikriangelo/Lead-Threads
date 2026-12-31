@@ -88,7 +88,7 @@ export default async function DashboardPage() {
     store.getLeadDashboardSummary
       ? store.getLeadDashboardSummary(user.id).catch(() => null)
       : Promise.resolve(null),
-    store.listSearchHistory(user.id, 8),
+    store.listSearchHistory(user.id, 5),
     listDataSourcesForUser(user.id),
   ]);
   const fallbackLeads =
@@ -384,7 +384,7 @@ export default async function DashboardPage() {
               </Link>
             </div>
             <div className="mt-4">
-              <SearchHistoryList items={history.slice(0, 5)} />
+              <SearchHistoryList items={history} />
             </div>
           </section>
         </div>

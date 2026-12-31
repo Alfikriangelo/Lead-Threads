@@ -5,6 +5,7 @@ import {
   LEAD_CATEGORIES,
   LEAD_STATUSES,
   LOCAL_WEBSITE_FILTERS,
+  LOCAL_WEBSITE_STATUSES,
   PRIORITIES,
   REPLY_REJECTION_REASONS,
   SEARCH_POST_LANGUAGES,
@@ -16,6 +17,7 @@ import {
   normalizeDataSource,
   normalizeSearchSource,
   normalizeThreadsCommunityIds,
+  type LeadCategory,
   type LeadFilters,
   type SearchSource,
   type ThreadsCommunityId,
@@ -491,6 +493,74 @@ export const localLeadContactedSchema = z
 
 export type LocalLeadContactedInput = z.output<
   typeof localLeadContactedSchema
+>;
+
+/** Server-side pagination and filters for saved/local business leads. */
+export const localLeadListQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(10_000).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(100).optional().default(15),
+    status: z.enum(LOCAL_WEBSITE_STATUSES).optional(),
+    contact: z.enum(["contacted", "uncontacted"]).optional(),
+    q: optionalText(100),
+    sort: z.enum(["recent", "contacted"]).optional().default("recent"),
+  })
+  .strict();
+
+export type LocalLeadListQueryInput = z.output<
+  typeof localLeadListQuerySchema
+>;
+
+/** Paged current-search results restricted to the active search's place ids. */
+export const localLeadCurrentResultsSchema = localLeadListQuerySchema.extend({
+  placeIds: z
+    .array(z.string().trim().min(1).max(200))
+    .max(1000)
+    .optional()
+    .default([]),
+});
+
+export type LocalLeadCurrentResultsInput = z.output<
+  typeof localLeadCurrentResultsSchema
+>;
+
+/** Server-side pagination + category filter for stored search results. */
+export const searchHistoryResultsQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(10_000).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(50).optional().default(10),
+    categories: z
+      .string()
+      .trim()
+      .optional()
+      .transform((value) =>
+        value
+          ? Array.from(
+              new Set(
+                value
+                  .split(",")
+                  .map((item) => item.trim())
+                  .filter(Boolean),
+              ),
+            )
+          : [],
+      )
+      .transform((values, ctx) => {
+        const invalid = values.filter((value) => !isLeadCategory(value));
+        if (invalid.length > 0) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Unknown category: ${invalid[0]}`,
+          });
+          return z.NEVER;
+        }
+        return values as LeadCategory[];
+      }),
+  })
+  .strict();
+
+export type SearchHistoryResultsQueryInput = z.output<
+  typeof searchHistoryResultsQuerySchema
 >;
 
 export const importSchema = z.object({

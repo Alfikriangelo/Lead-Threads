@@ -17,7 +17,15 @@ import type {
   LocalLeadUpsertInput,
 } from "@/lib/domain";
 import { getStore, type DataStore } from "@/lib/store";
-import type { LocalLeadSearchInput } from "@/lib/validation";
+import { buildLocalLeadPage } from "@/lib/local-leads-list";
+import type {
+  LocalLeadListQuery,
+  LocalLeadPageResult,
+} from "@/lib/store/types";
+import type {
+  LocalLeadListQueryInput,
+  LocalLeadSearchInput,
+} from "@/lib/validation";
 import { isNotFoundApiError, workerData } from "@/lib/worker";
 
 const GOOGLE_MAPS_TIMEOUT_MS = 20_000;
@@ -253,6 +261,66 @@ export async function listContactedLocalLeadsForUser(
   }
   const store = await getStore();
   return store.listContactedLocalLeads(userId);
+}
+
+function toStoreLocalLeadQuery(
+  query: LocalLeadListQueryInput,
+  overrides: Partial<LocalLeadListQuery> = {},
+): LocalLeadListQuery {
+  return {
+    page: query.page,
+    limit: query.limit,
+    websiteStatus: query.status,
+    contact: query.contact,
+    query: query.q,
+    sort: query.sort,
+    ...overrides,
+  };
+}
+
+export async function listLocalLeadsPageForUser(
+  userId: string,
+  query: LocalLeadListQueryInput,
+  options: { store?: DataStore } = {},
+): Promise<LocalLeadPageResult> {
+  const store = options.store ?? (await getStore());
+  const storeQuery = toStoreLocalLeadQuery(query);
+  if (store.listLocalLeadsPage) {
+    return store.listLocalLeadsPage(userId, storeQuery);
+  }
+  return buildLocalLeadPage(await store.listLocalLeads(userId), storeQuery);
+}
+
+export async function listContactedLocalLeadsPageForUser(
+  userId: string,
+  query: LocalLeadListQueryInput,
+  options: { store?: DataStore } = {},
+): Promise<LocalLeadPageResult> {
+  const store = options.store ?? (await getStore());
+  const storeQuery = toStoreLocalLeadQuery(query, {
+    contact: "contacted",
+    sort: "contacted",
+  });
+  if (store.listLocalLeadsPage) {
+    return store.listLocalLeadsPage(userId, storeQuery);
+  }
+  return buildLocalLeadPage(await store.listLocalLeads(userId), storeQuery);
+}
+
+export async function listCurrentLocalLeadsPageForUser(
+  userId: string,
+  placeIds: string[],
+  query: LocalLeadListQueryInput,
+  options: { store?: DataStore } = {},
+): Promise<LocalLeadPageResult> {
+  const store = options.store ?? (await getStore());
+  const storeQuery = toStoreLocalLeadQuery(query, {
+    placeIds: Array.from(new Set(placeIds.filter(Boolean))),
+  });
+  if (store.listLocalLeadsPage) {
+    return store.listLocalLeadsPage(userId, storeQuery);
+  }
+  return buildLocalLeadPage(await store.listLocalLeads(userId), storeQuery);
 }
 
 export async function updateLocalLeadContactedForUser(

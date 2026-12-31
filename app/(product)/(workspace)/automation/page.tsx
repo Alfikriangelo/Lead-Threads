@@ -169,13 +169,18 @@ function parseEventKind(
     : "all";
 }
 
-function automationHref(input: {
+type AutomationHrefInput = {
   page?: number;
   sentTrigger?: SentTriggerFilter;
   sentPage?: number;
+  alertPage?: number;
+  eventPage?: number;
   eventLevel?: EventLevelFilter;
   eventKind?: EventKindFilter;
-}): string {
+  jobPage?: number;
+};
+
+function automationHref(input: AutomationHrefInput): string {
   const params = new URLSearchParams();
   if (input.page && input.page > 1) params.set("page", String(input.page));
   if (input.sentTrigger && input.sentTrigger !== "all") {
@@ -184,15 +189,30 @@ function automationHref(input: {
   if (input.sentPage && input.sentPage > 1) {
     params.set("sentPage", String(input.sentPage));
   }
+  if (input.alertPage && input.alertPage > 1) {
+    params.set("alertPage", String(input.alertPage));
+  }
+  if (input.eventPage && input.eventPage > 1) {
+    params.set("eventPage", String(input.eventPage));
+  }
   if (input.eventLevel && input.eventLevel !== "all") {
     params.set("eventLevel", input.eventLevel);
   }
   if (input.eventKind && input.eventKind !== "all") {
     params.set("eventKind", input.eventKind);
   }
+  if (input.jobPage && input.jobPage > 1) {
+    params.set("jobPage", String(input.jobPage));
+  }
   const query = params.toString();
   return query ? `/automation?${query}` : "/automation";
 }
+
+const ALERTS_PER_PAGE = 10;
+const EVENTS_PER_PAGE = 20;
+const JOBS_PER_PAGE = 10;
+const SENT_PER_PAGE = 10;
+const RUNS_PER_PAGE = 20;
 
 function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
   const authorLabel = insight.post.authorIdentifier
@@ -204,9 +224,9 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
   return (
     <tr className="align-top">
       <td className="px-4 py-4 align-top">
-        <div className="min-w-[240px] max-w-[420px] space-y-2.5">
+        <div className="min-w-0 max-w-[420px] space-y-2.5 xl:min-w-[220px]">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="break-all text-sm font-semibold text-ink">
+            <span className="break-words text-sm font-semibold text-ink">
               {authorLabel}
             </span>
             <span
@@ -233,7 +253,7 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
         </div>
       </td>
       <td className="px-4 py-4 align-top">
-        <div className="min-w-[240px] max-w-[420px] space-y-2">
+        <div className="min-w-0 max-w-[420px] space-y-2 xl:min-w-[220px]">
           <p className="whitespace-pre-line break-words rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5 text-[0.8125rem] leading-relaxed text-ink">
             {insight.replyContent}
           </p>
@@ -258,10 +278,10 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
         </div>
       </td>
       <td className="px-4 py-4 align-top">
-        <div className="flex min-w-[120px] flex-col gap-2">
+        <div className="flex min-w-[110px] flex-col gap-2">
           <Link
             href={`/leads/${insight.leadId}`}
-            className={`${buttonSmall} h-8 px-3 text-xs`}
+            className={`${buttonSmall} h-10 px-3 text-xs xl:h-8`}
             aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
           >
             Open lead
@@ -272,7 +292,7 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
               href={insight.post.permalink}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline xl:min-h-8"
             >
               Open post
               <IconExternal className="h-3.5 w-3.5" />
@@ -281,6 +301,84 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
         </div>
       </td>
     </tr>
+  );
+}
+
+function SentPostCard({ insight }: { insight: AutomationSentReply }) {
+  const authorLabel = insight.post.authorIdentifier
+    ? `@${insight.post.authorIdentifier}`
+    : "Unknown author";
+  const sentLabel = REPLY_SEND_SOURCE_LABELS[insight.sendSource];
+  const hourly = insight.sendSource === "hourly_automation";
+
+  return (
+    <li className="min-w-0 rounded-card border border-line bg-surface p-4 shadow-card">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="break-words text-sm font-semibold text-ink">
+          {authorLabel}
+        </span>
+        <span
+          className={`${badgeBase} ${
+            hourly
+              ? "border-accent-line bg-accent-soft text-accent-dark"
+              : "border-line bg-paper text-body"
+          }`}
+        >
+          {sentLabel}
+        </span>
+        <PriorityBadge priority={insight.analysis.priority} />
+        <StatusBadge status={insight.leadStatus} />
+      </div>
+      <p className="mt-2 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+        {truncate(insight.post.content, 320)}
+      </p>
+      <p className="mt-1 text-xs leading-relaxed text-muted">
+        {insight.analysis.classification}
+        {insight.post.publishedAt
+          ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
+          : ""}
+      </p>
+      <p className="mt-3 whitespace-pre-line break-words rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5 text-[0.8125rem] leading-relaxed text-ink">
+        {insight.replyContent}
+      </p>
+      <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+        <span>
+          Sent{" "}
+          <time dateTime={insight.sentAt}>
+            {formatDateTime(insight.sentAt)}
+          </time>
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>Lead score {insight.analysis.score}/100</span>
+        {insight.remoteReplyId ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="break-all">Threads reply ID {insight.remoteReplyId}</span>
+          </>
+        ) : null}
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Link
+          href={`/leads/${insight.leadId}`}
+          className={`${buttonSmall} min-h-11 justify-center px-3 text-xs`}
+          aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
+        >
+          Open lead
+          <IconArrowRight className="h-3.5 w-3.5" />
+        </Link>
+        {insight.post.permalink ? (
+          <a
+            href={insight.post.permalink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
+          >
+            Open post
+            <IconExternal className="h-3.5 w-3.5" />
+          </a>
+        ) : null}
+      </div>
+    </li>
   );
 }
 
@@ -376,18 +474,24 @@ export default async function AutomationPage({
   const store = await getStore();
   const params = await searchParams;
   const page = parsePage(params.page);
-  const limit = 20;
+  const limit = RUNS_PER_PAGE;
   const offset = (page - 1) * limit;
   const sentPage = parsePage(params.sentPage);
   const sentTrigger = parseSentTrigger(params.sentTrigger);
+  const alertPage = parsePage(params.alertPage);
+  const eventPage = parsePage(params.eventPage);
   const eventLevel = parseEventLevel(params.eventLevel);
   const eventKind = parseEventKind(params.eventKind);
   const eventFilterOptions = {
     ...(eventLevel !== "all" ? { level: eventLevel } : {}),
     ...(eventKind !== "all" ? { kind: eventKind } : {}),
   };
-  const sentLimit = 10;
+  const sentLimit = SENT_PER_PAGE;
   const sentOffset = (sentPage - 1) * sentLimit;
+  const alertOffset = (alertPage - 1) * ALERTS_PER_PAGE;
+  const eventOffset = (eventPage - 1) * EVENTS_PER_PAGE;
+  const jobPage = parsePage(params.jobPage);
+  const jobOffset = (jobPage - 1) * JOBS_PER_PAGE;
   const now = new Date();
 
   const [
@@ -403,12 +507,14 @@ export default async function AutomationPage({
     automationEvents,
     filteredEventTotal,
     activeAlerts,
+    activeAlertCount,
     automationJobs,
-    retryableAutomationJobs,
+    jobsTotal,
     pendingJobs,
     runningJobs,
     deadLetterJobs,
     replyOutcomes,
+    replyOutcomeCount,
     recentHistories,
   ] = await Promise.all([
     store.getSearchSchedule(user.id),
@@ -427,40 +533,61 @@ export default async function AutomationPage({
     store.countAutomationSentReplies(user.id, "manual").catch(() => 0),
     getWorkspaceHealthForUser(user.id, { store }).catch(() => null),
     store
-      .listAutomationEvents(user.id, { limit: 20, ...eventFilterOptions })
+      .listAutomationEvents(user.id, {
+        limit: EVENTS_PER_PAGE,
+        offset: eventOffset,
+        ...eventFilterOptions,
+      })
       .catch(() => []),
     store
       .countAutomationEvents(user.id, eventFilterOptions)
       .catch(() => 0),
     store
-      .listAutomationAlerts(user.id, { limit: 20 })
+      .listAutomationAlerts(user.id, {
+        limit: ALERTS_PER_PAGE,
+        offset: alertOffset,
+      })
       .catch(() => []),
+    store.countAutomationAlerts
+      ? store.countAutomationAlerts(user.id).catch(() => 0)
+      : Promise.resolve(0),
     store
-      .listAutomationJobs(user.id, { limit: 50 })
+      .listAutomationJobs(user.id, {
+        limit: JOBS_PER_PAGE,
+        offset: jobOffset,
+      })
       .catch(() => []),
-    Promise.all([
-      store.listAutomationJobs(user.id, {
-        status: "dead_letter",
-        limit: 200,
-      }),
-      store.listAutomationJobs(user.id, { status: "pending", limit: 200 }),
-      store.listAutomationJobs(user.id, { status: "running", limit: 200 }),
-    ])
-      .then((groups) => groups.flat())
-      .catch(() => []),
+    store.countAutomationJobs(user.id).catch(() => 0),
     store.countAutomationJobs(user.id, "pending").catch(() => 0),
     store.countAutomationJobs(user.id, "running").catch(() => 0),
     store.countAutomationJobs(user.id, "dead_letter").catch(() => 0),
     store
       .listReplyOutcomes(user.id, { limit: 200 })
       .catch(() => []),
+    store.countReplyOutcomes
+      ? store.countReplyOutcomes(user.id).catch(() => 0)
+      : Promise.resolve(0),
     store.listSearchHistory(user.id, 100, 0).catch(() => []),
   ]);
   const automationJobsForDisplay = prioritizeAutomationJobsForDisplay(
-    [...automationJobs, ...retryableAutomationJobs],
-    { nowMs: now.getTime(), limit: 12 },
+    automationJobs,
+    { nowMs: now.getTime(), limit: JOBS_PER_PAGE },
   );
   const replyQuality = computeReplyQualityMetrics(replyOutcomes);
+  const replyOutcomeTotal = Math.max(replyOutcomeCount, replyOutcomes.length);
+  const activeAlertTotal = Math.max(
+    activeAlertCount,
+    activeAlerts.length + alertOffset,
+  );
+  const alertTotalPages = Math.max(
+    1,
+    Math.ceil(activeAlertTotal / ALERTS_PER_PAGE),
+  );
+  const eventTotalPages = Math.max(
+    1,
+    Math.ceil(filteredEventTotal / EVENTS_PER_PAGE),
+  );
+  const jobsTotalPages = Math.max(1, Math.ceil(jobsTotal / JOBS_PER_PAGE));
   const hasMore = offset + runs.length < totalRuns;
   const totalPages = Math.max(1, Math.ceil(totalRuns / limit));
   const latestRun = latestRuns[0] ?? null;
@@ -786,7 +913,7 @@ export default async function AutomationPage({
         </>
       )}
 
-      {activeAlerts.length > 0 ? (
+      {activeAlertTotal > 0 ? (
         <section
           className={`${cardClass} ${cardPad} mt-6`}
           aria-labelledby="automation-alerts-title"
@@ -801,37 +928,93 @@ export default async function AutomationPage({
               </h2>
             </div>
             <p className="text-xs text-muted" role="status">
-              {activeAlerts.length} {activeAlerts.length === 1 ? "alert" : "alerts"}
+              {activeAlertTotal}{" "}
+              {activeAlertTotal === 1 ? "alert" : "alerts"}
             </p>
           </div>
-          <ul className="mt-4 divide-y divide-line">
-            {activeAlerts.map((alert) => (
-              <li key={alert.id} className="py-3.5 first:pt-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`${badgeBase} ${
-                      alert.severity === "error"
-                        ? "border-[#f2c6c1] bg-danger-soft text-danger"
-                        : "border-[#f3e3b5] bg-warning-soft text-warning"
-                    }`}
-                  >
-                    {alert.severity === "error" ? "Error" : "Warning"}
-                  </span>
-                  <h3 className="break-words text-sm font-medium text-ink">
-                    {alert.title}
-                  </h3>
-                </div>
-                <p className="mt-1 break-words text-xs leading-relaxed text-body">
-                  {alert.message}
-                </p>
-                <p className="mt-1 text-[0.6875rem] text-muted">
-                  First seen {formatDateTime(alert.firstSeenAt)}{" "}
-                  <span aria-hidden="true">·</span> Last seen{" "}
-                  {formatDateTime(alert.lastSeenAt)}
-                </p>
-              </li>
-            ))}
-          </ul>
+          {activeAlerts.length === 0 ? (
+            <p className="mt-3 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
+              No alerts on this page.
+            </p>
+          ) : (
+            <ul className="mt-4 divide-y divide-line">
+              {activeAlerts.map((alert) => (
+                <li key={alert.id} className="py-3.5 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`${badgeBase} ${
+                        alert.severity === "error"
+                          ? "border-[#f2c6c1] bg-danger-soft text-danger"
+                          : "border-[#f3e3b5] bg-warning-soft text-warning"
+                      }`}
+                    >
+                      {alert.severity === "error" ? "Error" : "Warning"}
+                    </span>
+                    <h3 className="break-words text-sm font-medium text-ink">
+                      {alert.title}
+                    </h3>
+                  </div>
+                  <p className="mt-1 break-words text-xs leading-relaxed text-body">
+                    {alert.message}
+                  </p>
+                  <p className="mt-1 text-[0.6875rem] text-muted">
+                    First seen {formatDateTime(alert.firstSeenAt)}{" "}
+                    <span aria-hidden="true">·</span> Last seen{" "}
+                    {formatDateTime(alert.lastSeenAt)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {alertTotalPages > 1 ? (
+            <nav
+              aria-label="Automation alerts pagination"
+              className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4"
+            >
+              {alertPage > 1 ? (
+                <Link
+                  href={automationHref({
+                    page,
+                    sentTrigger,
+                    sentPage,
+                    alertPage: alertPage - 1,
+                    eventPage,
+                    eventLevel,
+                    eventKind,
+                    jobPage,
+                  })}
+                  className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
+                >
+                  Previous alerts
+                </Link>
+              ) : (
+                <span className="hidden sm:block" />
+              )}
+              <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
+                Page {Math.min(alertPage, alertTotalPages)} of {alertTotalPages}
+              </span>
+              {alertPage < alertTotalPages ? (
+                <Link
+                  href={automationHref({
+                    page,
+                    sentTrigger,
+                    sentPage,
+                    alertPage: alertPage + 1,
+                    eventPage,
+                    eventLevel,
+                    eventKind,
+                    jobPage,
+                  })}
+                  className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
+                >
+                  Next alerts
+                  <IconArrowRight className="h-4 w-4" />
+                </Link>
+              ) : (
+                <span className="hidden sm:block" />
+              )}
+            </nav>
+          ) : null}
         </section>
       ) : null}
 
@@ -960,20 +1143,27 @@ export default async function AutomationPage({
             {pendingJobs} pending <span aria-hidden="true">·</span>{" "}
             {runningJobs} running <span aria-hidden="true">·</span>{" "}
             {deadLetterJobs} dead-letter
+            {jobsTotalPages > 1
+              ? ` · Page ${Math.min(jobPage, jobsTotalPages)} of ${jobsTotalPages}`
+              : ""}
           </p>
         </div>
 
-        {automationJobs.length === 0 ? (
+        {jobsTotal === 0 ? (
           <p className="mt-3 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
             No durable jobs have been recorded yet. Runs will enqueue
             discovery, analysis, and reply jobs here.
+          </p>
+        ) : automationJobs.length === 0 ? (
+          <p className="mt-3 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
+            No durable jobs on this page.
           </p>
         ) : (
           <ul className="mt-4 divide-y divide-line">
             {automationJobsForDisplay.map((job) => (
               <li
                 key={job.id}
-                className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
+                className="flex flex-col gap-3 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -987,10 +1177,10 @@ export default async function AutomationPage({
                       Attempt {job.attempts}/{job.maxAttempts}
                     </span>
                   </div>
-                  <p className="mt-1 break-all text-xs text-muted">
+                  <p className="mt-1 break-words text-xs text-muted">
                     {truncate(job.dedupeKey, 120)}
                   </p>
-                  <p className="mt-0.5 text-[0.6875rem] text-muted">
+                  <p className="mt-0.5 text-[0.6875rem] leading-relaxed text-muted">
                     Available {formatDateTime(job.availableAt)}{" "}
                     <span aria-hidden="true">·</span> Updated{" "}
                     {formatDateTime(job.updatedAt)}
@@ -1008,6 +1198,55 @@ export default async function AutomationPage({
             ))}
           </ul>
         )}
+        {jobsTotalPages > 1 ? (
+          <nav
+            aria-label="Durable job queue pagination"
+            className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4"
+          >
+            {jobPage > 1 ? (
+              <Link
+                href={automationHref({
+                  page,
+                  sentTrigger,
+                  sentPage,
+                  alertPage,
+                  eventPage,
+                  eventLevel,
+                  eventKind,
+                  jobPage: jobPage - 1,
+                })}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
+              >
+                Previous jobs
+              </Link>
+            ) : (
+              <span className="hidden sm:block" />
+            )}
+            <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
+              Page {Math.min(jobPage, jobsTotalPages)} of {jobsTotalPages}
+            </span>
+            {jobPage < jobsTotalPages ? (
+              <Link
+                href={automationHref({
+                  page,
+                  sentTrigger,
+                  sentPage,
+                  alertPage,
+                  eventPage,
+                  eventLevel,
+                  eventKind,
+                  jobPage: jobPage + 1,
+                })}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
+              >
+                Next jobs
+                <IconArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <span className="hidden sm:block" />
+            )}
+          </nav>
+        ) : null}
       </section>
 
       <section
@@ -1041,11 +1280,13 @@ export default async function AutomationPage({
                   page,
                   sentTrigger,
                   sentPage,
+                  alertPage,
+                  jobPage,
                   eventLevel: level,
                   eventKind,
                 })}
                 aria-current={active ? "page" : undefined}
-                className={`${badgeBase} ${
+                className={`${badgeBase} min-h-11 px-3.5 sm:min-h-0 sm:px-2.5 ${
                   active
                     ? "border-accent-line bg-accent-soft text-accent-dark"
                     : "border-line bg-paper text-muted"
@@ -1067,6 +1308,12 @@ export default async function AutomationPage({
           {eventLevel !== "all" ? (
             <input type="hidden" name="eventLevel" value={eventLevel} />
           ) : null}
+          {alertPage > 1 ? (
+            <input type="hidden" name="alertPage" value={alertPage} />
+          ) : null}
+          {jobPage > 1 ? (
+            <input type="hidden" name="jobPage" value={jobPage} />
+          ) : null}
           <label
             htmlFor="event-kind-filter"
             className="text-xs font-medium text-body"
@@ -1077,7 +1324,7 @@ export default async function AutomationPage({
             id="event-kind-filter"
             name="eventKind"
             defaultValue={eventKind}
-            className="h-9 max-w-full rounded-full border border-line bg-surface px-3 text-xs text-ink"
+            className="min-h-11 max-w-full rounded-full border border-line bg-surface px-3 text-xs text-ink sm:min-h-9"
           >
             {EVENT_KIND_FILTERS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -1085,7 +1332,10 @@ export default async function AutomationPage({
               </option>
             ))}
           </select>
-          <button type="submit" className={`${buttonSmall} h-9 px-4`}>
+          <button
+            type="submit"
+            className={`${buttonSmall} min-h-11 px-4 sm:min-h-9`}
+          >
             Apply filter
           </button>
         </form>
@@ -1093,11 +1343,13 @@ export default async function AutomationPage({
           <p className="mt-3 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
             {eventLevel === "all" && eventKind === "all"
               ? "No automation events recorded yet."
-              : "No automation events match these filters."}
+              : eventPage > 1
+                ? "No automation events on this page."
+                : "No automation events match these filters."}
           </p>
         ) : (
           <ul className="mt-4 divide-y divide-line">
-            {automationEvents.slice(0, 15).map((event) => (
+            {automationEvents.map((event) => (
               <li key={event.id} className="py-3 first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -1111,7 +1363,7 @@ export default async function AutomationPage({
                   >
                     {event.level}
                   </span>
-                  <span className="font-mono text-[0.6875rem] text-muted">
+                  <span className="min-w-0 break-all font-mono text-[0.6875rem] text-muted">
                     {event.kind}
                   </span>
                   <time
@@ -1128,6 +1380,55 @@ export default async function AutomationPage({
             ))}
           </ul>
         )}
+        {eventTotalPages > 1 ? (
+          <nav
+            aria-label="Automation activity log pagination"
+            className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4"
+          >
+            {eventPage > 1 ? (
+              <Link
+                href={automationHref({
+                  page,
+                  sentTrigger,
+                  sentPage,
+                  alertPage,
+                  eventPage: eventPage - 1,
+                  eventLevel,
+                  eventKind,
+                  jobPage,
+                })}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
+              >
+                Previous events
+              </Link>
+            ) : (
+              <span className="hidden sm:block" />
+            )}
+            <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
+              Page {Math.min(eventPage, eventTotalPages)} of {eventTotalPages}
+            </span>
+            {eventPage < eventTotalPages ? (
+              <Link
+                href={automationHref({
+                  page,
+                  sentTrigger,
+                  sentPage,
+                  alertPage,
+                  eventPage: eventPage + 1,
+                  eventLevel,
+                  eventKind,
+                  jobPage,
+                })}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
+              >
+                Next events
+                <IconArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <span className="hidden sm:block" />
+            )}
+          </nav>
+        ) : null}
       </section>
 
       <section
@@ -1159,6 +1460,9 @@ export default async function AutomationPage({
             <dd className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-ink">
               {replyQuality.total}
             </dd>
+            <p className="mt-1 text-[0.6875rem] text-muted">
+              {replyOutcomeTotal} total recorded
+            </p>
           </div>
           <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
             <dt className="text-xs text-muted">Good replies</dt>
@@ -1275,12 +1579,20 @@ export default async function AutomationPage({
             return (
               <Link
                 key={option.value}
-                href={automationHref({ sentTrigger: option.value })}
+                href={automationHref({
+                  page,
+                  sentTrigger: option.value,
+                  alertPage,
+                  eventPage,
+                  eventLevel,
+                  eventKind,
+                  jobPage,
+                })}
                 aria-current={active ? "page" : undefined}
                 className={
                   active
-                    ? "inline-flex h-8 items-center gap-1.5 rounded-full border border-accent bg-accent px-3 text-xs font-medium text-white"
-                    : `${buttonSmall} h-8 px-3 text-xs`
+                    ? "inline-flex min-h-11 items-center gap-1.5 rounded-full border border-accent bg-accent px-3 text-xs font-medium text-white sm:min-h-9"
+                    : `${buttonSmall} min-h-11 px-3 text-xs sm:min-h-9`
                 }
               >
                 {option.label}
@@ -1324,8 +1636,16 @@ export default async function AutomationPage({
                 {sentOffset + sentReplies.length} of {sentTotal}
               </p>
             ) : null}
-            <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
-              <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+            <ul
+              className="mt-4 grid gap-3 lg:hidden"
+              aria-label="Auto-sent post insights"
+            >
+              {sentReplies.map((insight) => (
+                <SentPostCard key={insight.replyId} insight={insight} />
+              ))}
+            </ul>
+            <div className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 lg:block">
+              <table className="w-full min-w-[760px] border-collapse text-left text-sm">
                 <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
                   <tr>
                     <th scope="col" className="px-4 py-3 font-semibold">
@@ -1360,8 +1680,13 @@ export default async function AutomationPage({
                   page,
                   sentTrigger,
                   sentPage: sentPage - 1,
+                  alertPage,
+                  eventPage,
+                  eventLevel,
+                  eventKind,
+                  jobPage,
                 })}
-                className={`${buttonSecondary} flex-1 sm:flex-none`}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
               >
                 Previous posts
               </Link>
@@ -1377,8 +1702,13 @@ export default async function AutomationPage({
                   page,
                   sentTrigger,
                   sentPage: sentPage + 1,
+                  alertPage,
+                  eventPage,
+                  eventLevel,
+                  eventKind,
+                  jobPage,
                 })}
-                className={`${buttonSecondary} flex-1 sm:flex-none`}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
               >
                 Next posts
                 <IconArrowRight className="h-4 w-4" />
@@ -1430,100 +1760,178 @@ export default async function AutomationPage({
             </div>
           </div>
         ) : (
-          <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
-            <table className="w-full min-w-[980px] border-collapse text-left text-sm">
-              <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
-                <tr>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Run
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Timing
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Results
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {runs.map((run) => {
-                  const view = runView(run);
-                  return (
-                    <tr key={run.id} className="align-top">
-                      <td className="px-4 py-4 align-top">
-                        <div className="min-w-[200px] max-w-[320px] space-y-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-ink">
-                              {scheduleLabel(run)}
-                            </span>
-                            <span
-                              className={`${badgeBase} border-line bg-paper text-muted`}
-                            >
-                              {run.trigger === "manual"
-                                ? "Manual run"
-                                : "Hourly run"}
-                            </span>
-                            <ScheduleRunStatusBadge status={view.status} />
+          <>
+            <ul
+              className="mt-4 grid gap-3 lg:hidden"
+              aria-label="Automation run history"
+            >
+              {runs.map((run) => {
+                const view = runView(run);
+                return (
+                  <li
+                    key={run.id}
+                    className="min-w-0 rounded-card border border-line bg-surface p-4 shadow-card"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="break-words text-sm font-medium text-ink">
+                        {scheduleLabel(run)}
+                      </span>
+                      <span
+                        className={`${badgeBase} border-line bg-paper text-muted`}
+                      >
+                        {run.trigger === "manual" ? "Manual run" : "Hourly run"}
+                      </span>
+                      <ScheduleRunStatusBadge status={view.status} />
+                    </div>
+                    {run.goal.trim() && run.keywords.length > 0 ? (
+                      <p className="mt-1.5 break-words text-xs text-muted">
+                        Keywords: {run.keywords.join(", ")}
+                      </p>
+                    ) : null}
+                    <dl className="mt-3 grid gap-1 text-xs text-muted">
+                      <div className="flex flex-wrap gap-x-1.5">
+                        <dt>Started</dt>
+                        <dd className="text-body">
+                          <time dateTime={run.startedAt}>
+                            {formatDateTime(run.startedAt)}
+                          </time>
+                        </dd>
+                      </div>
+                      <div className="flex flex-wrap gap-x-1.5">
+                        <dt>Finished</dt>
+                        <dd className="text-body">
+                          <time dateTime={run.finishedAt}>
+                            {formatDateTime(run.finishedAt)}
+                          </time>
+                        </dd>
+                      </div>
+                      <div className="flex flex-wrap gap-x-1.5">
+                        <dt>Duration</dt>
+                        <dd className="text-body">
+                          {formatDuration(run.startedAt, run.finishedAt)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <div className="mt-3 border-t border-line pt-3">
+                      <RunMetrics run={run} view={view} />
+                      {view.errorMessage ? (
+                        <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
+                          {view.errorMessage}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="mt-3">
+                      {run.searchHistoryId ? (
+                        <Link
+                          href={`/history/${run.searchHistoryId}`}
+                          className={`${buttonSmall} min-h-11 w-full justify-center px-3 text-xs`}
+                          aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
+                        >
+                          View results
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-muted">No history</span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 lg:block">
+              <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+                <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
+                  <tr>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Run
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Timing
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Results
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {runs.map((run) => {
+                    const view = runView(run);
+                    return (
+                      <tr key={run.id} className="align-top">
+                        <td className="px-4 py-4 align-top">
+                          <div className="min-w-0 max-w-[320px] space-y-2 xl:min-w-[180px]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="break-words text-sm font-medium text-ink">
+                                {scheduleLabel(run)}
+                              </span>
+                              <span
+                                className={`${badgeBase} border-line bg-paper text-muted`}
+                              >
+                                {run.trigger === "manual"
+                                  ? "Manual run"
+                                  : "Hourly run"}
+                              </span>
+                              <ScheduleRunStatusBadge status={view.status} />
+                            </div>
+                            {run.goal.trim() && run.keywords.length > 0 ? (
+                              <p className="break-words text-xs text-muted">
+                                Keywords: {run.keywords.join(", ")}
+                              </p>
+                            ) : null}
                           </div>
-                          {run.goal.trim() && run.keywords.length > 0 ? (
-                            <p className="break-words text-xs text-muted">
-                              Keywords: {run.keywords.join(", ")}
+                        </td>
+                        <td className="px-4 py-4 align-top">
+                          <div className="min-w-0 space-y-1 text-xs text-muted xl:min-w-[150px]">
+                            <p>
+                              Started{" "}
+                              <time dateTime={run.startedAt}>
+                                {formatDateTime(run.startedAt)}
+                              </time>
                             </p>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 align-top">
-                        <div className="min-w-[170px] space-y-1 text-xs text-muted">
-                          <p>
-                            Started{" "}
-                            <time dateTime={run.startedAt}>
-                              {formatDateTime(run.startedAt)}
-                            </time>
-                          </p>
-                          <p>
-                            Finished{" "}
-                            <time dateTime={run.finishedAt}>
-                              {formatDateTime(run.finishedAt)}
-                            </time>
-                          </p>
-                          <p>
-                            Duration{" "}
-                            {formatDuration(run.startedAt, run.finishedAt)}
-                          </p>
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 align-top">
-                        <div className="min-w-[250px] max-w-[420px]">
-                          <RunMetrics run={run} view={view} />
-                          {view.errorMessage ? (
-                            <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
-                              {view.errorMessage}
+                            <p>
+                              Finished{" "}
+                              <time dateTime={run.finishedAt}>
+                                {formatDateTime(run.finishedAt)}
+                              </time>
                             </p>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 align-top">
-                        {run.searchHistoryId ? (
-                          <Link
-                            href={`/history/${run.searchHistoryId}`}
-                            className={`${buttonSmall} h-8 px-3 text-xs`}
-                            aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
-                          >
-                            View results
-                          </Link>
-                        ) : (
-                          <span className="text-xs text-muted">No history</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                            <p>
+                              Duration{" "}
+                              {formatDuration(run.startedAt, run.finishedAt)}
+                            </p>
+                          </div>
+                        </td>
+                        <td className="px-4 py-4 align-top">
+                          <div className="min-w-0 max-w-[420px] xl:min-w-[220px]">
+                            <RunMetrics run={run} view={view} />
+                            {view.errorMessage ? (
+                              <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
+                                {view.errorMessage}
+                              </p>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="px-4 py-4 align-top">
+                          {run.searchHistoryId ? (
+                            <Link
+                              href={`/history/${run.searchHistoryId}`}
+                              className={`${buttonSmall} h-10 px-3 text-xs xl:h-8`}
+                              aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
+                            >
+                              View results
+                            </Link>
+                          ) : (
+                            <span className="text-xs text-muted">No history</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {page > 1 || hasMore ? (
@@ -1537,8 +1945,13 @@ export default async function AutomationPage({
                   page: page - 1,
                   sentTrigger,
                   sentPage,
+                  alertPage,
+                  eventPage,
+                  eventLevel,
+                  eventKind,
+                  jobPage,
                 })}
-                className={`${buttonSecondary} flex-1 sm:flex-none`}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
               >
                 Previous
               </Link>
@@ -1554,8 +1967,13 @@ export default async function AutomationPage({
                   page: page + 1,
                   sentTrigger,
                   sentPage,
+                  alertPage,
+                  eventPage,
+                  eventLevel,
+                  eventKind,
+                  jobPage,
                 })}
-                className={`${buttonSecondary} flex-1 sm:flex-none`}
+                className={`${buttonSecondary} min-h-11 flex-1 sm:min-h-9 sm:flex-none`}
               >
                 Next
                 <IconArrowRight className="h-4 w-4" />

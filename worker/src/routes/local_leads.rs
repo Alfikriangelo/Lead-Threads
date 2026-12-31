@@ -1,7 +1,9 @@
 use serde_json::{json, Value};
 use worker::*;
 
-use crate::api::{into_response, json_success, read_json, ApiError, ApiResult};
+use crate::api::{
+    into_response, json_success, parse_pagination, query_param, read_json, ApiError, ApiResult,
+};
 use crate::auth::require_user;
 use crate::db;
 use crate::domain::find_unknown_keys;
@@ -518,8 +520,63 @@ pub async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn list_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
     let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
-    let items = db::list_local_leads(&db, &user.id).await?;
-    Ok(json_success(json!({ "items": items }), 200))
+    let (page, limit) = parse_pagination(&req)?;
+    let offset = (page - 1) * limit;
+    let status = query_param(&req, "status").filter(|value| {
+        matches!(
+            value.as_str(),
+            "NO_WEBSITE" | "SOCIAL_ONLY" | "HAS_WEBSITE"
+        )
+    });
+    let contact = query_param(&req, "contact").filter(|value| {
+        matches!(value.as_str(), "contacted" | "uncontacted")
+    });
+    let q = query_param(&req, "q");
+    let sort_contacted = query_param(&req, "sort").as_deref() == Some("contacted");
+    let place_ids_param = req.url().ok().and_then(|url| {
+        url.query_pairs()
+            .find(|(key, _)| key == "placeIds")
+            .map(|(_, value)| value.to_string())
+    });
+    let place_ids: Option<Vec<String>> = place_ids_param.map(|raw| {
+        raw.split(',')
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .collect()
+    });
+    let query = db::LocalLeadPageQuery {
+        place_ids: place_ids.as_deref(),
+        status: status.as_deref(),
+        contact: contact.as_deref(),
+        q: q.as_deref(),
+        sort_contacted,
+        limit,
+        offset,
+    };
+    let result = db::list_local_leads_page(&db, &user.id, &query).await?;
+    let has_more = offset + (result.items.len() as i64) < result.total;
+    Ok(json_success(
+        json!({
+            "items": result.items,
+            "page": page,
+            "limit": limit,
+            "total": result.total,
+            "scopeTotal": result.scope_total,
+            "hasMore": has_more,
+            "statusCounts": {
+                "all": result.scope_total,
+                "NO_WEBSITE": result.no_website,
+                "SOCIAL_ONLY": result.social_only,
+                "HAS_WEBSITE": result.has_website,
+            },
+            "contactCounts": {
+                "all": result.scope_total,
+                "contacted": result.contacted,
+                "uncontacted": result.uncontacted,
+            },
+        }),
+        200,
+    ))
 }
 
 pub async fn update(req: Request, ctx: RouteContext<()>) -> Result<Response> {

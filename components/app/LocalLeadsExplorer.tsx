@@ -16,6 +16,8 @@ import {
   type LocalWebsiteFilter,
   type LocalWebsiteStatus,
 } from "@/lib/domain";
+import { formatDateTime } from "@/lib/format";
+import type { LocalLeadPageResult } from "@/lib/store/types";
 import {
   IconAlert,
   IconArrowLeft,
@@ -58,14 +60,23 @@ type LocalLeadSearchResponse = {
 };
 
 const LOCAL_SEARCH_PREFS_KEY = "threads-local-leads:last-search:v1";
+const CURRENT_RESULTS_LIMIT = 10;
 
-const SAVED_LEADS_PAGE_SIZE = 6;
+type CurrentFilterState = {
+  page: number;
+  status?: LocalWebsiteStatus;
+  contact?: "contacted" | "uncontacted";
+  q: string;
+};
 
-type SavedListFilter = "all" | LocalWebsiteStatus;
+const INITIAL_RESULT_FILTERS: CurrentFilterState = {
+  page: 1,
+  q: "",
+};
 
-type SavedContactFilter = "all" | "contacted" | "uncontacted";
+type ContactFilter = "all" | "contacted" | "uncontacted";
 
-const SAVED_CONTACT_FILTERS: { value: SavedContactFilter; label: string }[] = [
+const CONTACT_FILTERS: { value: ContactFilter; label: string }[] = [
   { value: "all", label: "All contacts" },
   { value: "contacted", label: "Contacted" },
   { value: "uncontacted", label: "Not contacted" },
@@ -78,14 +89,6 @@ const STATUS_AVATAR_CLASSES: Record<LocalWebsiteStatus, string> = {
   SOCIAL_ONLY: "bg-warning-soft text-warning",
   HAS_WEBSITE: "border border-line bg-paper text-muted",
 };
-
-const SAVED_LIST_FILTERS: { value: SavedListFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  ...LOCAL_WEBSITE_STATUSES.map((status) => ({
-    value: status as SavedListFilter,
-    label: LOCAL_WEBSITE_STATUS_LABELS[status],
-  })),
-];
 
 function leadInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -103,14 +106,8 @@ function paginationItems(
   if (totalPages <= 7) {
     return Array.from({ length: totalPages }, (_, index) => index + 1);
   }
-  const start = Math.max(
-    2,
-    Math.min(currentPage - 1, totalPages - 4),
-  );
-  const end = Math.min(
-    totalPages - 1,
-    Math.max(currentPage + 1, 5),
-  );
+  const start = Math.max(2, Math.min(currentPage - 1, totalPages - 4));
+  const end = Math.min(totalPages - 1, Math.max(currentPage + 1, 5));
   const items: PaginationItem[] = [1];
   if (start > 2) items.push("ellipsis-start");
   for (let page = start; page <= end; page += 1) items.push(page);
@@ -213,12 +210,36 @@ function ConfidenceBadge({ confidence }: { confidence: LocalLeadConfidence }) {
   );
 }
 
+function buildResultsUrl(
+  placeIds: string[],
+  filters: CurrentFilterState,
+): string {
+  const params = new URLSearchParams();
+  params.set("placeIds", placeIds.join(","));
+  params.set("page", String(filters.page));
+  params.set("limit", String(CURRENT_RESULTS_LIMIT));
+  if (filters.status) params.set("status", filters.status);
+  if (filters.contact) params.set("contact", filters.contact);
+  const query = filters.q.trim();
+  if (query) params.set("q", query);
+  return `/api/local-leads/results?${params.toString()}`;
+}
+
 export default function LocalLeadsExplorer({
   configured,
 }: LocalLeadsExplorerProps) {
   const initialActiveQuery = "";
 
-  const [leads, setLeads] = useState<LocalBusinessLeadRecord[]>([]);
+  const [mapLeads, setMapLeads] = useState<LocalBusinessLeadRecord[]>([]);
+  const [matchedPlaceIds, setMatchedPlaceIds] = useState<string[] | null>(null);
+  const [pageResult, setPageResult] = useState<LocalLeadPageResult | null>(
+    null,
+  );
+  const [resultsPending, setResultsPending] = useState(false);
+  const [resultsError, setResultsError] = useState<string | null>(null);
+  const [resultFilters, setResultFilters] =
+    useState<CurrentFilterState>(INITIAL_RESULT_FILTERS);
+  const [reloadToken, setReloadToken] = useState(0);
   const [query, setQuery] = useState(initialActiveQuery);
   const [location, setLocation] = useState("");
   const [websiteFilter, setWebsiteFilter] =
@@ -234,11 +255,6 @@ export default function LocalLeadsExplorer({
   const [activeQuery, setActiveQuery] = useState(initialActiveQuery);
   const [focusKey, setFocusKey] = useState(0);
   const [areaStatus, setAreaStatus] = useState<AreaStatus | null>(null);
-  const [listFilter, setListFilter] = useState<SavedListFilter>("all");
-  const [contactFilter, setContactFilter] =
-    useState<SavedContactFilter>("all");
-  const [listQuery, setListQuery] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
   const listSectionRef = useRef<HTMLElement | null>(null);
 
   const pendingRef = useRef(false);
@@ -251,6 +267,7 @@ export default function LocalLeadsExplorer({
   const areaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queuedBoundsRef = useRef<LocalLeadViewport | null>(null);
   const aliveRef = useRef(true);
+  const resultRequestSeqRef = useRef(0);
 
   useEffect(() => {
     const stored = readStoredLocalSearchPrefs();
@@ -297,6 +314,44 @@ export default function LocalLeadsExplorer({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!matchedPlaceIds) return;
+    const requestSeq = ++resultRequestSeqRef.current;
+    const delay = resultFilters.q.trim() ? 250 : 0;
+    const timer = setTimeout(() => {
+      setResultsPending(true);
+      setResultsError(null);
+      void (async () => {
+        const result = await apiRequest<LocalLeadPageResult>(
+          buildResultsUrl(matchedPlaceIds, resultFilters),
+        );
+        if (!aliveRef.current || requestSeq !== resultRequestSeqRef.current) {
+          return;
+        }
+        setResultsPending(false);
+        if (!result.ok) {
+          setResultsError(result.error.message);
+          return;
+        }
+        const data = result.data;
+        if (
+          data.items.length === 0 &&
+          data.total > 0 &&
+          data.page > 1
+        ) {
+          const lastPage = Math.max(1, Math.ceil(data.total / data.limit));
+          setResultFilters((current) => ({
+            ...current,
+            page: Math.min(current.page, lastPage),
+          }));
+          return;
+        }
+        setPageResult(data);
+      })();
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [matchedPlaceIds, resultFilters, reloadToken]);
 
   function clearAreaTimer() {
     if (areaTimerRef.current) {
@@ -362,12 +417,19 @@ export default function LocalLeadsExplorer({
         websiteFilter: websiteFilterRef.current,
         requirePhone: requirePhoneRef.current,
       });
-      const { leads: nextLeads, stats } = result.data;
-      setLeads((current) => {
+      const {
+        leads: nextLeads,
+        matchedPlaceIds: nextMatched,
+        stats,
+      } = result.data;
+      setMapLeads((current) => {
         const byId = new Map(current.map((lead) => [lead.id, lead]));
         for (const lead of nextLeads) byId.set(lead.id, lead);
         return Array.from(byId.values());
       });
+      setMatchedPlaceIds((current) =>
+        Array.from(new Set([...(current ?? []), ...nextMatched])),
+      );
       setSelectedId((current) =>
         current && nextLeads.some((lead) => lead.id === current)
           ? current
@@ -442,12 +504,15 @@ export default function LocalLeadsExplorer({
       setError(result.error.message);
       return;
     }
-    const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } = result.data;
-    setLeads(nextLeads);
-    setListFilter("all");
-    setContactFilter("all");
-    setListQuery("");
-    setCurrentPage(1);
+    const {
+      leads: nextLeads,
+      matchedPlaceIds: nextMatched,
+      stats,
+    } = result.data;
+    setMapLeads(nextLeads);
+    setResultFilters(INITIAL_RESULT_FILTERS);
+    setMatchedPlaceIds(Array.from(new Set(nextMatched)));
+    setSelectedId(null);
     activeQueryRef.current = trimmedQuery;
     setActiveQuery(trimmedQuery);
     writeStoredLocalSearchPrefs({
@@ -459,7 +524,7 @@ export default function LocalLeadsExplorer({
     const firstMatched = nextMatched[0]
       ? nextLeads.find((lead) => lead.placeId === nextMatched[0])
       : undefined;
-    setSelectedId(firstMatched?.id ?? null);
+    if (firstMatched) setSelectedId(firstMatched.id);
     setNotice(
       `Fetched ${stats.fetchedCount} places from Google Maps. ${stats.matchedCount} matched your filters and are shown in this search. Saved local leads are available on the Saved Local Leads page.`,
     );
@@ -484,9 +549,10 @@ export default function LocalLeadsExplorer({
       return;
     }
     const updated = result.data.lead;
-    setLeads((current) =>
+    setMapLeads((current) =>
       current.map((item) => (item.id === updated.id ? updated : item)),
     );
+    setReloadToken((value) => value + 1);
     setNotice(
       nextContacted
         ? `${updated.name} marked as contacted. It now appears in the Local business leads group on the Leads page.`
@@ -511,61 +577,48 @@ export default function LocalLeadsExplorer({
       setError(result.error.message);
       return;
     }
-    const nextLeads = leads.filter((item) => item.id !== lead.id);
-    setLeads(nextLeads);
+    const nextMapLeads = mapLeads.filter((item) => item.id !== lead.id);
+    setMapLeads(nextMapLeads);
+    setMatchedPlaceIds((current) =>
+      (current ?? []).filter((placeId) => placeId !== lead.placeId),
+    );
     if (selectedId === lead.id) {
-      setSelectedId(nextLeads[0]?.id ?? null);
+      setSelectedId(nextMapLeads[0]?.id ?? null);
     }
     setNotice(`Removed ${lead.name} from saved local leads.`);
   }
 
-  const statusCounts = leads.reduce<Record<SavedListFilter, number>>(
-    (counts, lead) => {
-      counts.all += 1;
-      counts[lead.websiteStatus] += 1;
-      return counts;
-    },
-    { all: 0, NO_WEBSITE: 0, SOCIAL_ONLY: 0, HAS_WEBSITE: 0 },
-  );
-  const contactCounts = leads.reduce<Record<SavedContactFilter, number>>(
-    (counts, lead) => {
-      counts.all += 1;
-      counts[lead.contacted ? "contacted" : "uncontacted"] += 1;
-      return counts;
-    },
-    { all: 0, contacted: 0, uncontacted: 0 },
-  );
-  const normalizedListQuery = listQuery.trim().toLowerCase();
-  const filteredLeads = leads.filter((lead) => {
-    if (listFilter !== "all" && lead.websiteStatus !== listFilter) {
-      return false;
-    }
-    if (contactFilter === "contacted" && !lead.contacted) return false;
-    if (contactFilter === "uncontacted" && lead.contacted) return false;
-    if (!normalizedListQuery) return true;
-    return [lead.name, lead.category ?? "", lead.address ?? "", lead.phone ?? ""]
-      .join(" ")
-      .toLowerCase()
-      .includes(normalizedListQuery);
-  });
-  const totalPages = Math.max(
-    1,
-    Math.ceil(filteredLeads.length / SAVED_LEADS_PAGE_SIZE),
-  );
-  const safePage = Math.min(currentPage, totalPages);
-  const pageStart = (safePage - 1) * SAVED_LEADS_PAGE_SIZE;
-  const pagedLeads = filteredLeads.slice(
-    pageStart,
-    pageStart + SAVED_LEADS_PAGE_SIZE,
-  );
+  const statusCounts = pageResult?.statusCounts ?? {
+    all: 0,
+    NO_WEBSITE: 0,
+    SOCIAL_ONLY: 0,
+    HAS_WEBSITE: 0,
+  };
+  const contactCounts = pageResult?.contactCounts ?? {
+    all: 0,
+    contacted: 0,
+    uncontacted: 0,
+  };
+  const total = pageResult?.total ?? 0;
+  const scopeTotal = pageResult?.scopeTotal ?? 0;
+  const resultItems = pageResult?.items ?? [];
+  const limit = pageResult?.limit ?? CURRENT_RESULTS_LIMIT;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(resultFilters.page, totalPages);
+  const pageStart = total === 0 ? 0 : (safePage - 1) * limit;
   const hasListFilters =
-    listFilter !== "all" ||
-    contactFilter !== "all" ||
-    normalizedListQuery.length > 0;
+    Boolean(resultFilters.status) ||
+    Boolean(resultFilters.contact) ||
+    resultFilters.q.trim().length > 0;
+  const hasActiveSearch = matchedPlaceIds !== null;
+
+  function updateFilters(patch: Partial<CurrentFilterState>) {
+    setResultFilters((current) => ({ ...current, ...patch }));
+  }
 
   function goToPage(page: number) {
     const nextPage = Math.min(Math.max(1, page), totalPages);
-    setCurrentPage(nextPage);
+    updateFilters({ page: nextPage });
     listSectionRef.current?.scrollIntoView({
       behavior: "smooth",
       block: "start",
@@ -573,10 +626,65 @@ export default function LocalLeadsExplorer({
   }
 
   function clearListFilters() {
-    setListFilter("all");
-    setContactFilter("all");
-    setListQuery("");
-    setCurrentPage(1);
+    setResultFilters({ ...INITIAL_RESULT_FILTERS });
+  }
+
+  function renderResultActions(lead: LocalBusinessLeadRecord) {
+    const phoneHref = lead.phone
+      ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+      : null;
+    return (
+      <div className="grid grid-cols-2 gap-2 xl:flex xl:flex-wrap xl:gap-1.5">
+        {lead.googleMapsUrl ? (
+          <a
+            href={lead.googleMapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${buttonSmall} min-h-11 px-3 text-xs xl:h-10 xl:min-h-10`}
+          >
+            Maps
+            <IconExternal className="h-3.5 w-3.5" />
+          </a>
+        ) : null}
+        {phoneHref ? (
+          <a
+            href={phoneHref}
+            className={`${buttonSmall} min-h-11 px-3 text-xs xl:h-10 xl:min-h-10`}
+          >
+            Call
+          </a>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => void onToggleContacted(lead)}
+          disabled={
+            contactPendingId === lead.id || deletingId === lead.id
+          }
+          aria-pressed={lead.contacted}
+          className={`${buttonSmall} min-h-11 px-3 text-xs xl:h-10 xl:min-h-10 ${
+            lead.contacted
+              ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
+              : ""
+          }`}
+        >
+          <IconCheck className="h-3.5 w-3.5" />
+          {contactPendingId === lead.id
+            ? "Saving..."
+            : lead.contacted
+              ? "Not contacted"
+              : "Contacted"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void onDelete(lead)}
+          disabled={deletingId === lead.id}
+          className={`${buttonSmall} min-h-11 px-3 text-xs text-danger hover:border-danger hover:bg-danger-soft xl:h-10 xl:min-h-10`}
+        >
+          <IconTrash className="h-3.5 w-3.5" />
+          {deletingId === lead.id ? "Removing..." : "Remove"}
+        </button>
+      </div>
+    );
   }
 
   return (
@@ -586,7 +694,7 @@ export default function LocalLeadsExplorer({
         aria-labelledby="local-search-title"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h2 id="local-search-title" className={sectionTitleClass}>
               Find local businesses
             </h2>
@@ -628,7 +736,7 @@ export default function LocalLeadsExplorer({
 
         <form onSubmit={onSearch} className="mt-4 space-y-4">
           <div className="grid gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="local-query" className={labelClass}>
                 Business category or keyword
               </label>
@@ -646,7 +754,7 @@ export default function LocalLeadsExplorer({
                 className={inputClass}
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="local-location" className={labelClass}>
                 City or area (optional)
               </label>
@@ -666,7 +774,7 @@ export default function LocalLeadsExplorer({
           </div>
 
           <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-end">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="local-website-filter" className={labelClass}>
                 Website status
               </label>
@@ -698,8 +806,8 @@ export default function LocalLeadsExplorer({
                 ))}
               </select>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex h-11 cursor-pointer items-center gap-2.5 rounded-control border border-line-strong bg-surface px-3.5 text-sm text-body">
+            <div className="flex min-w-0 flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control border border-line-strong bg-surface px-3.5 text-sm text-body">
                 <input
                   type="checkbox"
                   checked={requirePhone}
@@ -718,7 +826,7 @@ export default function LocalLeadsExplorer({
                     }
                   }}
                   disabled={!configured || pending}
-                  className="h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
+                  className="h-4 w-4 shrink-0 rounded border-line-strong accent-[#4a3bd0]"
                 />
                 Require a public phone number
               </label>
@@ -750,7 +858,7 @@ export default function LocalLeadsExplorer({
                 Map
               </h2>
               <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-                {leads.length} {leads.length === 1 ? "result" : "results"}
+                {mapLeads.length} {mapLeads.length === 1 ? "result" : "results"}
               </span>
             </div>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
@@ -770,7 +878,7 @@ export default function LocalLeadsExplorer({
             ) : null}
             <div className="mt-4">
               <LocalLeadsMap
-                leads={leads}
+                leads={mapLeads}
                 selectedId={selectedId}
                 focusKey={focusKey}
                 onSelect={setSelectedId}
@@ -824,41 +932,51 @@ export default function LocalLeadsExplorer({
                 Search results
               </h2>
               <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-                {leads.length} {leads.length === 1 ? "result" : "results"}
+                {scopeTotal} {scopeTotal === 1 ? "result" : "results"}
               </span>
             </div>
 
-            {leads.length > 0 ? (
-              <div className="mt-4 space-y-3 rounded-card border border-line bg-paper/60 p-3">
+            {hasActiveSearch && scopeTotal > 0 ? (
+              <div className="mt-4 space-y-3 rounded-card border border-line bg-paper/60 p-3 sm:p-4">
                 <div
                   className="flex flex-wrap items-center gap-2"
                   role="group"
                   aria-label="Filter search results by website status"
                 >
-                  {SAVED_LIST_FILTERS.map((option) => {
-                    const active = listFilter === option.value;
+                  {(
+                    ["all", ...LOCAL_WEBSITE_STATUSES] as Array<
+                      "all" | LocalWebsiteStatus
+                    >
+                  ).map((value) => {
+                    const active = (resultFilters.status ?? "all") === value;
+                    const label =
+                      value === "all"
+                        ? "All"
+                        : LOCAL_WEBSITE_STATUS_LABELS[value];
                     return (
                       <button
-                        key={option.value}
+                        key={value}
                         type="button"
-                        onClick={() => {
-                          setListFilter(option.value);
-                          setCurrentPage(1);
-                        }}
+                        onClick={() =>
+                          updateFilters({
+                            page: 1,
+                            status: value === "all" ? undefined : value,
+                          })
+                        }
                         aria-pressed={active}
-                        className={`${buttonBase} h-8 border px-3 text-xs ${
+                        className={`${buttonBase} min-h-11 border px-3 text-xs sm:min-h-9 ${
                           active
                             ? "border-accent bg-accent text-white"
                             : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
                         }`}
                       >
-                        {option.label}
+                        {label}
                         <span
                           className={`font-mono text-[0.6875rem] ${
                             active ? "text-white/80" : "text-muted"
                           }`}
                         >
-                          {statusCounts[option.value]}
+                          {statusCounts[value]}
                         </span>
                       </button>
                     );
@@ -869,18 +987,24 @@ export default function LocalLeadsExplorer({
                   role="group"
                   aria-label="Filter search results by contact status"
                 >
-                  {SAVED_CONTACT_FILTERS.map((option) => {
-                    const active = contactFilter === option.value;
+                  {CONTACT_FILTERS.map((option) => {
+                    const active =
+                      (resultFilters.contact ?? "all") === option.value;
                     return (
                       <button
                         key={option.value}
                         type="button"
-                        onClick={() => {
-                          setContactFilter(option.value);
-                          setCurrentPage(1);
-                        }}
+                        onClick={() =>
+                          updateFilters({
+                            page: 1,
+                            contact:
+                              option.value === "all"
+                                ? undefined
+                                : option.value,
+                          })
+                        }
                         aria-pressed={active}
-                        className={`${buttonBase} h-8 border px-3 text-xs ${
+                        className={`${buttonBase} min-h-11 border px-3 text-xs sm:min-h-9 ${
                           active
                             ? "border-accent bg-accent text-white"
                             : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
@@ -899,41 +1023,42 @@ export default function LocalLeadsExplorer({
                   })}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label htmlFor="saved-leads-filter" className="sr-only">
+                  <label htmlFor="current-results-filter" className="sr-only">
                     Filter search results by name, category, address, or phone
                   </label>
                   <input
-                    id="saved-leads-filter"
+                    id="current-results-filter"
                     type="search"
-                    value={listQuery}
-                    onChange={(event) => {
-                      setListQuery(event.target.value);
-                      setCurrentPage(1);
-                    }}
+                    value={resultFilters.q}
+                    onChange={(event) =>
+                      updateFilters({ q: event.target.value, page: 1 })
+                    }
                     placeholder="Filter by name, category, address, or phone..."
                     autoComplete="off"
-                    className={`${inputClass} min-w-0 flex-1 basis-full sm:basis-56 sm:max-w-md`}
+                    maxLength={100}
+                    className={`${inputClass} min-w-0 flex-1 basis-full sm:basis-56`}
                   />
                   {hasListFilters ? (
                     <button
                       type="button"
                       onClick={clearListFilters}
-                      className={buttonSmall}
+                      className={`${buttonSmall} min-h-11 px-4 text-xs sm:min-h-9`}
                     >
                       Clear filters
                     </button>
                   ) : null}
                   <span className="w-full text-xs text-muted sm:ml-auto sm:w-auto">
-                    {filteredLeads.length} of {leads.length} shown
+                    {total} of {scopeTotal} shown
+                    {resultsPending ? " · updating..." : ""}
                   </span>
                 </div>
               </div>
             ) : null}
 
-            {error ? (
+            {error || resultsError ? (
               <div className={`${alertErrorClass} mt-3`} role="alert">
                 <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
+                <span>{error ?? resultsError}</span>
               </div>
             ) : null}
             {notice ? (
@@ -943,7 +1068,7 @@ export default function LocalLeadsExplorer({
               </div>
             ) : null}
 
-            {leads.length === 0 ? (
+            {!hasActiveSearch ? (
               <div className={`${emptyStateClass} mt-4`}>
                 <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
                   <IconMap className="h-5 w-5" />
@@ -959,7 +1084,26 @@ export default function LocalLeadsExplorer({
                   </p>
                 </div>
               </div>
-            ) : filteredLeads.length === 0 ? (
+            ) : pageResult === null && resultsPending ? (
+              <p className="mt-4 rounded-card border border-dashed border-line-strong bg-paper/50 p-6 text-center text-sm text-muted" role="status">
+                Loading results...
+              </p>
+            ) : scopeTotal === 0 ? (
+              <div className={`${emptyStateClass} mt-4`}>
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
+                  <IconMap className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
+                    No matching businesses in this search
+                  </h3>
+                  <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-body">
+                    No places matched your filters. Try a different category,
+                    location, or website status.
+                  </p>
+                </div>
+              </div>
+            ) : total === 0 ? (
               <div className={`${emptyStateClass} mt-4`}>
                 <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
                   <IconSearch className="h-5 w-5" />
@@ -970,13 +1114,13 @@ export default function LocalLeadsExplorer({
                   </h3>
                   <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-body">
                     Try a different keyword or clear the filters to see all{" "}
-                    {leads.length} current{" "}
-                    {leads.length === 1 ? "result" : "results"}.
+                    {scopeTotal} current{" "}
+                    {scopeTotal === 1 ? "result" : "results"}.
                   </p>
                   <button
                     type="button"
                     onClick={clearListFilters}
-                    className={`${buttonSmall} mt-3`}
+                    className={`${buttonSmall} mt-3 min-h-11 px-4`}
                   >
                     Clear filters
                   </button>
@@ -984,32 +1128,187 @@ export default function LocalLeadsExplorer({
               </div>
             ) : (
               <>
-                <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
-                  <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+                <ul
+                  className="mt-4 grid gap-3 xl:hidden"
+                  aria-label="Current search results"
+                  aria-busy={resultsPending}
+                >
+                  {resultItems.map((lead) => {
+                    const selected = lead.id === selectedId;
+                    const hasCoordinates =
+                      lead.latitude !== null && lead.longitude !== null;
+                    const closed =
+                      lead.businessStatus !== null &&
+                      lead.businessStatus !== "OPERATIONAL";
+                    const phoneHref = lead.phone
+                      ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+                      : null;
+                    return (
+                      <li
+                        key={lead.id}
+                        className={`min-w-0 rounded-card border p-3.5 shadow-card sm:p-4 ${
+                          selected
+                            ? "border-accent bg-accent-soft/40"
+                            : "border-line bg-surface"
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <span
+                            aria-hidden="true"
+                            className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                              STATUS_AVATAR_CLASSES[lead.websiteStatus]
+                            }`}
+                          >
+                            {leadInitials(lead.name)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedId(lead.id)}
+                              aria-pressed={selected}
+                              aria-label={`Show ${lead.name} on the map`}
+                              className="break-words text-left text-sm font-semibold leading-snug text-ink hover:text-accent"
+                            >
+                              {lead.name}
+                            </button>
+                            <p className="mt-0.5 break-words text-xs text-muted">
+                              {lead.category ?? "Uncategorized local business"}
+                            </p>
+                            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                              <span>
+                                <span aria-hidden="true" className="text-warning">
+                                  ★
+                                </span>{" "}
+                                {lead.rating !== null
+                                  ? lead.rating.toFixed(1)
+                                  : "No rating"}
+                                {lead.reviewCount !== null
+                                  ? ` (${lead.reviewCount})`
+                                  : ""}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>Updated {formatDateTime(lead.updatedAt)}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          <WebsiteStatusBadge status={lead.websiteStatus} />
+                          <span
+                            className={`${badgeBase} ${
+                              lead.contacted
+                                ? "border-[#bfe3d2] bg-positive-soft text-positive"
+                                : "border-line bg-paper text-muted"
+                            }`}
+                          >
+                            {lead.contacted ? (
+                              <IconCheck className="h-3.5 w-3.5" />
+                            ) : null}
+                            {lead.contacted ? "Contacted" : "Not contacted"}
+                          </span>
+                          <ConfidenceBadge confidence={lead.confidence} />
+                          {closed ? (
+                            <span
+                              className={`${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`}
+                            >
+                              {businessStatusLabel(
+                                lead.businessStatus ?? "",
+                              )}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                          <div className="min-w-0">
+                            <dt className="font-medium text-muted">Website</dt>
+                            <dd className="mt-0.5 break-words text-body">
+                              {lead.websiteUrl ? (
+                                <a
+                                  href={lead.websiteUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-accent underline-offset-2 hover:underline"
+                                >
+                                  {websiteHost(lead.websiteUrl)}
+                                </a>
+                              ) : (
+                                "None listed"
+                              )}
+                            </dd>
+                          </div>
+                          <div className="min-w-0">
+                            <dt className="font-medium text-muted">Phone</dt>
+                            <dd className="mt-0.5 break-words text-body">
+                              {lead.phone && phoneHref ? (
+                                <a
+                                  href={phoneHref}
+                                  className="text-accent underline-offset-2 hover:underline"
+                                >
+                                  {lead.phone}
+                                </a>
+                              ) : (
+                                "No public phone"
+                              )}
+                            </dd>
+                          </div>
+                          <div className="min-w-0 sm:col-span-2">
+                            <dt className="font-medium text-muted">Location</dt>
+                            <dd className="mt-0.5 break-words leading-relaxed text-body">
+                              {lead.address ?? "No address"}
+                              <span className="mt-1 block text-[0.6875rem] text-muted">
+                                <span className="font-mono">
+                                  {hasCoordinates
+                                    ? `${lead.latitude?.toFixed(5)}, ${lead.longitude?.toFixed(5)}`
+                                    : "No coordinates"}
+                                </span>
+                                {" · "}
+                                {lead.businessStatus
+                                  ? businessStatusLabel(lead.businessStatus)
+                                  : "Unknown status"}
+                                {" · "}Source:{" "}
+                                {LOCAL_LEAD_SOURCE_LABELS[lead.source]}
+                              </span>
+                            </dd>
+                          </div>
+                        </dl>
+
+                        <div className="mt-3.5">
+                          {renderResultActions(lead)}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                <div
+                  className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 xl:block"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Current search results table, scroll horizontally if needed"
+                  aria-busy={resultsPending}
+                >
+                  <table className="w-full min-w-[1040px] border-collapse text-left text-sm">
                     <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
                       <tr>
-                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                        <th scope="col" className="px-4 py-3 font-semibold">
                           Business
                         </th>
-                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                        <th scope="col" className="px-4 py-3 font-semibold">
                           Website
                         </th>
-                        <th scope="col" className="px-3 py-2.5 font-semibold">
-                          Phone
+                        <th scope="col" className="px-4 py-3 font-semibold">
+                          Contact
                         </th>
-                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                        <th scope="col" className="px-4 py-3 font-semibold">
                           Location
                         </th>
-                        <th scope="col" className="px-3 py-2.5 font-semibold">
-                          Status
-                        </th>
-                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                        <th scope="col" className="px-4 py-3 font-semibold">
                           Actions
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
-                      {pagedLeads.map((lead) => {
+                      {resultItems.map((lead) => {
                         const selected = lead.id === selectedId;
                         const hasCoordinates =
                           lead.latitude !== null && lead.longitude !== null;
@@ -1026,7 +1325,7 @@ export default function LocalLeadsExplorer({
                               selected ? "bg-accent-soft/50" : "bg-surface"
                             }
                           >
-                            <td className="px-3 py-3 align-top">
+                            <td className="px-4 py-4 align-top">
                               <div className="flex items-start gap-2.5">
                                 <span
                                   aria-hidden="true"
@@ -1036,22 +1335,25 @@ export default function LocalLeadsExplorer({
                                 >
                                   {leadInitials(lead.name)}
                                 </span>
-                                <div className="min-w-0">
+                                <div className="min-w-0 max-w-[240px]">
                                   <button
                                     type="button"
                                     onClick={() => setSelectedId(lead.id)}
                                     aria-pressed={selected}
                                     aria-label={`Show ${lead.name} on the map`}
-                                    className="text-left font-medium leading-snug text-ink hover:text-accent"
+                                    className="break-words text-left font-medium leading-snug text-ink hover:text-accent"
                                   >
                                     {lead.name}
                                   </button>
-                                  <p className="mt-0.5 text-xs text-muted">
+                                  <p className="mt-0.5 break-words text-xs text-muted">
                                     {lead.category ??
                                       "Uncategorized local business"}
                                   </p>
                                   <p className="mt-1 text-xs text-muted">
-                                    <span aria-hidden="true" className="text-warning">
+                                    <span
+                                      aria-hidden="true"
+                                      className="text-warning"
+                                    >
                                       ★
                                     </span>{" "}
                                     {lead.rating !== null
@@ -1064,14 +1366,14 @@ export default function LocalLeadsExplorer({
                                 </div>
                               </div>
                             </td>
-                            <td className="px-3 py-3 align-top">
+                            <td className="px-4 py-4 align-top">
                               <WebsiteStatusBadge status={lead.websiteStatus} />
                               {lead.websiteUrl ? (
                                 <a
                                   href={lead.websiteUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="mt-1 block max-w-[180px] break-all text-xs text-accent underline-offset-2 hover:underline"
+                                  className="mt-1 block max-w-[190px] break-words text-xs text-accent underline-offset-2 hover:underline"
                                 >
                                   {websiteHost(lead.websiteUrl)}
                                 </a>
@@ -1081,43 +1383,7 @@ export default function LocalLeadsExplorer({
                                 </p>
                               )}
                             </td>
-                            <td className="px-3 py-3 align-top">
-                              {lead.phone && phoneHref ? (
-                                <a
-                                  href={phoneHref}
-                                  className="text-xs text-accent underline-offset-2 hover:underline"
-                                >
-                                  {lead.phone}
-                                </a>
-                              ) : (
-                                <span className="text-xs text-muted">
-                                  No public phone
-                                </span>
-                              )}
-                            </td>
-                            <td className="max-w-[240px] px-3 py-3 align-top">
-                              {lead.address ? (
-                                <p className="text-xs leading-relaxed text-body">
-                                  {lead.address}
-                                </p>
-                              ) : (
-                                <p className="text-xs text-muted">
-                                  No address
-                                </p>
-                              )}
-                              <p className="mt-1 text-[0.6875rem] text-muted">
-                                <span className="font-mono">
-                                  {hasCoordinates
-                                    ? `${lead.latitude?.toFixed(5)}, ${lead.longitude?.toFixed(5)}`
-                                    : "No coordinates"}
-                                </span>
-                                {" · "}
-                                {lead.businessStatus
-                                  ? businessStatusLabel(lead.businessStatus)
-                                  : "Unknown status"}
-                              </p>
-                            </td>
-                            <td className="px-3 py-3 align-top">
+                            <td className="px-4 py-4 align-top">
                               <div className="flex flex-wrap gap-1.5">
                                 <span
                                   className={`${badgeBase} ${
@@ -1144,65 +1410,49 @@ export default function LocalLeadsExplorer({
                                   </span>
                                 ) : null}
                               </div>
-                              <p className="mt-1.5 text-[0.6875rem] text-muted">
+                              <p className="mt-2 break-words text-xs">
+                                {lead.phone && phoneHref ? (
+                                  <a
+                                    href={phoneHref}
+                                    className="text-accent underline-offset-2 hover:underline"
+                                  >
+                                    {lead.phone}
+                                  </a>
+                                ) : (
+                                  <span className="text-muted">
+                                    No public phone
+                                  </span>
+                                )}
+                              </p>
+                              <p className="mt-1 text-[0.6875rem] text-muted">
                                 Source:{" "}
                                 {LOCAL_LEAD_SOURCE_LABELS[lead.source]}
                               </p>
                             </td>
-                            <td className="px-3 py-3 align-top">
-                              <div className="flex flex-wrap gap-1.5">
-                                {lead.googleMapsUrl ? (
-                                  <a
-                                    href={lead.googleMapsUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className={`${buttonSmall} h-8 px-2.5 text-xs`}
-                                  >
-                                    Maps
-                                    <IconExternal className="h-3 w-3" />
-                                  </a>
-                                ) : null}
-                                {phoneHref ? (
-                                  <a
-                                    href={phoneHref}
-                                    className={`${buttonSmall} h-8 px-2.5 text-xs`}
-                                  >
-                                    Call
-                                  </a>
-                                ) : null}
-                                <button
-                                  type="button"
-                                  onClick={() => void onToggleContacted(lead)}
-                                  disabled={
-                                    contactPendingId === lead.id ||
-                                    deletingId === lead.id
-                                  }
-                                  aria-pressed={lead.contacted}
-                                  className={`${buttonSmall} h-8 px-2.5 text-xs ${
-                                    lead.contacted
-                                      ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
-                                      : ""
-                                  }`}
-                                >
-                                  <IconCheck className="h-3 w-3" />
-                                  {contactPendingId === lead.id
-                                    ? "Saving..."
-                                    : lead.contacted
-                                      ? "Not contacted"
-                                      : "Contacted"}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void onDelete(lead)}
-                                  disabled={deletingId === lead.id}
-                                  className={`${buttonSmall} h-8 px-2.5 text-xs text-danger hover:border-danger hover:bg-danger-soft`}
-                                >
-                                  <IconTrash className="h-3 w-3" />
-                                  {deletingId === lead.id
-                                    ? "Removing..."
-                                    : "Remove"}
-                                </button>
-                              </div>
+                            <td className="max-w-[290px] px-4 py-4 align-top">
+                              {lead.address ? (
+                                <p className="break-words text-xs leading-relaxed text-body">
+                                  {lead.address}
+                                </p>
+                              ) : (
+                                <p className="text-xs text-muted">
+                                  No address
+                                </p>
+                              )}
+                              <p className="mt-1 break-words text-[0.6875rem] text-muted">
+                                <span className="font-mono">
+                                  {hasCoordinates
+                                    ? `${lead.latitude?.toFixed(5)}, ${lead.longitude?.toFixed(5)}`
+                                    : "No coordinates"}
+                                </span>
+                                {" · "}
+                                {lead.businessStatus
+                                  ? businessStatusLabel(lead.businessStatus)
+                                  : "Unknown status"}
+                              </p>
+                            </td>
+                            <td className="px-4 py-4 align-top">
+                              {renderResultActions(lead)}
                             </td>
                           </tr>
                         );
@@ -1216,18 +1466,12 @@ export default function LocalLeadsExplorer({
                     Showing{" "}
                     <span className="font-medium text-ink">
                       {pageStart + 1}–
-                      {Math.min(
-                        pageStart + SAVED_LEADS_PAGE_SIZE,
-                        filteredLeads.length,
-                      )}
+                      {Math.min(pageStart + limit, total)}
                     </span>{" "}
-                    of{" "}
-                    <span className="font-medium text-ink">
-                      {filteredLeads.length}
-                    </span>{" "}
+                    of <span className="font-medium text-ink">{total}</span>{" "}
                     {hasListFilters
-                      ? `matching (${leads.length} current results)`
-                      : filteredLeads.length === 1
+                      ? `matching (${scopeTotal} current results)`
+                      : total === 1
                         ? "current result"
                         : "current results"}
                   </p>
@@ -1240,7 +1484,7 @@ export default function LocalLeadsExplorer({
                         type="button"
                         onClick={() => goToPage(safePage - 1)}
                         disabled={safePage <= 1}
-                        className={buttonSmall}
+                        className={`${buttonSmall} min-h-11 sm:min-h-9`}
                         aria-label="Previous page"
                       >
                         <IconArrowLeft className="h-3.5 w-3.5" />
@@ -1256,7 +1500,7 @@ export default function LocalLeadsExplorer({
                               item === safePage ? "page" : undefined
                             }
                             aria-label={`Page ${item}`}
-                            className={`${buttonBase} h-9 min-w-9 border px-3 text-[0.8125rem] ${
+                            className={`${buttonBase} min-h-11 min-w-11 border px-3 text-[0.8125rem] sm:min-h-9 sm:min-w-9 ${
                               item === safePage
                                 ? "border-accent bg-accent text-white"
                                 : "border-line-strong bg-surface text-ink hover:border-accent hover:bg-accent-soft"
@@ -1278,7 +1522,7 @@ export default function LocalLeadsExplorer({
                         type="button"
                         onClick={() => goToPage(safePage + 1)}
                         disabled={safePage >= totalPages}
-                        className={buttonSmall}
+                        className={`${buttonSmall} min-h-11 sm:min-h-9`}
                         aria-label="Next page"
                       >
                         <span className="hidden sm:inline">Next</span>

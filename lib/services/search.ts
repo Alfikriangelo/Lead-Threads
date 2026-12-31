@@ -52,10 +52,13 @@ import { recordMetric } from "@/lib/observability";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { filterSearchResultsByCriteria } from "@/lib/search-plan";
 import { getStore } from "@/lib/store";
+import { buildSearchResultPage } from "@/lib/search-results-page";
 import type {
   ClaimedSearchResultAnalysis,
   DataStore,
   SearchHistoryResultInput,
+  SearchResultListQuery,
+  SearchResultPageResult,
 } from "@/lib/store/types";
 import type { SearchInput } from "@/lib/validation";
 import { savePostAnalysis } from "./analysis";
@@ -106,6 +109,33 @@ export async function getSearchHistoryDetailForUser(
   if (!history) return null;
   const items = await store.getSearchHistoryResults(userId, historyId);
   return { history, items };
+}
+
+export async function getSearchHistoryResultsPageForUser(
+  userId: string,
+  historyId: string,
+  query: SearchResultListQuery,
+  options: { store?: DataStore } = {},
+): Promise<{
+  history: SearchHistoryRecord;
+  result: SearchResultPageResult;
+} | null> {
+  const store = options.store ?? (await getStore());
+  if (store.listSearchHistoryResultsPage) {
+    const result = await store.listSearchHistoryResultsPage(
+      userId,
+      historyId,
+      query,
+    );
+    if (!result) return null;
+    const history = await store.getSearchHistory(userId, historyId);
+    if (!history) return null;
+    return { history, result };
+  }
+  const history = await store.getSearchHistory(userId, historyId);
+  if (!history) return null;
+  const items = await store.getSearchHistoryResults(userId, historyId);
+  return { history, result: buildSearchResultPage(items, query) };
 }
 
 /** Upper bound for one analysis batch endpoint invocation (Vercel route maxDuration 60s). */

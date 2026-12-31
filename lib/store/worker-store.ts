@@ -27,8 +27,12 @@ import type {
   LeadListPageQuery,
   LeadListPageResult,
   ListAutomationSentRepliesOptions,
+  LocalLeadListQuery,
+  LocalLeadPageResult,
   SearchHistoryDetail,
   SearchHistoryPageResult,
+  SearchResultListQuery,
+  SearchResultPageResult,
 } from "./types";
 
 type PagedItems<T> = {
@@ -290,6 +294,53 @@ export class WorkerStore implements DataStore {
     }
   }
 
+  async listSearchHistoryResultsPage(
+    _userId: string,
+    historyId: string,
+    query: SearchResultListQuery,
+  ): Promise<SearchResultPageResult | null> {
+    try {
+      const page = clampInt(query.page, 1, 1, 10_000);
+      const limit = clampInt(query.limit, 10, 1, 50);
+      const data = await workerData<
+        Partial<SearchResultPageResult> & { items?: SearchResultItem[] }
+      >(`/api/search-history/${encodeURIComponent(historyId)}`, {
+        searchParams: {
+          page,
+          limit,
+          categories: query.categories?.join(",") || undefined,
+        },
+      });
+      const items = data.items ?? [];
+      return {
+        items,
+        page: data.page ?? page,
+        limit: data.limit ?? limit,
+        total: data.total ?? items.length,
+        unfilteredTotal: data.unfilteredTotal ?? data.total ?? items.length,
+        hasMore:
+          typeof data.hasMore === "boolean"
+            ? data.hasMore
+            : (page - 1) * limit + items.length < (data.total ?? items.length),
+        categoryCounts: data.categoryCounts ?? [],
+        metrics: data.metrics ?? {
+          total: data.unfilteredTotal ?? 0,
+          completed: 0,
+          failed: 0,
+          pending: 0,
+          running: 0,
+          skipped: 0,
+          attempts: 0,
+          rateLimited: 0,
+          heuristic: 0,
+        },
+      };
+    } catch (error) {
+      if (isNotFoundApiError(error)) return null;
+      throw error;
+    }
+  }
+
   async findSearchResultHistoryLinks(
     _userId: string,
     historyIds: string[],
@@ -333,6 +384,56 @@ export class WorkerStore implements DataStore {
       "/api/local-leads",
     );
     return data.items ?? [];
+  }
+
+  async listLocalLeadsPage(
+    _userId: string,
+    query: LocalLeadListQuery,
+  ): Promise<LocalLeadPageResult> {
+    const page = clampInt(query.page, 1, 1, 10_000);
+    const limit = clampInt(query.limit, 15, 1, 100);
+    const data = await workerData<Partial<LocalLeadPageResult>>(
+      "/api/local-leads",
+      {
+        searchParams: {
+          page,
+          limit,
+          status: query.websiteStatus,
+          contact: query.contact,
+          q: clampText(query.query?.trim(), 100),
+          sort: query.sort,
+          placeIds:
+            query.placeIds !== undefined
+              ? query.placeIds.join(",")
+              : undefined,
+        },
+      },
+    );
+    const items = data.items ?? [];
+    const total = data.total ?? items.length;
+    const scopeTotal = data.scopeTotal ?? total;
+    return {
+      items,
+      page: data.page ?? page,
+      limit: data.limit ?? limit,
+      total,
+      scopeTotal,
+      hasMore:
+        typeof data.hasMore === "boolean"
+          ? data.hasMore
+          : (page - 1) * limit + items.length < total,
+      statusCounts: data.statusCounts ?? {
+        all: scopeTotal,
+        NO_WEBSITE: 0,
+        SOCIAL_ONLY: 0,
+        HAS_WEBSITE: 0,
+      },
+      contactCounts: data.contactCounts ?? {
+        all: scopeTotal,
+        contacted: 0,
+        uncontacted: scopeTotal,
+      },
+    };
   }
 
   async listContactedLocalLeads(
@@ -702,18 +803,40 @@ export class WorkerStore implements DataStore {
 
   async listAutomationAlerts(
     _userId: string,
-    options: { includeResolved?: boolean; limit?: number } = {},
+    options: {
+      includeResolved?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {},
   ): Promise<AutomationAlertRecord[]> {
     const data = await workerData<PagedItems<AutomationAlertRecord>>(
       "/api/automation/alerts",
       {
         searchParams: {
           limit: clampInt(options?.limit, 20, 1, 200),
+          offset: clampOffset(options?.offset),
           includeResolved: options?.includeResolved ? "true" : undefined,
         },
       },
     );
     return data.items ?? [];
+  }
+
+  async countAutomationAlerts(
+    _userId: string,
+    options: { includeResolved?: boolean } = {},
+  ): Promise<number> {
+    const data = await workerData<PagedItems<AutomationAlertRecord>>(
+      "/api/automation/alerts",
+      {
+        searchParams: {
+          limit: 1,
+          offset: 0,
+          includeResolved: options?.includeResolved ? "true" : undefined,
+        },
+      },
+    );
+    return data.total ?? 0;
   }
 
   resolveAutomationAlert(): ReturnType<DataStore["resolveAutomationAlert"]> {
@@ -815,6 +938,14 @@ export class WorkerStore implements DataStore {
       },
     );
     return data.items ?? [];
+  }
+
+  async countReplyOutcomes(_userId: string): Promise<number> {
+    const data = await workerData<PagedItems<ReplyOutcomeRecord>>(
+      "/api/reply-outcomes",
+      { searchParams: { limit: 1, offset: 0 } },
+    );
+    return data.total ?? 0;
   }
 
   async deleteWorkspaceData(_userId: string): Promise<void> {

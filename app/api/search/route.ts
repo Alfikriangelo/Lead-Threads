@@ -7,6 +7,7 @@ import {
 } from "@/lib/api";
 import { getSessionUser } from "@/lib/auth";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { buildSearchResultPage } from "@/lib/search-results-page";
 import { runSearch } from "@/lib/services/search";
 import {
   firstIssue,
@@ -42,11 +43,16 @@ export async function POST(request: Request) {
 
     enforceRateLimit(user.id, "search", { limit: 30, windowMs: 60_000 });
     const outcome = await runSearch(user.id, parsed.data);
+    const resultPage = buildSearchResultPage(outcome.items, {
+      page: 1,
+      limit: 10,
+    });
     return jsonSuccess({
       searchId: outcome.history.id,
       source: outcome.source,
       status: outcome.status,
       items: outcome.items,
+      resultPage,
       hasMore: outcome.hasMore,
       nextCursor: outcome.nextCursor,
       note: outcome.note,

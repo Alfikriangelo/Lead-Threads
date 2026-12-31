@@ -24,6 +24,7 @@ import type {
   LocalLeadSearchAreaInput,
   LocalLeadSearchAreaRecord,
   LocalLeadUpsertInput,
+  LocalWebsiteStatus,
   PostRecord,
   PostIntent,
   Priority,
@@ -32,6 +33,7 @@ import type {
   ReplyRejectionReason,
   ReplySendSource,
   ReplySuggestionRecord,
+  SearchAnalysisMetrics,
   SearchHistoryRecord,
   SearchParameters,
   SearchResultItem,
@@ -217,6 +219,61 @@ export type SearchHistoryPageResult = {
   hasMore?: boolean;
 };
 
+export type LocalLeadListQuery = {
+  page: number;
+  limit: number;
+  websiteStatus?: LocalWebsiteStatus;
+  contact?: "contacted" | "uncontacted";
+  query?: string;
+  /** Newest updated first by default; contacted view sorts by contacted date. */
+  sort?: "recent" | "contacted";
+  /** Restrict counts and rows to one current search's matched place ids. */
+  placeIds?: string[];
+};
+
+export type LocalLeadStatusCounts = {
+  all: number;
+  NO_WEBSITE: number;
+  SOCIAL_ONLY: number;
+  HAS_WEBSITE: number;
+};
+
+export type LocalLeadContactCounts = {
+  all: number;
+  contacted: number;
+  uncontacted: number;
+};
+
+export type LocalLeadPageResult = {
+  items: LocalBusinessLeadRecord[];
+  page: number;
+  limit: number;
+  /** Rows matching current filters and search scope. */
+  total: number;
+  /** Rows in the current scope before filters. */
+  scopeTotal: number;
+  hasMore: boolean;
+  statusCounts: LocalLeadStatusCounts;
+  contactCounts: LocalLeadContactCounts;
+};
+
+export type SearchResultListQuery = {
+  page: number;
+  limit: number;
+  categories?: LeadCategory[];
+};
+
+export type SearchResultPageResult = {
+  items: SearchResultItem[];
+  page: number;
+  limit: number;
+  total: number;
+  unfilteredTotal: number;
+  hasMore: boolean;
+  categoryCounts: Array<{ category: LeadCategory; count: number }>;
+  metrics: SearchAnalysisMetrics;
+};
+
 export type LeadDashboardSummary = {
   total: number;
   highPriority: number;
@@ -374,6 +431,12 @@ export interface DataStore {
     userId: string,
     historyId: string,
   ): Promise<SearchHistoryDetail | null>;
+  /** Server-filtered, paginated stored results for one history record. */
+  listSearchHistoryResultsPage?(
+    userId: string,
+    historyId: string,
+    query: SearchResultListQuery,
+  ): Promise<SearchResultPageResult | null>;
   /** Newest history whose analysis queue is still queued or running. */
   findLatestActiveSearchHistory(
     userId: string,
@@ -436,6 +499,11 @@ export interface DataStore {
     inputs: LocalLeadUpsertInput[],
   ): Promise<LocalBusinessLeadRecord[]>;
   listLocalLeads(userId: string): Promise<LocalBusinessLeadRecord[]>;
+  /** Server-filtered and paginated local business leads. */
+  listLocalLeadsPage?(
+    userId: string,
+    query: LocalLeadListQuery,
+  ): Promise<LocalLeadPageResult>;
   /** Contacted local leads shown in their own Leads page group. */
   listContactedLocalLeads(
     userId: string,
@@ -585,8 +653,16 @@ export interface DataStore {
   ): Promise<AutomationAlertRecord>;
   listAutomationAlerts(
     userId: string,
-    options?: { includeResolved?: boolean; limit?: number },
+    options?: {
+      includeResolved?: boolean;
+      limit?: number;
+      offset?: number;
+    },
   ): Promise<AutomationAlertRecord[]>;
+  countAutomationAlerts?(
+    userId: string,
+    options?: { includeResolved?: boolean },
+  ): Promise<number>;
   resolveAutomationAlert(userId: string, alertKey: string): Promise<boolean>;
 
   /** Atomic per-post auto-reply claim with lease recovery. */
@@ -661,6 +737,7 @@ export interface DataStore {
     userId: string,
     options?: { limit?: number; offset?: number },
   ): Promise<ReplyOutcomeRecord[]>;
+  countReplyOutcomes?(userId: string): Promise<number>;
 
   /** Clears workspace data but keeps the user account and login. */
   deleteWorkspaceData(userId: string): Promise<void>;

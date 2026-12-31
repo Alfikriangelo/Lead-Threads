@@ -7,7 +7,7 @@ use crate::api::{
 };
 use crate::auth::require_user;
 use crate::db;
-use crate::domain::summarize_search_analysis;
+use crate::domain::{sort_by_published_at_desc, summarize_search_analysis, LEAD_CATEGORIES};
 use crate::rate_limit;
 
 fn rate_limited() -> ApiError {
@@ -53,12 +53,94 @@ async fn get_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let Some(history) = db::get_search_history(&db, &user.id, &id).await? else {
         return Err(ApiError::not_found("Search history record not found."));
     };
-    let items = db::get_search_history_results(&db, &user.id, &id).await?;
+    let mut items = db::get_search_history_results(&db, &user.id, &id).await?;
+    sort_by_published_at_desc(&mut items, |item| item.post.published_at.as_deref());
     let metrics = summarize_search_analysis(&items).to_json();
+    let paged = query_param(&req, "page").is_some()
+        || query_param(&req, "limit").is_some()
+        || query_param(&req, "categories").is_some();
+    if !paged {
+        return Ok(json_success(
+            json!({
+                "history": history,
+                "items": items,
+                "metrics": metrics,
+            }),
+            200,
+        ));
+    }
+    let (page, limit) = parse_pagination(&req)?;
+    let limit = limit.clamp(1, 50);
+    let categories: Vec<String> = query_param(&req, "categories")
+        .map(|raw| {
+            raw.split(',')
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(invalid) = categories
+        .iter()
+        .find(|category| !LEAD_CATEGORIES.contains(&category.as_str()))
+    {
+        return Err(ApiError::new(
+            "INVALID_REQUEST",
+            format!("Unknown category: {invalid}"),
+            400,
+        ));
+    }
+    let mut counts: Vec<(&str, i64)> = Vec::new();
+    for category in LEAD_CATEGORIES {
+        let count = items
+            .iter()
+            .filter(|item| {
+                item.analysis
+                    .as_ref()
+                    .map(|analysis| analysis.classification.as_str() == category)
+                    .unwrap_or(false)
+            })
+            .count() as i64;
+        if count > 0 {
+            counts.push((category, count));
+        }
+    }
+    let category_counts: Vec<Value> = counts
+        .into_iter()
+        .map(|(category, count)| json!({ "category": category, "count": count }))
+        .collect();
+    let unfiltered_total = items.len() as i64;
+    let filtered: Vec<crate::models::SearchResultItem> = if categories.is_empty() {
+        items
+    } else {
+        items
+            .into_iter()
+            .filter(|item| {
+                item.analysis
+                    .as_ref()
+                    .map(|analysis| categories.iter().any(|category| category == &analysis.classification))
+                    .unwrap_or(false)
+            })
+            .collect()
+    };
+    let total = filtered.len() as i64;
+    let start = ((page - 1) * limit).max(0) as usize;
+    let page_items: Vec<crate::models::SearchResultItem> = filtered
+        .iter()
+        .skip(start)
+        .take(limit as usize)
+        .cloned()
+        .collect();
+    let has_more = start as i64 + page_items.len() as i64 < total;
     Ok(json_success(
         json!({
             "history": history,
-            "items": items,
+            "items": page_items,
+            "page": page,
+            "limit": limit,
+            "total": total,
+            "unfilteredTotal": unfiltered_total,
+            "hasMore": has_more,
+            "categoryCounts": category_counts,
             "metrics": metrics,
         }),
         200,

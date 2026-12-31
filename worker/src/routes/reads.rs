@@ -87,7 +87,8 @@ async fn reply_outcomes_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<
     let (limit, offset) = parse_limit_offset(&req, 50, 200)?;
     let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
     let items = db::list_reply_outcomes(&db, &user.id, limit, offset).await?;
-    Ok(json_success(json!({ "items": items }), 200))
+    let total = db::count_reply_outcomes(&db, &user.id).await?;
+    Ok(json_success(json!({ "items": items, "total": total }), 200))
 }
 
 pub async fn search_history_links(req: Request, ctx: RouteContext<()>) -> Result<Response> {
@@ -188,13 +189,18 @@ pub async fn automation_alerts(req: Request, ctx: RouteContext<()>) -> Result<Re
 
 async fn automation_alerts_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
     let user = require_user(&req, &ctx.env).await?;
-    let (limit, _) = parse_limit_offset(&req, 20, 200)?;
+    let (limit, offset) = parse_limit_offset(&req, 20, 200)?;
     let include_resolved = query_param(&req, "includeResolved")
         .map(|value| value.eq_ignore_ascii_case("true") || value == "1")
         .unwrap_or(false);
     let db = ctx.env.d1("DB").map_err(ApiError::internal)?;
-    let items = db::list_automation_alerts(&db, &user.id, include_resolved, limit).await?;
-    Ok(json_success(json!({ "items": items }), 200))
+    let items =
+        db::list_automation_alerts(&db, &user.id, include_resolved, limit, offset).await?;
+    let total = db::count_automation_alerts(&db, &user.id, include_resolved).await?;
+    Ok(json_success(
+        json!({ "items": items, "total": total }),
+        200,
+    ))
 }
 
 pub async fn automation_jobs(req: Request, ctx: RouteContext<()>) -> Result<Response> {

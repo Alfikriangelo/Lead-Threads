@@ -17,6 +17,7 @@ import {
   isSearchSource,
   isThreadsCommunityId,
   normalizeThreadsCommunityIds,
+  applyLeadFilters,
   replySendSourcesForTrigger,
   sortByPublishedAtDesc,
   type AnalysisFeedback,
@@ -60,6 +61,7 @@ import {
   sanitizeAutomationText,
 } from "@/lib/observability";
 import { normalizeLearnedPreferences } from "@/lib/learning";
+import { buildSearchResultPage } from "@/lib/search-results-page";
 import type { SupabaseServerClient } from "./supabase/server";
 import type {
   ClaimAutomationJobInput,
@@ -71,7 +73,11 @@ import type {
   EnqueueAutomationJobInput,
   ListAutomationEventsOptions,
   ListAutomationJobsOptions,
+  LeadListPageQuery,
+  LeadListPageResult,
   ListAutomationSentRepliesOptions,
+  LocalLeadListQuery,
+  LocalLeadPageResult,
   MarkReplySentInput,
   RecoverOrphanedAutomationJobsInput,
   RecoverOrphanedAutomationJobsResult,
@@ -80,6 +86,8 @@ import type {
   SaveConnectionInput,
   SearchHistoryAutomationOutcomeCounts,
   SearchHistoryResultInput,
+  SearchResultListQuery,
+  SearchResultPageResult,
   UpdateSearchHistoryInput,
   UpdateSearchResultStatusInput,
   UpdateSearchScheduleRunInput,
@@ -921,6 +929,17 @@ export class SupabaseStore implements DataStore {
     return sortByPublishedAtDesc(items, (item) => item.post.publishedAt);
   }
 
+  async listSearchHistoryResultsPage(
+    userId: string,
+    historyId: string,
+    query: SearchResultListQuery,
+  ): Promise<SearchResultPageResult | null> {
+    const history = await this.getSearchHistory(userId, historyId);
+    if (!history) return null;
+    const items = await this.getSearchHistoryResults(userId, historyId);
+    return buildSearchResultPage(items, query);
+  }
+
   async findSearchResultHistoryLinks(
     userId: string,
     historyIds: string[],
@@ -1162,6 +1181,130 @@ export class SupabaseStore implements DataStore {
       .limit(500);
     if (error) fail("Could not load local business leads", error);
     return asRows(data).map(mapLocalLead);
+  }
+
+  async listLocalLeadsPage(
+    userId: string,
+    query: LocalLeadListQuery,
+  ): Promise<LocalLeadPageResult> {
+    const page = Math.min(10_000, Math.max(1, Math.floor(query.page || 1)));
+    const limit = Math.min(100, Math.max(1, Math.floor(query.limit || 15)));
+    const placeIds =
+      query.placeIds !== undefined
+        ? Array.from(new Set(query.placeIds.filter(Boolean)))
+        : null;
+    if (placeIds && placeIds.length === 0) {
+      return {
+        items: [],
+        page,
+        limit,
+        total: 0,
+        scopeTotal: 0,
+        hasMore: false,
+        statusCounts: {
+          all: 0,
+          NO_WEBSITE: 0,
+          SOCIAL_ONLY: 0,
+          HAS_WEBSITE: 0,
+        },
+        contactCounts: { all: 0, contacted: 0, uncontacted: 0 },
+      };
+    }
+    const countLeads = async (options: {
+      websiteStatus?: LocalLeadListQuery["websiteStatus"];
+      contacted?: boolean;
+    } = {}): Promise<number> => {
+      let countQuery = this.supabase
+        .from("local_business_leads")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId);
+      if (placeIds) countQuery = countQuery.in("place_id", placeIds);
+      if (options.websiteStatus !== undefined) {
+        countQuery = countQuery.eq("website_status", options.websiteStatus);
+      }
+      if (options.contacted !== undefined) {
+        countQuery = countQuery.eq("contacted", options.contacted);
+      }
+      const { count, error } = await countQuery;
+      if (error) fail("Could not count local business leads", error);
+      return count ?? 0;
+    };
+
+    const [
+      scopeTotal,
+      noWebsite,
+      socialOnly,
+      hasWebsite,
+      contacted,
+      uncontacted,
+    ] = await Promise.all([
+      countLeads(),
+      countLeads({ websiteStatus: "NO_WEBSITE" }),
+      countLeads({ websiteStatus: "SOCIAL_ONLY" }),
+      countLeads({ websiteStatus: "HAS_WEBSITE" }),
+      countLeads({ contacted: true }),
+      countLeads({ contacted: false }),
+    ]);
+
+    let pageQuery = this.supabase
+      .from("local_business_leads")
+      .select("*", { count: "exact" })
+      .eq("user_id", userId);
+    if (placeIds) pageQuery = pageQuery.in("place_id", placeIds);
+    if (query.websiteStatus !== undefined) {
+      pageQuery = pageQuery.eq("website_status", query.websiteStatus);
+    }
+    if (query.contact === "contacted") {
+      pageQuery = pageQuery.eq("contacted", true);
+    } else if (query.contact === "uncontacted") {
+      pageQuery = pageQuery.eq("contacted", false);
+    }
+    const search = query.query?.trim().replace(/[%,()]/g, " ");
+    if (search) {
+      pageQuery = pageQuery.or(
+        [
+          `name.ilike.%${search}%`,
+          `category.ilike.%${search}%`,
+          `address.ilike.%${search}%`,
+          `phone.ilike.%${search}%`,
+        ].join(","),
+      );
+    }
+    if (query.sort === "contacted") {
+      pageQuery = pageQuery
+        .order("contacted_at", { ascending: false })
+        .order("updated_at", { ascending: false });
+    } else {
+      pageQuery = pageQuery
+        .order("updated_at", { ascending: false })
+        .order("created_at", { ascending: false });
+    }
+    const start = (page - 1) * limit;
+    const { data, count, error } = await pageQuery
+      .order("id", { ascending: false })
+      .range(start, start + limit - 1);
+    if (error) fail("Could not load local business leads", error);
+    const items = asRows(data).map(mapLocalLead);
+    const total = count ?? items.length;
+    return {
+      items,
+      page,
+      limit,
+      total,
+      scopeTotal,
+      hasMore: start + items.length < total,
+      statusCounts: {
+        all: scopeTotal,
+        NO_WEBSITE: noWebsite,
+        SOCIAL_ONLY: socialOnly,
+        HAS_WEBSITE: hasWebsite,
+      },
+      contactCounts: {
+        all: scopeTotal,
+        contacted,
+        uncontacted,
+      },
+    };
   }
 
   async listContactedLocalLeads(
@@ -1821,6 +1964,113 @@ export class SupabaseStore implements DataStore {
     return items;
   }
 
+  async listLeadsPage(
+    userId: string,
+    query: LeadListPageQuery,
+  ): Promise<LeadListPageResult> {
+    const page = Math.min(10_000, Math.max(1, Math.floor(query.page || 1)));
+    const limit = Math.min(100, Math.max(1, Math.floor(query.limit || 20)));
+    const start = (page - 1) * limit;
+    const hasFilters = Boolean(
+      query.status ||
+        query.priority ||
+        query.category ||
+        query.source ||
+        query.query?.trim(),
+    );
+    const selectColumns = [
+      "*, post:posts(*)",
+      query.priority || query.category
+        ? "analysis:lead_analysis!inner(*)"
+        : "analysis:lead_analysis(*)",
+    ].join(", ");
+
+    const applyFilters = <
+      T extends {
+        eq: (column: string, value: unknown) => T;
+      },
+    >(
+      builder: T,
+    ): T => {
+      let next = builder;
+      if (query.status) next = next.eq("status", query.status);
+      if (query.priority) next = next.eq("analysis.priority", query.priority);
+      if (query.category) {
+        next = next.eq("analysis.classification", query.category);
+      }
+      if (query.source) next = next.eq("post.source", query.source);
+      return next;
+    };
+
+    let allTotal: number | undefined;
+    if (hasFilters) {
+      const { count, error } = await this.supabase
+        .from("leads")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId);
+      if (error) fail("Could not count leads", error);
+      allTotal = count ?? 0;
+    }
+
+    const search = query.query?.trim();
+    if (search) {
+      // Free-text search spans the joined post and analysis fields. Filter the
+      // bounded base set in SQL first, then apply the same predicate and page
+      // server-side so the browser never receives an unpaged result list.
+      const baseQuery = applyFilters(
+        this.supabase
+          .from("leads")
+          .select(selectColumns)
+          .eq("user_id", userId),
+      );
+      const { data, error } = await baseQuery
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false });
+      if (error) fail("Could not load leads", error);
+      const mapped: LeadListItem[] = [];
+      for (const row of asRows(data)) {
+        const item = mapLeadJoin(row);
+        if (item) mapped.push(item);
+      }
+      const filtered = applyLeadFilters(mapped, { query: search });
+      const items = filtered.slice(start, start + limit);
+      return {
+        items,
+        page,
+        limit,
+        total: filtered.length,
+        allTotal: allTotal ?? filtered.length,
+        hasMore: start + items.length < filtered.length,
+      };
+    }
+
+    const pageQuery = applyFilters(
+      this.supabase
+        .from("leads")
+        .select(selectColumns, { count: "exact" })
+        .eq("user_id", userId),
+    );
+    const { data, count, error } = await pageQuery
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(start, start + limit - 1);
+    if (error) fail("Could not load leads", error);
+    const items: LeadListItem[] = [];
+    for (const row of asRows(data)) {
+      const item = mapLeadJoin(row);
+      if (item) items.push(item);
+    }
+    const total = count ?? items.length;
+    return {
+      items,
+      page,
+      limit,
+      total,
+      allTotal: allTotal ?? total,
+      hasMore: start + items.length < total,
+    };
+  }
+
   async getLeadDetail(
     userId: string,
     leadId: string,
@@ -2051,9 +2301,14 @@ export class SupabaseStore implements DataStore {
 
   async listAutomationAlerts(
     userId: string,
-    options: { includeResolved?: boolean; limit?: number } = {},
+    options: {
+      includeResolved?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {},
   ): Promise<AutomationAlertRecord[]> {
     const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
     let query = this.supabase
       .from("automation_alerts")
       .select("*")
@@ -2062,9 +2317,23 @@ export class SupabaseStore implements DataStore {
     const { data, error } = await query
       .order("last_seen_at", { ascending: false })
       .order("id", { ascending: false })
-      .limit(limit);
+      .range(offset, offset + limit - 1);
     if (error) fail("Could not load automation alerts", error);
     return asRows(data).map(mapAutomationAlert);
+  }
+
+  async countAutomationAlerts(
+    userId: string,
+    options: { includeResolved?: boolean } = {},
+  ): Promise<number> {
+    let query = this.supabase
+      .from("automation_alerts")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    if (options.includeResolved !== true) query = query.is("resolved_at", null);
+    const { count, error } = await query;
+    if (error) fail("Could not count automation alerts", error);
+    return count ?? 0;
   }
 
   async resolveAutomationAlert(
@@ -2567,6 +2836,15 @@ export class SupabaseStore implements DataStore {
       .range(offset, offset + limit - 1);
     if (error) fail("Could not load reply outcomes", error);
     return asRows(data).map(mapReplyOutcome);
+  }
+
+  async countReplyOutcomes(userId: string): Promise<number> {
+    const { count, error } = await this.supabase
+      .from("reply_outcomes")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId);
+    if (error) fail("Could not count reply outcomes", error);
+    return count ?? 0;
   }
 
   async deleteWorkspaceData(userId: string): Promise<void> {

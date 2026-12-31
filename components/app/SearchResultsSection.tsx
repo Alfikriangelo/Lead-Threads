@@ -1,13 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client";
 import {
   POST_INTENT_LABELS,
   SEARCH_POST_LANGUAGE_LABELS,
-  countSearchResultCategories,
-  filterSearchResultsByCategories,
   getThreadsCommunity,
   type AnalysisStatus,
   type LeadCategory,
@@ -17,6 +15,7 @@ import {
   type SearchStatus,
 } from "@/lib/domain";
 import type { ConnectorDiagnostic } from "@/lib/connectors/types";
+import type { SearchResultPageResult } from "@/lib/store/types";
 import {
   SearchStatusBadge,
   SourceBadge,
@@ -25,6 +24,8 @@ import {
 import SearchResultCard from "./SearchResultCard";
 import {
   IconAlert,
+  IconArrowLeft,
+  IconArrowRight,
   IconRefresh,
   IconSearch,
 } from "./icons";
@@ -40,7 +41,7 @@ import {
 } from "./ui";
 
 const filterChipBase =
-  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-accent/20";
+  "inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium leading-none transition-colors focus:outline-none focus:ring-2 focus:ring-accent/20 sm:min-h-9 sm:py-1.5";
 const filterChipActive = "border-accent bg-accent-soft text-accent-dark";
 const filterChipInactive =
   "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft";
@@ -65,10 +66,15 @@ type SearchResponse = {
   source: SearchHistoryRecord["dataSource"];
   status: SearchStatus;
   items: SearchResultItem[];
+  resultPage: SearchResultPageResult;
   hasMore: boolean;
   nextCursor?: string | null;
   note: string | null;
   diagnostics?: ConnectorDiagnostic[];
+  history: SearchHistoryRecord;
+};
+
+type SearchHistoryPageResponse = SearchResultPageResult & {
   history: SearchHistoryRecord;
 };
 
@@ -134,7 +140,7 @@ function isLegacyCapSkipped(item: SearchResultItem): boolean {
 
 export default function SearchResultsSection({
   initialHistory,
-  initialItems,
+  initialPage,
   hasMore: initialHasMore = false,
   nextCursor: initialNextCursor = null,
   note: initialNote = null,
@@ -146,7 +152,7 @@ export default function SearchResultsSection({
   card = false,
 }: {
   initialHistory: SearchHistoryRecord;
-  initialItems: SearchResultItem[];
+  initialPage: SearchResultPageResult;
   hasMore?: boolean;
   nextCursor?: string | null;
   note?: string | null;
@@ -161,7 +167,7 @@ export default function SearchResultsSection({
   const titleId = useId();
   const categoryFilterId = useId();
   const [history, setHistory] = useState(initialHistory);
-  const [items, setItems] = useState(initialItems);
+  const [pageResult, setPageResult] = useState<SearchResultPageResult>(initialPage);
   const [hasMore, setHasMore] = useState(initialHasMore);
   const [nextCursor, setNextCursor] = useState<string | null>(
     initialNextCursor ?? initialHistory.parameters.nextCursor ?? null,
@@ -173,48 +179,147 @@ export default function SearchResultsSection({
   const [selectedCategories, setSelectedCategories] = useState<LeadCategory[]>(
     [],
   );
+  const [loadingResults, setLoadingResults] = useState(false);
+  const [resultsError, setResultsError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [pollKey, setPollKey] = useState(0);
-  const categoryCounts = countSearchResultCategories(items);
-  const visibleItems = filterSearchResultsByCategories(
-    items,
-    selectedCategories,
-  );
+
+  const mountedRef = useRef(true);
+  const pageRequestSeqRef = useRef(0);
+  const viewStateRef = useRef<{
+    page: number;
+    categories: LeadCategory[];
+  }>({ page: initialPage.page, categories: [] });
+  const fetchPageRef = useRef<
+    (
+      page: number,
+      categories: LeadCategory[],
+      options?: { silent?: boolean },
+    ) => Promise<void>
+  >(async () => {});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const pageLimit = initialPage.limit > 0 ? initialPage.limit : 10;
+
+  useEffect(() => {
+    viewStateRef.current = {
+      page: pageResult.page,
+      categories: selectedCategories,
+    };
+  }, [pageResult.page, selectedCategories]);
+
+  const loadResultsPage = useCallback(async (
+    page: number,
+    categories: LeadCategory[],
+    options: { silent?: boolean } = {},
+  ) => {
+    const requestSeq = ++pageRequestSeqRef.current;
+    if (!options.silent) setLoadingResults(true);
+    setResultsError(null);
+    let targetPage = page;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const params = new URLSearchParams();
+      params.set("page", String(targetPage));
+      params.set("limit", String(pageLimit));
+      if (categories.length > 0) params.set("categories", categories.join(","));
+      const result = await apiRequest<SearchHistoryPageResponse>(
+        `/api/search-history/${encodeURIComponent(history.id)}?${params.toString()}`,
+      );
+      if (!mountedRef.current || requestSeq !== pageRequestSeqRef.current) return;
+      if (!result.ok) {
+        if (!options.silent) setLoadingResults(false);
+        setResultsError(result.error.message);
+        return;
+      }
+      const data = result.data;
+      const lastPage = Math.max(1, Math.ceil(data.total / data.limit));
+      if (
+        attempt === 0 &&
+        data.items.length === 0 &&
+        data.total > 0 &&
+        data.page > lastPage
+      ) {
+        targetPage = lastPage;
+        continue;
+      }
+      if (!options.silent) setLoadingResults(false);
+      setHistory(data.history);
+      setPageResult({
+        items: data.items,
+        page: data.page,
+        limit: data.limit,
+        total: data.total,
+        unfilteredTotal: data.unfilteredTotal,
+        hasMore: data.hasMore,
+        categoryCounts: data.categoryCounts,
+        metrics: data.metrics,
+      });
+      return;
+    }
+    if (!options.silent) setLoadingResults(false);
+  }, [history.id, pageLimit]);
+
+  useEffect(() => {
+    fetchPageRef.current = loadResultsPage;
+  }, [loadResultsPage]);
+
+  const items = pageResult.items;
+  const categoryCounts = pageResult.categoryCounts;
   const categoryFilterActive = selectedCategories.length > 0;
-
-  function toggleCategory(category: LeadCategory) {
-    setSelectedCategories((current) =>
-      current.includes(category)
-        ? current.filter((item) => item !== category)
-        : [...current, category],
-    );
-  }
-
-  const active = isAnalysisActive(history, items);
+  const totalPages = Math.max(1, Math.ceil(pageResult.total / pageLimit));
+  const safePage = Math.min(pageResult.page, totalPages);
+  const pageStart =
+    pageResult.total === 0 ? 0 : (safePage - 1) * pageLimit + 1;
+  const pageEnd = Math.min(
+    safePage * pageLimit,
+    pageResult.total,
+  );
+  const legacySkippedCount = items.filter(isLegacyCapSkipped).length;
+  const unfinishedCount =
+    pageResult.metrics.failed +
+    pageResult.metrics.pending +
+    pageResult.metrics.running +
+    legacySkippedCount;
+  const active =
+    history.status === "queued" ||
+    history.status === "running" ||
+    pageResult.metrics.pending > 0 ||
+    pageResult.metrics.running > 0;
   const retryable =
     isRetryableHistory(history.status) ||
-    items.some((item) => {
-      const status = itemAnalysisStatus(item);
-      return (
-        status === "failed" ||
-        status === "pending" ||
-        status === "running" ||
-        isLegacyCapSkipped(item)
-      );
-    });
-  const unfinishedCount = items.filter((item) => {
-    const status = itemAnalysisStatus(item);
-    return (
-      status === "failed" ||
-      status === "pending" ||
-      status === "running" ||
-      isLegacyCapSkipped(item)
-    );
-  }).length;
+    pageResult.metrics.failed > 0 ||
+    pageResult.metrics.pending > 0 ||
+    pageResult.metrics.running > 0 ||
+    legacySkippedCount > 0;
+
+  function toggleCategory(category: LeadCategory) {
+    const next = selectedCategories.includes(category)
+      ? selectedCategories.filter((item) => item !== category)
+      : [...selectedCategories, category];
+    setSelectedCategories(next);
+    void loadResultsPage(1, next);
+  }
+
+  function clearCategories() {
+    setSelectedCategories([]);
+    void loadResultsPage(1, []);
+  }
+
+  function goToPage(page: number) {
+    const nextPage = Math.min(Math.max(1, page), totalPages);
+    if (nextPage === pageResult.page) return;
+    void loadResultsPage(nextPage, selectedCategories);
+  }
 
   useEffect(() => {
     if (!active) return;
@@ -272,7 +377,12 @@ export default function SearchResultsSection({
       failures = 0;
       setRetryError(null);
       setHistory(result.data.history);
-      setItems(result.data.items);
+      await fetchPageRef.current(
+        viewStateRef.current.page,
+        viewStateRef.current.categories,
+        { silent: true },
+      );
+      if (cancelled) return;
       if (
         result.data.done ||
         !isAnalysisActive(result.data.history, result.data.items)
@@ -331,6 +441,7 @@ export default function SearchResultsSection({
     if (result.data.alreadyRunning) {
       setRetryNotice("AI analysis is already running. This page updates automatically.");
       setPollKey((value) => value + 1);
+      void loadResultsPage(viewStateRef.current.page, viewStateRef.current.categories, { silent: true });
       return;
     }
     if (result.data.eligible === 0) {
@@ -338,6 +449,7 @@ export default function SearchResultsSection({
       return;
     }
     setPollKey((value) => value + 1);
+    void loadResultsPage(viewStateRef.current.page, viewStateRef.current.categories, { silent: true });
   }
 
   async function loadMore() {
@@ -380,7 +492,8 @@ export default function SearchResultsSection({
       return;
     }
     setHistory(result.data.history);
-    setItems(result.data.items);
+    setPageResult(result.data.resultPage);
+    setSelectedCategories([]);
     setHasMore(Boolean(result.data.hasMore));
     setNextCursor(
       result.data.nextCursor ??
@@ -389,7 +502,6 @@ export default function SearchResultsSection({
     );
     setNote(result.data.note ?? null);
     setDiagnostics(result.data.diagnostics ?? []);
-    setSelectedCategories([]);
     setPollKey((value) => value + 1);
     router.refresh();
   }
@@ -413,9 +525,9 @@ export default function SearchResultsSection({
           </div>
           <p className="mt-1 text-sm text-muted">
             {categoryFilterActive
-              ? `${visibleItems.length} of ${items.length}`
-              : items.length}{" "}
-            {items.length === 1 ? "post" : "posts"}
+              ? `${pageResult.total} of ${pageResult.unfilteredTotal}`
+              : pageResult.unfilteredTotal}{" "}
+            {pageResult.unfilteredTotal === 1 ? "post" : "posts"}
             {history.keyword ? (
               <>
                 {" "}
@@ -423,12 +535,13 @@ export default function SearchResultsSection({
               </>
             ) : null}
             {active ? " · AI analysis in progress..." : ""}
+            {loadingResults ? " · Updating..." : ""}
           </p>
         </div>
         {analyze && retryable ? (
           <button
             type="button"
-            className={buttonSmall}
+            className={`${buttonSmall} min-h-11 sm:min-h-9`}
             onClick={() => void retryAnalyses()}
             disabled={retrying}
           >
@@ -477,6 +590,13 @@ export default function SearchResultsSection({
         <div className={`${alertErrorClass} mt-4`} role="alert">
           <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span className="break-words">{retryError}</span>
+        </div>
+      ) : null}
+
+      {resultsError ? (
+        <div className={`${alertErrorClass} mt-4`} role="alert">
+          <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="break-words">{resultsError}</span>
         </div>
       ) : null}
 
@@ -574,7 +694,7 @@ export default function SearchResultsSection({
             </p>
             <p className="text-xs text-muted" aria-live="polite">
               {categoryFilterActive
-                ? `Showing ${visibleItems.length} of ${items.length} ${items.length === 1 ? "post" : "posts"}`
+                ? `Showing ${pageResult.total} of ${pageResult.unfilteredTotal} ${pageResult.unfilteredTotal === 1 ? "post" : "posts"}`
                 : "Any category"}
             </p>
           </div>
@@ -582,7 +702,8 @@ export default function SearchResultsSection({
             <button
               type="button"
               aria-pressed={!categoryFilterActive}
-              onClick={() => setSelectedCategories([])}
+              onClick={clearCategories}
+              disabled={loadingResults}
               className={`${filterChipBase} ${
                 categoryFilterActive ? filterChipInactive : filterChipActive
               }`}
@@ -597,6 +718,7 @@ export default function SearchResultsSection({
                   type="button"
                   aria-pressed={selected}
                   onClick={() => toggleCategory(category)}
+                  disabled={loadingResults}
                   className={`${filterChipBase} ${
                     selected ? filterChipActive : filterChipInactive
                   }`}
@@ -616,7 +738,7 @@ export default function SearchResultsSection({
         </div>
       ) : null}
 
-      {items.length === 0 ? (
+      {pageResult.unfilteredTotal === 0 ? (
         <div className={`${emptyStateClass} mt-4`}>
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
             <IconSearch className="h-5 w-5" />
@@ -638,7 +760,7 @@ export default function SearchResultsSection({
             </p>
           </div>
         </div>
-      ) : visibleItems.length === 0 ? (
+      ) : pageResult.total === 0 ? (
         <div className={`${emptyStateClass} mt-4`}>
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
             <IconSearch className="h-5 w-5" />
@@ -653,48 +775,115 @@ export default function SearchResultsSection({
             </p>
             <button
               type="button"
-              className={`${buttonSmall} mt-3`}
-              onClick={() => setSelectedCategories([])}
+              className={`${buttonSmall} mt-3 min-h-11 px-4`}
+              onClick={clearCategories}
             >
               Show any category
             </button>
           </div>
         </div>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
-          <table className="w-full min-w-[1040px] border-collapse text-left text-sm">
-            <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
-              <tr>
-                <th scope="col" className="px-4 py-3 font-semibold">
-                  Post
-                </th>
-                <th scope="col" className="px-4 py-3 font-semibold">
-                  AI analysis
-                </th>
-                <th scope="col" className="px-4 py-3 font-semibold">
-                  Lead
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {visibleItems.map((item) => (
-                <SearchResultCard
-                  key={`${history.id}-${item.post.id}`}
-                  item={item}
-                  analyze={analyze}
-                  aiAnalysisCap={aiAnalysisCap}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <ul
+            className="mt-4 grid gap-3 lg:hidden"
+            aria-label="Search results"
+            aria-busy={loadingResults}
+          >
+            {items.map((item) => (
+              <SearchResultCard
+                key={`${history.id}-${item.post.id}`}
+                item={item}
+                analyze={analyze}
+                aiAnalysisCap={aiAnalysisCap}
+                variant="card"
+              />
+            ))}
+          </ul>
+          <div
+            className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 lg:block"
+            tabIndex={0}
+            role="region"
+            aria-label="Search results table, scroll horizontally if needed"
+            aria-busy={loadingResults}
+          >
+            <table className="w-full min-w-[960px] border-collapse text-left text-sm">
+              <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
+                <tr>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Post
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    AI analysis
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Lead
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {items.map((item) => (
+                  <SearchResultCard
+                    key={`${history.id}-${item.post.id}`}
+                    item={item}
+                    analyze={analyze}
+                    aiAnalysisCap={aiAnalysisCap}
+                    variant="row"
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {totalPages > 1 ? (
+            <nav
+              aria-label="Search result pagination"
+              className="mt-4 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <p className="text-xs text-muted" role="status">
+                Showing{" "}
+                <span className="font-medium text-ink">
+                  {pageStart}–{pageEnd}
+                </span>{" "}
+                of <span className="font-medium text-ink">{pageResult.total}</span>{" "}
+                {categoryFilterActive ? "matching" : ""}{" "}
+                {pageResult.total === 1 ? "post" : "posts"}
+                {categoryFilterActive
+                  ? ` (from ${pageResult.unfilteredTotal} stored)`
+                  : ""}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => goToPage(safePage - 1)}
+                  disabled={safePage <= 1 || loadingResults}
+                  className={`${buttonSmall} min-h-11 sm:min-h-9`}
+                >
+                  <IconArrowLeft className="h-3.5 w-3.5" />
+                  Previous
+                </button>
+                <span className="px-1 text-xs text-muted">
+                  Page {safePage} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => goToPage(safePage + 1)}
+                  disabled={safePage >= totalPages || loadingResults}
+                  className={`${buttonSmall} min-h-11 sm:min-h-9`}
+                >
+                  Next
+                  <IconArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </nav>
+          ) : null}
+        </>
       )}
 
       {nextCursor && history.dataSource !== "manual" ? (
         <div className="mt-4">
           <button
             type="button"
-            className={buttonSmall}
+            className={`${buttonSmall} min-h-11 sm:min-h-9`}
             onClick={() => void loadMore()}
             disabled={loadingMore}
           >

@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import {
+  applyLeadFilters,
   normalizeThreadsCommunityIds,
   replySendSourcesForTrigger,
   sortByPublishedAtDesc,
@@ -39,6 +40,8 @@ import {
   sanitizeAutomationMetadata,
   sanitizeAutomationText,
 } from "@/lib/observability";
+import { buildLocalLeadPage } from "@/lib/local-leads-list";
+import { buildSearchResultPage } from "@/lib/search-results-page";
 import { toPublicUser, withDemoDb } from "./demo-db";
 import type {
   ClaimAutomationJobInput,
@@ -50,7 +53,11 @@ import type {
   EnqueueAutomationJobInput,
   ListAutomationEventsOptions,
   ListAutomationJobsOptions,
+  LeadListPageQuery,
+  LeadListPageResult,
   ListAutomationSentRepliesOptions,
+  LocalLeadListQuery,
+  LocalLeadPageResult,
   MarkReplySentInput,
   RecoverOrphanedAutomationJobsInput,
   RecoverOrphanedAutomationJobsResult,
@@ -59,6 +66,8 @@ import type {
   SaveConnectionInput,
   SearchHistoryAutomationOutcomeCounts,
   SearchHistoryResultInput,
+  SearchResultListQuery,
+  SearchResultPageResult,
   UpdateSearchHistoryInput,
   UpdateSearchResultStatusInput,
   UpdateSearchScheduleRunInput,
@@ -401,6 +410,17 @@ export class DemoStore implements DataStore {
       }
       return sortByPublishedAtDesc(items, (item) => item.post.publishedAt);
     });
+  }
+
+  async listSearchHistoryResultsPage(
+    userId: string,
+    historyId: string,
+    query: SearchResultListQuery,
+  ): Promise<SearchResultPageResult | null> {
+    const history = await this.getSearchHistory(userId, historyId);
+    if (!history) return null;
+    const items = await this.getSearchHistoryResults(userId, historyId);
+    return buildSearchResultPage(items, query);
   }
 
   async findSearchResultHistoryLinks(
@@ -1047,6 +1067,20 @@ export class DemoStore implements DataStore {
     );
   }
 
+  async listLocalLeadsPage(
+    userId: string,
+    query: LocalLeadListQuery,
+  ): Promise<LocalLeadPageResult> {
+    return withDemoDb((db) =>
+      buildLocalLeadPage(
+        db.localLeads
+          .filter((item) => item.userId === userId)
+          .map((item) => ({ ...item })),
+        query,
+      ),
+    );
+  }
+
   async listContactedLocalLeads(
     userId: string,
   ): Promise<LocalBusinessLeadRecord[]> {
@@ -1181,6 +1215,50 @@ export class DemoStore implements DataStore {
         });
       }
       return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    });
+  }
+
+  async listLeadsPage(
+    userId: string,
+    query: LeadListPageQuery,
+  ): Promise<LeadListPageResult> {
+    const page = Math.min(10_000, Math.max(1, Math.floor(query.page || 1)));
+    const limit = Math.min(100, Math.max(1, Math.floor(query.limit || 20)));
+    const start = (page - 1) * limit;
+    return withDemoDb((db) => {
+      const items: LeadListItem[] = [];
+      for (const lead of db.leads) {
+        if (lead.userId !== userId) continue;
+        const post = db.posts.find(
+          (item) => item.id === lead.postId && item.userId === userId,
+        );
+        const analysis = db.analyses.find(
+          (item) => item.id === lead.analysisId && item.userId === userId,
+        );
+        if (!post || !analysis) continue;
+        items.push({
+          ...lead,
+          post: { ...post },
+          analysis: { ...analysis },
+        });
+      }
+      const allTotal = items.length;
+      const filtered = applyLeadFilters(items, {
+        status: query.status,
+        priority: query.priority,
+        category: query.category,
+        source: query.source,
+        query: query.query,
+      }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const paged = filtered.slice(start, start + limit);
+      return {
+        items: paged,
+        page,
+        limit,
+        total: filtered.length,
+        allTotal,
+        hasMore: start + paged.length < filtered.length,
+      };
     });
   }
 
@@ -1430,9 +1508,14 @@ export class DemoStore implements DataStore {
 
   async listAutomationAlerts(
     userId: string,
-    options: { includeResolved?: boolean; limit?: number } = {},
+    options: {
+      includeResolved?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {},
   ): Promise<AutomationAlertRecord[]> {
     const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
     return withDemoDb((db) =>
       db.automationAlerts
         .filter(
@@ -1445,8 +1528,22 @@ export class DemoStore implements DataStore {
             b.lastSeenAt.localeCompare(a.lastSeenAt) ||
             b.id.localeCompare(a.id),
         )
-        .slice(0, limit)
+        .slice(offset, offset + limit)
         .map((item) => ({ ...item, metadata: { ...item.metadata } })),
+    );
+  }
+
+  async countAutomationAlerts(
+    userId: string,
+    options: { includeResolved?: boolean } = {},
+  ): Promise<number> {
+    return withDemoDb(
+      (db) =>
+        db.automationAlerts.filter(
+          (item) =>
+            item.userId === userId &&
+            (options.includeResolved === true || item.resolvedAt === null),
+        ).length,
     );
   }
 
@@ -1925,6 +2022,12 @@ export class DemoStore implements DataStore {
         )
         .slice(offset, offset + limit)
         .map((item) => ({ ...item })),
+    );
+  }
+
+  async countReplyOutcomes(userId: string): Promise<number> {
+    return withDemoDb(
+      (db) => db.replyOutcomes.filter((item) => item.userId === userId).length,
     );
   }
 

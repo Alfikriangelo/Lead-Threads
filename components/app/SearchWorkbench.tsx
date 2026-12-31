@@ -9,6 +9,7 @@ import type {
   ConnectorDiagnostic,
   ConnectorStatus,
 } from "@/lib/connectors/types";
+import type { SearchResultPageResult } from "@/lib/store/types";
 import {
   LEAD_CATEGORIES,
   SEARCH_POST_LANGUAGE_LABELS,
@@ -56,6 +57,7 @@ type SearchResponse = {
   source: SearchSource;
   status: SearchStatus;
   items: SearchResultItem[];
+  resultPage: SearchResultPageResult;
   hasMore: boolean;
   nextCursor?: string | null;
   note: string | null;
@@ -775,7 +777,7 @@ export default function SearchWorkbench({
         <SearchResultsSection
           key={outcome.history.id}
           initialHistory={outcome.history}
-          initialItems={outcome.items}
+          initialPage={outcome.resultPage}
           hasMore={outcome.hasMore}
           nextCursor={outcome.nextCursor ?? outcome.history.parameters.nextCursor ?? null}
           note={outcome.note}

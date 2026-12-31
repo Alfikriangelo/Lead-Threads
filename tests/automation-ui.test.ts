@@ -199,25 +199,24 @@ describe("automation monitoring UI contract", () => {
     assert.match(src, /store\.getSearchHistory\(user\.id, id\)/);
     assert.match(src, /const latestRunView = latestRun \? runView\(latestRun\) : null/);
     assert.match(src, /presentAutomationRun\(run, history, progress\)/);
-    assert.match(src, /\.listAutomationEvents\(user\.id, \{ limit: 20, \.\.\.eventFilterOptions \}\)/);
+    assert.match(
+      src,
+      /\.listAutomationEvents\(user\.id, \{\s*limit: EVENTS_PER_PAGE,\s*offset: eventOffset,\s*\.\.\.eventFilterOptions,\s*\}\)/,
+    );
     assert.match(src, /\.countAutomationEvents\(user\.id, eventFilterOptions\)/);
-    assert.match(src, /\.listAutomationAlerts\(user\.id, \{ limit: 20 \}\)/);
-    assert.match(src, /\.listAutomationJobs\(user\.id, \{ limit: 50 \}\)/);
     assert.match(
       src,
-      /store\.listAutomationJobs\(user\.id, \{\s*status: "dead_letter",\s*limit: 200,?\s*\}\)/,
+      /\.listAutomationAlerts\(user\.id, \{\s*limit: ALERTS_PER_PAGE,\s*offset: alertOffset,\s*\}\)/,
     );
+    assert.match(src, /store\.countAutomationAlerts/);
     assert.match(
       src,
-      /store\.listAutomationJobs\(user\.id, \{ status: "pending", limit: 200 \}\)/,
+      /\.listAutomationJobs\(user\.id, \{\s*limit: JOBS_PER_PAGE,\s*offset: jobOffset,\s*\}\)/,
     );
+    assert.match(src, /\.countAutomationJobs\(user\.id\)/);
     assert.match(
       src,
-      /store\.listAutomationJobs\(user\.id, \{ status: "running", limit: 200 \}\)/,
-    );
-    assert.match(
-      src,
-      /const automationJobsForDisplay = prioritizeAutomationJobsForDisplay\(\s*\[\.\.\.automationJobs, \.\.\.retryableAutomationJobs\],\s*\{ nowMs: now\.getTime\(\), limit: 12 \},\s*\)/,
+      /const automationJobsForDisplay = prioritizeAutomationJobsForDisplay\(\s*automationJobs,\s*\{ nowMs: now\.getTime\(\), limit: JOBS_PER_PAGE \},\s*\)/,
     );
     assert.match(src, /\.listReplyOutcomes\(user\.id, \{ limit: 200 \}\)/);
     assert.match(src, /\.countAutomationJobs\(user\.id, "pending"\)/);
@@ -286,7 +285,8 @@ describe("automation monitoring UI contract", () => {
 
     // Activity log with level/kind filters
     assert.match(src, /Automation activity log/);
-    assert.match(src, /automationEvents\.slice\(0, 15\)\.map\(\(event\) =>/);
+    assert.match(src, /automationEvents\.map\(\(event\) =>/);
+    assert.doesNotMatch(src, /automationEvents\.slice\(/);
     assert.match(src, /\{event\.kind\}/);
     assert.match(src, /\{event\.message\}/);
     assert.match(src, /\{event\.level\}/);
@@ -294,7 +294,14 @@ describe("automation monitoring UI contract", () => {
     assert.match(src, /eventKind/);
     assert.match(src, /EVENT_KIND_FILTERS\.map\(\(option\) =>/);
     assert.match(src, /filteredEventTotal/);
-    assert.match(src, /listAutomationEvents\(user\.id, \{ limit: 20, \.\.\.eventFilterOptions \}\)/);
+    assert.match(src, /aria-label="Automation activity log pagination"/);
+    assert.match(src, /aria-label="Automation alerts pagination"/);
+    assert.match(src, /aria-label="Durable job queue pagination"/);
+    assert.match(src, /aria-label="Automation run history"/);
+    assert.match(
+      src,
+      /listAutomationEvents\(user\.id, \{\s*limit: EVENTS_PER_PAGE,\s*offset: eventOffset,\s*\.\.\.eventFilterOptions,\s*\}\)/,
+    );
 
     // Reply quality summary
     assert.match(src, /Reply quality feedback/);
