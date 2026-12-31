@@ -8,6 +8,7 @@ import {
   StatusBadge,
   TestDataBadge,
 } from "@/components/app/Badges";
+import AnalysisFeedback from "@/components/app/AnalysisFeedback";
 import DataTable from "@/components/app/DataTable";
 import {
   LocalLeadOutreachCard,
@@ -612,10 +613,10 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                       const { post, analysis } = lead;
                       const note = lead.notes.trim();
                       return (
-                        <li key={lead.id}>
+                        <li key={lead.id} className={`${cardClass} p-4`}>
                           <Link
                             href={`/leads/${lead.id}`}
-                            className={`${cardClass} block p-4 transition-colors hover:border-accent-line`}
+                            className="block transition-colors hover:text-accent"
                           >
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="break-words text-sm font-semibold text-ink">
@@ -645,6 +646,13 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                               </span>
                             </p>
                           </Link>
+                          <div className="mt-3 border-t border-line pt-3">
+                            <AnalysisFeedback
+                              analysisId={analysis.id}
+                              initialFeedback={analysis.feedback}
+                              compact
+                            />
+                          </div>
                         </li>
                       );
                     })}
@@ -652,10 +660,11 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
 
                   <DataTable label="Threads leads table">
                     <colgroup>
-                      <col className="w-[44%]" />
-                      <col className="w-[19%]" />
-                      <col className="w-[11%]" />
+                      <col className="w-[33%]" />
                       <col className="w-[14%]" />
+                      <col className="w-[8%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[23%]" />
                       <col className="w-[12%]" />
                     </colgroup>
                     <thead className={tableHeadClass}>
@@ -671,6 +680,9 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                         </th>
                         <th scope="col" className={tableHeadCellClass}>
                           Saved
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Feedback
                         </th>
                         <th scope="col" className={tableHeadCellClass}>
                           <span className="sr-only">Actions</span>
@@ -723,6 +735,13 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                             </td>
                             <td className={`${tableCellClass} text-xs tabular-nums text-body`}>
                               {formatDate(lead.createdAt)}
+                            </td>
+                            <td className={tableCellClass}>
+                              <AnalysisFeedback
+                                analysisId={analysis.id}
+                                initialFeedback={analysis.feedback}
+                                compact
+                              />
                             </td>
                             <td className={tableCellClass}>
                               <Link
