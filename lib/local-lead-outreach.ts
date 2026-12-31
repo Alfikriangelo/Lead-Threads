@@ -352,7 +352,7 @@ export function normalizeGeneratedLocalLeadOutreachMessage(
   raw: string,
   demoUrl: string = LOCAL_LEAD_DEMO_URL,
 ): string {
-  let message = raw
+  let message = normalizeLocalLeadOutreachWording(raw)
     .replace(/\r\n?/g, "\n")
     .replace(urlPatternFor(demoUrl), demoUrl)
     .replace(PORTFOLIO_LINK_PATTERN, PORTFOLIO_URL)
@@ -379,6 +379,15 @@ export function normalizeGeneratedLocalLeadOutreachMessage(
     message = [message, ...missing].filter(Boolean).join("\n\n");
   }
   return message.trim();
+}
+
+/** Enforces preferred Indonesian outreach wording. */
+export function normalizeLocalLeadOutreachWording(message: string): string {
+  return message.replace(/\bkedai\s+kopi\b/gi, (match) =>
+    match[0] === match[0].toUpperCase()
+      ? "Coffee shop"
+      : "coffee shop",
+  );
 }
 
 /** Rejects unusable model output so the caller can use the template fallback. */

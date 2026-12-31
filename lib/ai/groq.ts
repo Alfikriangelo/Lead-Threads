@@ -927,6 +927,7 @@ Rules:
 - Start with "Halo kak, {greeting}! 😊" using exactly the provided greeting (for example "Halo kak, selamat siang! 😊").
 - Introduce yourself as Fikri and say you found the business contact (use the business name) from Google Maps.
 - Tailor the offer to the specific business type from the business name/category. Explain concretely what a website and a custom admin/system could help with for THIS kind of business (for example: makeup artist -> portfolio, makeup packages, online booking; cafe/restaurant -> menu, reservation, orders, kitchen/admin records; clinic -> services, doctor schedules, patient appointments; shop -> product catalog, orders, stock; workshop/automotive -> service booking, vehicle records; school/course -> programs, registration, student data; property -> listings, inquiries, surveys). Only suggest features that fit the type of business.
+- Call a coffee shop/cafe a "coffee shop". Never write "kedai kopi".
 - You may naturally reference accurate Google Maps details (location/city, category, rating and review count, existing website status) when relevant. Never invent facts such as prices, promos, staff, certifications, awards, years of experience, customer counts, or services not implied by the category. If rating/reviewCount or address is missing, do not mention them.
 - Website status handling:
   - websiteStatus "HAS_WEBSITE": acknowledge the existing website (you may mention its URL) and offer to improve/redesign it rather than pretending none exists.

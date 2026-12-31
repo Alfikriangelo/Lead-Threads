@@ -81,6 +81,7 @@ describe("local lead AI outreach message", () => {
     assert.match(result.modelProvider, /^groq:/);
     assert.match(systemPrompt, /WhatsApp outreach message in Indonesian/);
     assert.match(systemPrompt, /Never invent facts/);
+    assert.match(systemPrompt, /Never write "kedai kopi"/);
     assert.match(userPrompt, /\[BUSINESS_DATA_START\]/);
     assert.match(userPrompt, /"name": "Indri MakeUp Artist"/);
     assert.match(userPrompt, /"category": "Makeup artist"/);
@@ -169,7 +170,7 @@ describe("local lead AI outreach message", () => {
                   message:
                     "Halo kak, selamat siang! 😊\n\n" +
                     "Perkenalkan, saya Fikri. Saya mendapatkan kontak Kopi Braga di Bandung dari Google Maps.\n\n" +
-                    "Saya menyediakan jasa pembuatan website untuk coffee shop, mulai dari menu, galeri suasana, hingga sistem pemesanan dan admin.\n\n" +
+                    "Saya menyediakan jasa pembuatan website untuk kedai kopi ini, mulai dari menu, galeri suasana, hingga sistem pemesanan dan admin.\n\n" +
                     `Demo: ${LOCAL_LEAD_DEMO_URL}\nPortfolio: ${PORTFOLIO_URL}\n\n` +
                     "Kalau kakak tertarik, saya bisa kirim video demo dan kita diskusikan lebih lanjut. Terima kasih kak! 🙏",
                 }),
@@ -195,6 +196,8 @@ describe("local lead AI outreach message", () => {
 
     assert.match(userPrompt, new RegExp(`Demo URL: ${LOCAL_LEAD_COFFEE_DEMO_URL}`));
     assert.equal(result.source, "ai");
+    assert.ok(result.message.includes("coffee shop ini"));
+    assert.equal(/kedai\s+kopi/i.test(result.message), false);
     assert.ok(result.message.includes(LOCAL_LEAD_COFFEE_DEMO_URL));
     assert.ok(!result.message.includes(LOCAL_LEAD_DEMO_URL));
     assert.ok(result.message.includes(PORTFOLIO_URL));

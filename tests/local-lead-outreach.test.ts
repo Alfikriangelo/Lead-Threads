@@ -12,6 +12,7 @@ import {
   getLocalLeadGreeting,
   isUsableGeneratedLocalLeadOutreachMessage,
   normalizeGeneratedLocalLeadOutreachMessage,
+  normalizeLocalLeadOutreachWording,
   normalizeWhatsAppPhone,
 } from "@/lib/local-lead-outreach";
 import { PORTFOLIO_URL } from "@/lib/site";
@@ -143,6 +144,21 @@ describe("local lead WhatsApp outreach helpers", () => {
     assert.equal(normalized.split(PORTFOLIO_URL).length - 1, 1);
     assert.ok(!normalized.includes("example.com"));
     assert.ok(!normalized.includes("http://larasari.vercel.app\n"));
+  });
+
+  it("replaces kedai kopi with coffee shop in generated wording", () => {
+    assert.equal(
+      normalizeLocalLeadOutreachWording(
+        "Saya tertarik dengan konsep kedai kopi Anda. Kedai Kopi ini cocok.",
+      ),
+      "Saya tertarik dengan konsep coffee shop Anda. Coffee shop ini cocok.",
+    );
+    const normalized = normalizeGeneratedLocalLeadOutreachMessage(
+      "Halo kak! Saya Fikri, dapat kontak dari Google Maps. Untuk kedai kopi ini, saya buatkan website.",
+      LOCAL_LEAD_COFFEE_DEMO_URL,
+    );
+    assert.ok(normalized.includes("Untuk coffee shop ini"));
+    assert.equal(/kedai\s+kopi/i.test(normalized), false);
   });
 
   it("replaces a wrong demo link with the category-specific demo", () => {
