@@ -130,7 +130,7 @@ async fn get_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
         .take(limit as usize)
         .cloned()
         .collect();
-    let has_more = start as i64 + page_items.len() as i64 < total;
+    let has_more = start as i64 + (page_items.len() as i64) < total;
     Ok(json_success(
         json!({
             "history": history,
