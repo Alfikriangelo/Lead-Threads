@@ -55,8 +55,7 @@ export default function SearchHistoryList({
         <div>
           <p className="text-sm font-medium text-ink">No searches yet</p>
           <p className="mt-1 text-[0.8125rem] leading-relaxed text-muted">
-            Your completed, partial, empty, and failed searches will be listed
-            here.
+            Your searches will appear here.
           </p>
         </div>
       </div>
@@ -66,10 +65,9 @@ export default function SearchHistoryList({
   return (
     <ul className="divide-y divide-line">
       {items.map((item) => {
-        const params = summarizeParameters(item.parameters);
         const completedAt = item.completedAt ?? item.createdAt;
         return (
-          <li key={item.id} className="py-3.5 first:pt-0 last:pb-0">
+          <li key={item.id} className="py-3 first:pt-0 last:pb-0">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -101,9 +99,6 @@ export default function SearchHistoryList({
                     </>
                   ) : null}
                 </p>
-                {params ? (
-                  <p className="mt-1 break-words text-xs text-muted">{params}</p>
-                ) : null}
                 {item.errorMessage ? (
                   <p className="mt-1.5 break-words text-xs leading-relaxed text-danger">
                     {item.errorMessage}
@@ -113,7 +108,7 @@ export default function SearchHistoryList({
               <div className="flex flex-wrap items-center gap-2 sm:ml-auto sm:shrink-0">
                 <Link
                   href={`/history/${item.id}`}
-                  className={`${buttonSmall} h-8 px-3 text-xs`}
+                  className={`${buttonSmall} min-h-11 px-3 text-xs sm:min-h-9`}
                   aria-label={`View history details: ${item.keyword}`}
                 >
                   {item.resultCount > 0 ? "View results" : "Details"}

@@ -17,13 +17,13 @@
 @source "../**/*.{ts,tsx}";
 
 @theme {
-  --color-paper: #f4f5f8;
+  --color-paper: #f6f7fa;
   --color-surface: #ffffff;
   --color-ink: #0b0e22;
   --color-body: #3a3f55;
-  --color-muted: #5d6379;
-  --color-line: #dde0e8;
-  --color-line-strong: #c9cedc;
+  --color-muted: #646a80;
+  --color-line: #e2e5ed;
+  --color-line-strong: #cdd2df;
   --color-accent: #4a3bd0;
   --color-accent-dark: #3426b3;
   --color-accent-soft: #edebfa;
@@ -45,11 +45,10 @@
   --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Consolas,
     monospace;
 
-  --radius-card: 16px;
+  --radius-card: 14px;
   --radius-control: 10px;
 
-  --shadow-card: 0 1px 2px rgba(11, 14, 34, 0.04),
-    0 10px 28px -20px rgba(11, 14, 34, 0.22);
+  --shadow-card: 0 1px 2px rgba(11, 14, 34, 0.04);
   --shadow-pop: 0 2px 6px rgba(11, 14, 34, 0.06),
     0 18px 40px -24px rgba(11, 14, 34, 0.35);
 }
@@ -58,7 +57,7 @@
 html:has(.app-product),
 html:has(.app-product) body {
   color-scheme: light;
-  background: #f4f5f8;
+  background: #f6f7fa;
   color: #0b0e22;
 }
 

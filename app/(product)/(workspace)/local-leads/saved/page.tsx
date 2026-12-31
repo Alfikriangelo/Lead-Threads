@@ -2,11 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SavedLocalLeadsTable from "@/components/app/SavedLocalLeadsTable";
 import { IconSearch } from "@/components/app/icons";
-import {
-  buttonSecondary,
-  eyebrowClass,
-  pageTitleClass,
-} from "@/components/app/ui";
+import { buttonSecondary, pageTitleClass } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import { listLocalLeadsPageForUser } from "@/lib/services/local-leads";
 import { localLeadListQuerySchema } from "@/lib/validation";
@@ -47,20 +43,17 @@ export default async function SavedLocalLeadsPage({
   const pageResult = await listLocalLeadsPageForUser(user.id, query);
 
   return (
-    <div>
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className={eyebrowClass}>Local discovery</p>
-          <h1 className={`mt-2 ${pageTitleClass}`}>Saved Local Leads</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-            Every local business saved from your Google Maps searches, in one
-            filterable table. Review, mark contacted, or remove previously
-            saved leads without mixing them into a new search.
+          <h1 className={pageTitleClass}>Saved Local Leads</h1>
+          <p className="mt-1 text-sm text-body">
+            Businesses saved from past Google Maps searches.
           </p>
         </div>
         <Link href="/local-leads" className={`${buttonSecondary} shrink-0`}>
           <IconSearch className="h-4 w-4" />
-          Find new leads
+          New search
         </Link>
       </header>
 

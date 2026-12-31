@@ -15,20 +15,7 @@ import {
   normalizeSearchSource,
 } from "@/lib/domain";
 import type { ConnectorStatusState } from "@/lib/connectors/types";
-import {
-  IconAlert,
-  IconCheck,
-  IconClock,
-  IconHome,
-  IconLink,
-  IconRefresh,
-  IconSearch,
-  IconShield,
-  IconSparkles,
-  IconTarget,
-  IconThumbDown,
-  IconThumbUp,
-} from "./icons";
+import { IconRefresh } from "./icons";
 import { badgeBase } from "./ui";
 
 export function PriorityBadge({ priority }: { priority: Priority }) {
@@ -38,7 +25,7 @@ export function PriorityBadge({ priority }: { priority: Priority }) {
       : priority === "Medium"
         ? "border-[#f0d49b] bg-warning-soft text-warning"
         : "border-line bg-paper text-muted";
-  return <span className={`${badgeBase} ${tone}`}>{priority} priority</span>;
+  return <span className={`${badgeBase} ${tone}`}>{priority}</span>;
 }
 
 export function StatusBadge({ status }: { status: LeadStatus }) {
@@ -62,12 +49,7 @@ export function CategoryBadge({ category }: { category: LeadCategory }) {
       : category === "General Business Discussion"
         ? "border-[#e3d6bd] bg-[#fbf6ec] text-warning"
         : "border-line-strong bg-surface text-body";
-  return (
-    <span className={`${badgeBase} ${tone}`}>
-      <IconTarget className="h-3.5 w-3.5" />
-      {category}
-    </span>
-  );
+  return <span className={`${badgeBase} ${tone}`}>{category}</span>;
 }
 
 export function SourceBadge({ source }: { source: DataSource }) {
@@ -82,19 +64,8 @@ export function SourceBadge({ source }: { source: DataSource }) {
         : effective === "ckelepel_threads"
           ? "border-accent-line bg-accent-soft text-accent-dark"
           : "border-line bg-paper text-body";
-  const icon =
-    effective === "threads" ? (
-      <IconLink className="h-3.5 w-3.5" />
-    ) : effective === "manual" ? (
-      <IconCheck className="h-3.5 w-3.5" />
-    ) : effective === "ckelepel_threads" ? (
-      <IconShield className="h-3.5 w-3.5" />
-    ) : (
-      <IconSparkles className="h-3.5 w-3.5" />
-    );
   return (
     <span className={`${badgeBase} ${tone}`}>
-      {icon}
       {DATA_SOURCE_LABELS[effective]}
     </span>
   );
@@ -119,7 +90,6 @@ export function ResultOriginBadge({
         className={`${badgeBase} border-[#c9dcfb] bg-[#e8f0fe] text-[#1a4fa0]`}
         title={`Found in the ${community.name} Threads Community`}
       >
-        <IconSparkles className="h-3.5 w-3.5" />
         {community.name}
       </span>
     );
@@ -130,21 +100,12 @@ export function ResultOriginBadge({
         className={`${badgeBase} border-[#f0d49b] bg-warning-soft text-warning`}
         title="Found through your Threads home feed"
       >
-        <IconHome className="h-3.5 w-3.5" />
         Home feed
       </span>
     );
   }
   if (source === "ckelepel_threads" || source === "threads") {
-    return (
-      <span
-        className={`${badgeBase} border-accent-line bg-accent-soft text-accent-dark`}
-        title="Found through normal public Threads search"
-      >
-        <IconSearch className="h-3.5 w-3.5" />
-        Normal search
-      </span>
-    );
+    return null;
   }
   return <SourceBadge source={source} />;
 }
@@ -154,7 +115,6 @@ export function TestDataBadge() {
     <span
       className={`${badgeBase} border-[#f0d49b] bg-warning-soft text-warning`}
     >
-      <IconSparkles className="h-3.5 w-3.5" />
       Test data
     </span>
   );
@@ -201,21 +161,13 @@ export function SearchStatusBadge({ status }: { status: SearchStatus }) {
         : status === "rate_limited" || status === "partial"
           ? "border-[#f0d49b] bg-warning-soft text-warning"
           : "border-[#f2c6c1] bg-danger-soft text-danger";
-  const icon =
-    status === "completed" ? (
-      <IconCheck className="h-3.5 w-3.5" />
-    ) : active ? (
-      <IconRefresh
-        className={`h-3.5 w-3.5 ${status === "running" ? "animate-spin" : ""}`}
-      />
-    ) : status === "rate_limited" || status === "partial" ? (
-      <IconClock className="h-3.5 w-3.5" />
-    ) : status === "failed" ? (
-      <IconRefresh className="h-3.5 w-3.5" />
-    ) : null;
   return (
     <span className={`${badgeBase} ${tone}`}>
-      {icon}
+      {active ? (
+        <IconRefresh
+          className={`h-3 w-3 ${status === "running" ? "animate-spin" : ""}`}
+        />
+      ) : null}
       {SEARCH_STATUS_LABELS[status]}
     </span>
   );
@@ -238,18 +190,7 @@ export function ScheduleRunStatusBadge({
       : status === "partial"
         ? "Finished with notes"
         : "Failed";
-  return (
-    <span className={`${badgeBase} ${tone}`}>
-      {status === "success" ? (
-        <IconCheck className="h-3.5 w-3.5" />
-      ) : status === "partial" ? (
-        <IconClock className="h-3.5 w-3.5" />
-      ) : (
-        <IconAlert className="h-3.5 w-3.5" />
-      )}
-      {label}
-    </span>
-  );
+  return <span className={`${badgeBase} ${tone}`}>{label}</span>;
 }
 
 export function ProviderBadge({ provider }: { provider: string }) {
@@ -263,7 +204,6 @@ export function ProviderBadge({ provider }: { provider: string }) {
       : "AI";
   return (
     <span className={`${badgeBase} border-line bg-paper text-muted`}>
-      <IconSparkles className="h-3.5 w-3.5" />
       {label}
     </span>
   );
@@ -284,12 +224,7 @@ export function FeedbackBadge({
           : "border-[#f2c6c1] bg-danger-soft text-danger"
       }`}
     >
-      {relevant ? (
-        <IconThumbUp className="h-3.5 w-3.5" />
-      ) : (
-        <IconThumbDown className="h-3.5 w-3.5" />
-      )}
-      {relevant ? "Marked relevant" : "Marked not relevant"}
+      {relevant ? "Relevant" : "Not relevant"}
     </span>
   );
 }

@@ -127,8 +127,7 @@ export default function RequestDemoForm({
       </div>
 
       <p className={hintClass}>
-        Your details are sent to {CONTACT_EMAIL} only to follow up on this demo
-        request. Prefer email?{" "}
+        Or email{" "}
         <a
           href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(
             "Demo request for Threads Lead Finder",

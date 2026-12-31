@@ -16,7 +16,6 @@ import {
   IconAlert,
   IconArrowRight,
   IconBolt,
-  IconCheck,
   IconClock,
   IconExternal,
   IconRefresh,
@@ -25,7 +24,6 @@ import {
   IconThumbUp,
 } from "@/components/app/icons";
 import {
-  alertSuccessClass,
   alertWarningClass,
   badgeBase,
   buttonPrimary,
@@ -34,7 +32,6 @@ import {
   cardClass,
   cardPad,
   emptyStateClass,
-  eyebrowClass,
   pageTitleClass,
   sectionTitleClass,
   tableCellClass,
@@ -694,119 +691,72 @@ export default async function AutomationPage({
     now.getTime() - latestActivityMs >= 2 * 60 * 60 * 1_000;
 
   return (
-    <div>
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className={eyebrowClass}>Automation</p>
-          <h1 className={`mt-2 ${pageTitleClass}`}>Hourly Automation</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-            See whether hourly automation is active, what the latest run
-            found, and every run recorded with its start time, finish time,
-            results, and notes.
+          <h1 className={pageTitleClass}>Automation</h1>
+          <p className="mt-1 text-sm text-body">
+            Hourly runs, auto-replies, and run history.
           </p>
         </div>
-        <div className="flex flex-col gap-2 sm:items-end">
-          <div className="flex flex-wrap items-start gap-2 sm:justify-end">
-            {schedule ? <RunScheduleButton /> : null}
-            <Link
-              href="/settings#hourly-automation"
-              className={`${schedule ? buttonSecondary : buttonPrimary} shrink-0`}
-            >
-              {schedule ? "Edit schedule" : "Set up automation"}
-              <IconArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-          {schedule ? (
-            <p className="max-w-xs text-xs leading-relaxed text-muted sm:text-right">
-              Run now uses your saved goal, keywords, filters, and auto-send
-              setting.
-            </p>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {schedule ? <RunScheduleButton /> : null}
+          <Link
+            href="/settings#hourly-automation"
+            className={`${schedule ? buttonSecondary : buttonPrimary} shrink-0`}
+          >
+            {schedule ? "Edit schedule" : "Set up automation"}
+            <IconArrowRight className="h-4 w-4" />
+          </Link>
         </div>
       </header>
 
       {!schedule ? (
         <section
-          className={`${cardClass} ${cardPad} mt-6`}
+          className={emptyStateClass}
           aria-labelledby="automation-empty-title"
         >
-          <div className={emptyStateClass}>
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
-              <IconBolt className="h-5 w-5" />
-            </span>
-            <div>
-              <h2
-                id="automation-empty-title"
-                className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
-              >
-                Hourly automation is not set up yet
-              </h2>
-              <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
-                Save a goal or keywords in Settings to run the search every
-                hour, save relevant leads automatically, and optionally send
-                replies to High priority posts.
-              </p>
-            </div>
-            <Link
-              href="/settings#hourly-automation"
-              className={buttonPrimary}
+          <div>
+            <h2
+              id="automation-empty-title"
+              className="font-display text-base font-semibold text-ink"
             >
-              Set up in Settings
-              <IconArrowRight className="h-4 w-4" />
-            </Link>
+              Automation is not set up yet
+            </h2>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-body">
+              Save a goal in Settings to run searches every hour and save
+              relevant leads automatically.
+            </p>
           </div>
+          <Link href="/settings#hourly-automation" className={buttonPrimary}>
+            Set up in Settings
+            <IconArrowRight className="h-4 w-4" />
+          </Link>
         </section>
       ) : (
         <>
           {stale ? (
-            <div className={`${alertWarningClass} mt-5`} role="status">
+            <div className={alertWarningClass} role="status">
               <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                Hourly automation is enabled, but no run has been recorded
-                since{" "}
-                {formatDateTime(new Date(latestActivityMs))}. Automatic hourly
-                runs may be delayed or not reaching this workspace yet. Use
-                Run now to test the saved setup while the hourly trigger is
-                checked.
+                No run recorded since{" "}
+                {formatDateTime(new Date(latestActivityMs))}. Automatic runs may
+                be delayed. Use Run now to test.
               </span>
             </div>
-          ) : schedule.enabled ? (
-            <div className={`${alertSuccessClass} mt-5`} role="status">
-              <IconCheck className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                {latestRun
-                  ? `Hourly automation is active. The next run is due ${formatDateTime(upcomingRun)}.`
-                  : `Hourly automation is enabled. The first run is due ${formatDateTime(upcomingRun)}.`}
-              </span>
-            </div>
-          ) : (
-            <div className={`${alertWarningClass} mt-5`} role="status">
-              <IconClock className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Hourly automation is paused. Saved settings are kept, and no
-                automatic run will start until you enable it again.
-              </span>
-            </div>
-          )}
+          ) : null}
 
           <section
-            className={`${cardClass} ${cardPad} mt-6`}
+            className={`${cardClass} ${cardPad}`}
             aria-labelledby="automation-status-title"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2
-                    id="automation-status-title"
-                    className={sectionTitleClass}
-                  >
-                    Current schedule
+                  <h2 id="automation-status-title" className={sectionTitleClass}>
+                    Schedule
                   </h2>
-                  <span
-                    className={
-                      schedule.enabled ? pillEnabled : pillPaused
-                    }
-                  >
+                  <span className={schedule.enabled ? pillEnabled : pillPaused}>
                     {schedule.enabled ? "Enabled" : "Paused"}
                   </span>
                 </div>
@@ -814,38 +764,34 @@ export default async function AutomationPage({
                   {scheduleLabel(schedule)}
                 </p>
                 {schedule.goal.trim() && schedule.keywords.length > 0 ? (
-                  <p className="mt-1 break-words text-xs leading-relaxed text-muted">
+                  <p className="mt-1 break-words text-xs text-muted">
                     Keywords: {schedule.keywords.join(", ")}
                   </p>
                 ) : null}
               </div>
-              <div className="rounded-[14px] border border-line bg-paper/60 px-3.5 py-1.5 text-xs font-medium text-body">
+              <span className="rounded-control border border-line bg-paper px-2.5 py-1 text-xs font-medium text-body">
                 Every hour at :07 UTC
-              </div>
+              </span>
             </div>
 
-            <dl className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
-                <dt className="text-xs font-medium text-muted">Next run</dt>
-                <dd className="mt-1.5 text-sm font-medium text-ink">
-                  {schedule.enabled
-                    ? formatDateTime(upcomingRun)
-                    : "Paused"}
+            <dl className="mt-4 grid gap-x-6 gap-y-3 border-t border-line pt-4 sm:grid-cols-2 xl:grid-cols-4">
+              <div>
+                <dt className="text-xs text-muted">Next run</dt>
+                <dd className="mt-0.5 text-sm font-medium tabular-nums text-ink">
+                  {schedule.enabled ? formatDateTime(upcomingRun) : "Paused"}
                 </dd>
               </div>
-              <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
-                <dt className="text-xs font-medium text-muted">
-                  Last run recorded
-                </dt>
-                <dd className="mt-1.5 text-sm font-medium text-ink">
+              <div>
+                <dt className="text-xs text-muted">Last run</dt>
+                <dd className="mt-0.5 text-sm font-medium tabular-nums text-ink">
                   {schedule.lastRunAt
                     ? formatDateTime(schedule.lastRunAt)
                     : "Not run yet"}
                 </dd>
               </div>
-              <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
-                <dt className="text-xs font-medium text-muted">Source</dt>
-                <dd className="mt-1.5 text-sm font-medium text-ink">
+              <div>
+                <dt className="text-xs text-muted">Source</dt>
+                <dd className="mt-0.5 text-sm font-medium text-ink">
                   {
                     DATA_SOURCE_LABELS[
                       normalizeSearchSource(schedule.source) ?? schedule.source
@@ -853,81 +799,55 @@ export default async function AutomationPage({
                   }
                 </dd>
               </div>
-              <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
-                <dt className="text-xs font-medium text-muted">
-                  Posts per hour
-                </dt>
-                <dd className="mt-1.5 text-sm font-medium text-ink">
+              <div>
+                <dt className="text-xs text-muted">Posts per hour</dt>
+                <dd className="mt-0.5 text-sm font-medium tabular-nums text-ink">
                   Up to {schedule.limit}
                 </dd>
               </div>
-              <div className="rounded-[14px] border border-line bg-paper/60 p-3.5 sm:col-span-2 xl:col-span-4">
-                <dt className="text-xs font-medium text-muted">Auto-send</dt>
-                <dd className="mt-1.5 text-sm font-medium text-ink">
+              <div className="sm:col-span-2 xl:col-span-4">
+                <dt className="text-xs text-muted">Auto-send</dt>
+                <dd className="mt-0.5 text-sm font-medium text-ink">
                   {schedule.autoReply
-                    ? `On, up to ${schedule.maxRepliesPerRun} replies per hour. Only High priority posts scoring 75 or higher are eligible.`
-                    : "Off. Relevant posts are saved as leads for manual follow-up."}
+                    ? `On, up to ${schedule.maxRepliesPerRun} replies per hour (High priority only)`
+                    : "Off"}
                 </dd>
               </div>
             </dl>
 
             {latestRun && latestRunView ? (
-              <div className="mt-5 rounded-[14px] border border-line bg-surface p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-ink">
-                    Latest run
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`${badgeBase} border-line bg-paper text-muted`}>
-                      {latestRun.trigger === "manual"
-                        ? "Manual run"
-                        : "Hourly run"}
-                    </span>
-                    <ScheduleRunStatusBadge status={latestRunView.status} />
-                  </div>
+              <div className="mt-4 border-t border-line pt-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-ink">Latest run</h3>
+                  <span className={`${badgeBase} border-line bg-paper text-muted`}>
+                    {latestRun.trigger === "manual" ? "Manual" : "Hourly"}
+                  </span>
+                  <ScheduleRunStatusBadge status={latestRunView.status} />
+                  <span className="ml-auto text-xs tabular-nums text-muted">
+                    {formatDateTime(latestRun.startedAt)} ·{" "}
+                    {formatDuration(latestRun.startedAt, latestRun.finishedAt)}
+                  </span>
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-muted">
-                  Started{" "}
-                  <time dateTime={latestRun.startedAt}>
-                    {formatDateTime(latestRun.startedAt)}
-                  </time>{" "}
-                  · Finished{" "}
-                  <time dateTime={latestRun.finishedAt}>
-                    {formatDateTime(latestRun.finishedAt)}
-                  </time>{" "}
-                  · Duration{" "}
-                  {formatDuration(latestRun.startedAt, latestRun.finishedAt)}
-                </p>
                 <RunMetrics run={latestRun} view={latestRunView} />
                 {latestRunView.errorMessage ? (
-                  <p className="mt-2 break-words text-xs leading-relaxed text-warning">
+                  <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
                     {latestRunView.errorMessage}
                   </p>
                 ) : null}
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  {latestRun.searchHistoryId ? (
-                    <Link
-                      href={`/history/${latestRun.searchHistoryId}`}
-                      className={`${buttonSmall} h-8 px-3 text-xs`}
-                    >
-                      View search results
-                      <IconArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  ) : null}
+                {latestRun.searchHistoryId ? (
                   <Link
-                    href="/leads"
-                    className="text-xs font-medium text-accent underline-offset-4 hover:underline"
+                    href={`/history/${latestRun.searchHistoryId}`}
+                    className={`${buttonSmall} mt-3`}
                   >
-                    Open leads
+                    View results
+                    <IconArrowRight className="h-3.5 w-3.5" />
                   </Link>
-                </div>
+                ) : null}
               </div>
             ) : (
-              <div className="mt-5 rounded-[14px] border border-dashed border-line-strong bg-paper/50 p-4 text-xs leading-relaxed text-muted">
-                No run has been recorded for this schedule yet. Each hourly
-                run and manual Run now execution will appear in the history
-                below with its timestamp and results.
-              </div>
+              <p className="mt-4 border-t border-line pt-4 text-xs text-muted">
+                No run recorded yet.
+              </p>
             )}
           </section>
         </>
@@ -935,7 +855,7 @@ export default async function AutomationPage({
 
       {activeAlertTotal > 0 ? (
         <section
-          className={`${cardClass} ${cardPad} mt-6`}
+          className={`${cardClass} ${cardPad} mt-5`}
           aria-labelledby="automation-alerts-title"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1038,9 +958,17 @@ export default async function AutomationPage({
         </section>
       ) : null}
 
+      <details className={`${cardClass} mt-5`}>
+        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 text-sm font-medium text-ink sm:px-5 [&::-webkit-details-marker]:hidden">
+          <span>System details</span>
+          <span className="text-xs font-normal text-muted">
+            Health, jobs, activity, reply quality
+          </span>
+        </summary>
+        <div className="space-y-4 border-t border-line p-4 sm:p-5">
       {workspaceHealth ? (
         <section
-          className={`${cardClass} ${cardPad} mt-6`}
+          className={`${cardClass} ${cardPad} mt-5`}
           aria-labelledby="automation-health-title"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1141,7 +1069,7 @@ export default async function AutomationPage({
       ) : null}
 
       <section
-        className={`${cardClass} ${cardPad} mt-6`}
+        className={`${cardClass} ${cardPad} mt-5`}
         aria-labelledby="automation-jobs-title"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1270,7 +1198,7 @@ export default async function AutomationPage({
       </section>
 
       <section
-        className={`${cardClass} ${cardPad} mt-6`}
+        className={`${cardClass} ${cardPad} mt-5`}
         aria-labelledby="automation-events-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1452,7 +1380,7 @@ export default async function AutomationPage({
       </section>
 
       <section
-        className={`${cardClass} ${cardPad} mt-6`}
+        className={`${cardClass} ${cardPad} mt-5`}
         aria-labelledby="automation-quality-title"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1531,8 +1459,11 @@ export default async function AutomationPage({
         )}
       </section>
 
+        </div>
+      </details>
+
       <section
-        className={`${cardClass} ${cardPad} mt-6`}
+        className={`${cardClass} ${cardPad} mt-5`}
         aria-labelledby="automation-sent-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1548,51 +1479,9 @@ export default async function AutomationPage({
             {allSentTotal} {allSentTotal === 1 ? "post" : "posts"} auto-sent
           </p>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          See exactly which posts received replies from hourly automation or a
-          manual Run now, including the post text, sent reply, score, and sent
-          time. Replies you send by hand from a lead page are not included.
-        </p>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5">
-            <p className="text-xs font-medium text-accent-dark">
-              Hourly automation
-            </p>
-            <p className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-accent-dark">
-              {hourlySentTotal}
-            </p>
-            <p className="mt-1.5 text-xs leading-relaxed text-body">
-              {hourlySentTotal === 1 ? "post auto-sent" : "posts auto-sent"} by
-              scheduled hourly runs
-            </p>
-          </div>
-          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
-            <p className="text-xs font-medium text-muted">Manual Run now</p>
-            <p className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-ink">
-              {manualSentTotal}
-            </p>
-            <p className="mt-1.5 text-xs leading-relaxed text-body">
-              {manualSentTotal === 1 ? "post auto-sent" : "posts auto-sent"} by
-              manual automation runs
-            </p>
-          </div>
-          <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
-            <p className="text-xs font-medium text-muted">
-              Total auto-sent posts
-            </p>
-            <p className="mt-1 font-display text-2xl font-medium leading-none tracking-[-0.03em] text-ink">
-              {allSentTotal}
-            </p>
-            <p className="mt-1.5 text-xs leading-relaxed text-body">
-              Newest sends appear first; manual sends are excluded
-            </p>
-          </div>
-        </div>
-
         <nav
           aria-label="Filter auto-sent posts"
-          className="mt-4 flex flex-wrap items-center gap-2"
+          className="mt-3 flex flex-wrap items-center gap-2"
         >
           {sentTriggerOptions.map((option) => {
             const active = sentTrigger === option.value;
@@ -1744,7 +1633,7 @@ export default async function AutomationPage({
       </section>
 
       <section
-        className={`${cardClass} ${cardPad} mt-6`}
+        className={`${cardClass} ${cardPad} mt-5`}
         aria-labelledby="automation-history-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1761,12 +1650,6 @@ export default async function AutomationPage({
             {totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ""}
           </p>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          Every hourly sweep and manual run is listed with its start time,
-          finish time, duration, fetched posts, saved leads, auto-sent replies,
-          and any notes.
-        </p>
-
         {runs.length === 0 ? (
           <div className={`${emptyStateClass} mt-4`}>
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-accent">

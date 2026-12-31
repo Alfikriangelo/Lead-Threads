@@ -29,18 +29,13 @@ import {
   type SearchDatePreset,
 } from "@/lib/search-date-range";
 import SearchResultsSection from "./SearchResultsSection";
-import {
-  IconAlert,
-  IconSearch,
-  IconSparkles,
-} from "./icons";
+import { IconAlert, IconSearch } from "./icons";
 import {
   alertErrorClass,
   buttonPrimary,
   buttonSecondary,
   cardClass,
   cardPad,
-  hintClass,
   inputClass,
   labelClass,
   sectionTitleClass,
@@ -359,21 +354,22 @@ export default function SearchWorkbench({
     selectedSource?.source === "ckelepel_threads";
 
   return (
-    <div className="space-y-6">
-      <section className={`${cardClass} ${cardPad}`} aria-labelledby="search-form-title">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.16em] text-accent">
-              Goal search
-            </p>
-            <h2 id="search-form-title" className={`mt-1.5 ${sectionTitleClass}`}>
-              Describe who or what you want to find
-            </h2>
-          </div>
+    <div className="space-y-5">
+      <section
+        className={`${cardClass} ${cardPad}`}
+        aria-labelledby="search-form-title"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="search-form-title" className={sectionTitleClass}>
+            New search
+          </h2>
+          <p className="text-xs text-muted">
+            AI analyzes up to {aiAnalysisCap} posts
+          </p>
         </div>
 
         <form
-          className="mt-5 space-y-4"
+          className="mt-4 space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             void runSearch();
@@ -390,7 +386,7 @@ export default function SearchWorkbench({
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_240px]">
             <div>
               <label htmlFor="search-goal" className={labelClass}>
-                Your goal
+                Goal
               </label>
               <textarea
                 id="search-goal"
@@ -398,20 +394,15 @@ export default function SearchWorkbench({
                 rows={2}
                 value={goalInput}
                 onChange={(event) => setGoalInput(event.target.value)}
-                placeholder="e.g. Bantu saya mencari lowongan kerja sebagai admin, atau cari customer yang butuh website"
+                placeholder="e.g. Find businesses that need a website"
                 maxLength={300}
                 autoComplete="off"
                 className={textareaClass}
               />
-              <p className={hintClass}>
-                Write what you want to find in natural language. The planner
-                turns it into effective search phrases and filters results to
-                match your goal.
-              </p>
             </div>
             <div>
               <label htmlFor="search-source" className={labelClass}>
-                Data source
+                Source
               </label>
               <select
                 id="search-source"
@@ -422,7 +413,7 @@ export default function SearchWorkbench({
                 className={selectClass}
               >
                 {selectableSources.length === 0 ? (
-                  <option value={source}>No live source available</option>
+                  <option value={source}>No live source</option>
                 ) : (
                   selectableSources.map((item) => (
                     <option
@@ -442,62 +433,47 @@ export default function SearchWorkbench({
           </div>
 
           <div>
-            <label htmlFor="search-keyword" className={labelClass}>
-              Topic keywords (optional)
-            </label>
+            <div className="flex items-baseline justify-between gap-2">
+              <label htmlFor="search-keyword" className={labelClass}>
+                Keywords (optional)
+              </label>
+              {parsedKeywords.length > 0 ? (
+                <span className="text-xs tabular-nums text-muted">
+                  {parsedKeywords.length}/{maxKeywords}
+                </span>
+              ) : null}
+            </div>
             <input
               id="search-keyword"
               name="keywords"
               type="text"
               value={keywordInput}
               onChange={(event) => setKeywordInput(event.target.value)}
-              placeholder="e.g. lowongan admin, website"
+              placeholder="e.g. website, web developer"
               maxLength={600}
               autoComplete="off"
               className={inputClass}
             />
-            <p className={hintClass}>
-              Optional topic hints. Separate up to {maxKeywords} keywords with
-              commas. Without a goal, keywords are searched directly.
-              {parsedKeywords.length > 0
-                ? ` ${parsedKeywords.length} of ${maxKeywords} used.`
-                : ""}
-            </p>
           </div>
 
           {selectedSource ? (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className={hintClass}>
-                  {selectedSource.source === "threads" &&
-                  selectedSource.state !== "connected" ? (
-                    <>
-                      {selectedSource.message}{" "}
-                      <Link
-                        href="/settings"
-                        className="font-medium text-accent underline-offset-4 hover:underline"
-                      >
-                        Open Settings
-                      </Link>
-                    </>
-                  ) : (
-                    selectedSource.message
-                  )}
-                </p>
-              </div>
-              {!selectedSource.capabilities.dateFilters ? (
-                <p className="text-xs leading-relaxed text-muted">
-                  This source does not support date filters, so they are hidden
-                  for this search.
-                </p>
-              ) : null}
-            </div>
+            !selectedSource.available ? (
+              <p className="text-xs leading-relaxed text-muted">
+                {selectedSource.message}{" "}
+                <Link
+                  href="/settings"
+                  className="font-medium text-accent hover:underline"
+                >
+                  Open Settings
+                </Link>
+              </p>
+            ) : null
           ) : (
             <p className="text-xs leading-relaxed text-muted">
-              No live search source is available right now. Connect Threads in{" "}
+              No live source is available. Connect Threads in{" "}
               <Link
                 href="/settings"
-                className="font-medium text-accent underline-offset-4 hover:underline"
+                className="font-medium text-accent hover:underline"
               >
                 Settings
               </Link>{" "}
@@ -505,248 +481,233 @@ export default function SearchWorkbench({
             </p>
           )}
 
-          {showCommunityPicker ? (
-            <fieldset className="rounded-[14px] border border-line bg-paper/60 p-4">
-              <legend className="px-1 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
-                Joined Threads Communities
-              </legend>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {communities.map((community) => {
-                  const checked = communityIds.includes(community.id);
-                  return (
-                    <label
-                      key={community.id}
-                      className={`flex cursor-pointer items-center gap-2.5 rounded-[10px] border px-3 py-2.5 text-sm transition-colors ${
-                        checked
-                          ? "border-accent bg-accent-soft text-accent-dark"
-                          : "border-line-strong bg-surface text-body hover:border-accent"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        name="communityIds"
-                        value={community.id}
-                        checked={checked}
-                        onChange={() => toggleCommunity(community.id)}
-                        className="h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
-                      />
-                      <span className="font-medium">{community.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-              <p className={hintClass}>
-                Optional. Add matching posts from the communities you joined to
-                this live Threads search. Leave all unchecked to search public
-                Threads and your home feed only. A saved Threads session cookie
-                is required.
-              </p>
-            </fieldset>
-          ) : null}
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="search-language" className={labelClass}>
-                Post language
-              </label>
-              <select
-                id="search-language"
-                name="language"
-                value={language}
-                onChange={(event) =>
-                  setLanguage(event.target.value as SearchPostLanguage)
-                }
-                className={selectClass}
-              >
-                {SEARCH_POST_LANGUAGES.map((item) => (
-                  <option key={item} value={item}>
-                    {SEARCH_POST_LANGUAGE_LABELS[item]}
-                  </option>
-                ))}
-              </select>
-              <p className={hintClass}>
-                All languages plans and searches in Indonesian and English. Pick
-                one language to keep only posts written in it.
-              </p>
-            </div>
-            <div>
-              <label htmlFor="search-limit" className={labelClass}>
-                Result limit
-              </label>
-              <input
-                id="search-limit"
-                name="limit"
-                type="number"
-                min={1}
-                max={maxResults}
-                step={1}
-                value={limit}
-                onChange={(event) => setLimit(event.target.value)}
-                className={inputClass}
-              />
-              <p className={hintClass}>Between 1 and {maxResults} results.</p>
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-center">
-            <label
-              htmlFor="search-analyze"
-              className="flex items-start gap-2.5 rounded-[14px] border border-line bg-paper/60 px-3.5 py-3"
-            >
-              <input
-                id="search-analyze"
-                name="analyze"
-                type="checkbox"
-                checked={effectiveAnalyze}
-                disabled={goalActive}
-                onChange={(event) => setAnalyze(event.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
-              />
-              <span>
-                <span className="block text-sm font-medium text-ink">
-                  Analyze results with AI
-                </span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-muted">
-                  {goalActive
-                    ? "Required for goal search: AI analysis matches each post to your goal. Up to "
-                    : "Classifies, scores, and extracts requirements. Up to "}
-                  {aiAnalysisCap} posts per search are analyzed; extra posts
-                  are returned without analysis. Posts that already appeared
-                  in earlier searches are skipped to save AI quota.
-                </span>
+          <details className="rounded-control border border-line bg-paper/50">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 text-[0.8125rem] font-medium text-ink [&::-webkit-details-marker]:hidden">
+              Options
+              <span className="text-xs font-normal text-muted">
+                Language, limit, filters, AI
               </span>
-            </label>
-          </div>
-
-          {showFilters ? (
-            <fieldset className="rounded-[14px] border border-line bg-paper/60 p-4">
-              <legend className="px-1 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
-                Filters
-              </legend>
+            </summary>
+            <div className="space-y-4 border-t border-line p-3.5">
               <div className="grid gap-4 sm:grid-cols-2">
-                {showDateFilters ? (
-                  <div className="sm:col-span-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[0.8125rem] font-medium text-ink">
-                        Published date
-                      </span>
-                      <div
-                        className="flex flex-wrap gap-1.5"
-                        role="group"
-                        aria-label="Quick published date range"
-                      >
-                        {SEARCH_DATE_PRESET_OPTIONS.map((option) => {
-                          const selected = datePreset === option.id;
-                          return (
-                            <button
-                              key={option.id}
-                              type="button"
-                              title={option.title}
-                              aria-pressed={selected}
-                              onClick={() => selectDatePreset(option.id)}
-                              className={`${datePresetChipBase} ${
-                                selected
-                                  ? datePresetChipActive
-                                  : datePresetChipInactive
-                              }`}
-                            >
-                              {option.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label htmlFor="search-from" className={labelClass}>
-                          Published from
-                        </label>
-                        <input
-                          id="search-from"
-                          name="dateFrom"
-                          type="date"
-                          value={dateFrom}
-                          max={dateTo || undefined}
-                          onChange={(event) =>
-                            changeDateFrom(event.target.value)
-                          }
-                          className={inputClass}
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="search-to" className={labelClass}>
-                          Published to
-                        </label>
-                        <input
-                          id="search-to"
-                          name="dateTo"
-                          type="date"
-                          value={dateTo}
-                          min={dateFrom || undefined}
-                          onChange={(event) =>
-                            changeDateTo(event.target.value)
-                          }
-                          className={inputClass}
-                        />
-                      </div>
-                    </div>
-                    <p className={hintClass}>
-                      Quick ranges use WIB (Asia/Jakarta) dates. Choose a preset
-                      or edit the calendar fields for a custom range.
-                    </p>
-                  </div>
-                ) : null}
-                {showAnalysisFilters ? (
-                  <>
-                    <div>
-                      <label htmlFor="search-category" className={labelClass}>
-                        AI category
-                      </label>
-                      <select
-                        id="search-category"
-                        name="category"
-                        value={category}
-                        onChange={(event) => setCategory(event.target.value)}
-                        className={selectClass}
-                      >
-                        <option value="">Any category</option>
-                        {LEAD_CATEGORIES.map((item) => (
-                          <option key={item} value={item}>
-                            {item}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor="search-analysis" className={labelClass}>
-                        Relevance
-                      </label>
-                      <select
-                        id="search-analysis"
-                        name="analysisStatus"
-                        value={analysisStatus}
-                        onChange={(event) =>
-                          setAnalysisStatus(
-                            event.target.value as AnalysisStatusFilter,
-                          )
-                        }
-                        className={selectClass}
-                      >
-                        <option value="all">All results</option>
-                        <option value="relevant">Relevant only</option>
-                        <option value="not_relevant">Not relevant only</option>
-                      </select>
-                    </div>
-                  </>
-                ) : null}
+                <div>
+                  <label htmlFor="search-language" className={labelClass}>
+                    Post language
+                  </label>
+                  <select
+                    id="search-language"
+                    name="language"
+                    value={language}
+                    onChange={(event) =>
+                      setLanguage(event.target.value as SearchPostLanguage)
+                    }
+                    className={selectClass}
+                  >
+                    {SEARCH_POST_LANGUAGES.map((item) => (
+                      <option key={item} value={item}>
+                        {SEARCH_POST_LANGUAGE_LABELS[item]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="search-limit" className={labelClass}>
+                    Result limit
+                  </label>
+                  <input
+                    id="search-limit"
+                    name="limit"
+                    type="number"
+                    min={1}
+                    max={maxResults}
+                    step={1}
+                    value={limit}
+                    onChange={(event) => setLimit(event.target.value)}
+                    className={inputClass}
+                  />
+                </div>
               </div>
-            </fieldset>
-          ) : null}
 
-          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <label
+                htmlFor="search-analyze"
+                className="flex items-start gap-2.5 rounded-control border border-line bg-surface px-3.5 py-3"
+              >
+                <input
+                  id="search-analyze"
+                  name="analyze"
+                  type="checkbox"
+                  checked={effectiveAnalyze}
+                  disabled={goalActive}
+                  onChange={(event) => setAnalyze(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
+                />
+                <span>
+                  <span className="block text-sm font-medium text-ink">
+                    Analyze with AI
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted">
+                    {goalActive
+                      ? "Required for goal searches."
+                      : `Classifies and scores up to ${aiAnalysisCap} posts.`}
+                  </span>
+                </span>
+              </label>
+
+              {showCommunityPicker ? (
+                <fieldset>
+                  <legend className="mb-2 text-[0.8125rem] font-medium text-ink">
+                    Joined Threads Communities
+                  </legend>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {communities.map((community) => {
+                      const checked = communityIds.includes(community.id);
+                      return (
+                        <label
+                          key={community.id}
+                          className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-control border px-3 py-2 text-sm transition-colors ${
+                            checked
+                              ? "border-accent bg-accent-soft text-accent-dark"
+                              : "border-line-strong bg-surface text-body hover:border-accent"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            name="communityIds"
+                            value={community.id}
+                            checked={checked}
+                            onChange={() => toggleCommunity(community.id)}
+                            className="h-4 w-4 rounded border-line-strong accent-[#4a3bd0]"
+                          />
+                          <span className="font-medium">{community.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ) : null}
+
+              {showFilters ? (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {showDateFilters ? (
+                    <div className="sm:col-span-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[0.8125rem] font-medium text-ink">
+                          Published date
+                        </span>
+                        <div
+                          className="flex flex-wrap gap-1.5"
+                          role="group"
+                          aria-label="Quick published date range"
+                        >
+                          {SEARCH_DATE_PRESET_OPTIONS.map((option) => {
+                            const selected = datePreset === option.id;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                title={option.title}
+                                aria-pressed={selected}
+                                onClick={() => selectDatePreset(option.id)}
+                                className={`${datePresetChipBase} min-h-9 ${
+                                  selected
+                                    ? datePresetChipActive
+                                    : datePresetChipInactive
+                                }`}
+                              >
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label htmlFor="search-from" className={labelClass}>
+                            From
+                          </label>
+                          <input
+                            id="search-from"
+                            name="dateFrom"
+                            type="date"
+                            value={dateFrom}
+                            max={dateTo || undefined}
+                            onChange={(event) =>
+                              changeDateFrom(event.target.value)
+                            }
+                            className={inputClass}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="search-to" className={labelClass}>
+                            To
+                          </label>
+                          <input
+                            id="search-to"
+                            name="dateTo"
+                            type="date"
+                            value={dateTo}
+                            min={dateFrom || undefined}
+                            onChange={(event) =>
+                              changeDateTo(event.target.value)
+                            }
+                            className={inputClass}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                  {showAnalysisFilters ? (
+                    <>
+                      <div>
+                        <label htmlFor="search-category" className={labelClass}>
+                          AI category
+                        </label>
+                        <select
+                          id="search-category"
+                          name="category"
+                          value={category}
+                          onChange={(event) => setCategory(event.target.value)}
+                          className={selectClass}
+                        >
+                          <option value="">Any category</option>
+                          {LEAD_CATEGORIES.map((item) => (
+                            <option key={item} value={item}>
+                              {item}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="search-analysis" className={labelClass}>
+                          Relevance
+                        </label>
+                        <select
+                          id="search-analysis"
+                          name="analysisStatus"
+                          value={analysisStatus}
+                          onChange={(event) =>
+                            setAnalysisStatus(
+                              event.target.value as AnalysisStatusFilter,
+                            )
+                          }
+                          className={selectClass}
+                        >
+                          <option value="all">All results</option>
+                          <option value="relevant">Relevant only</option>
+                          <option value="not_relevant">Not relevant only</option>
+                        </select>
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </details>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <button
               type="submit"
-              className={buttonPrimary}
+              className={`${buttonPrimary} w-full sm:w-auto`}
               disabled={running || !selectedSource}
             >
               {running ? (
@@ -760,15 +721,12 @@ export default function SearchWorkbench({
             </button>
             <button
               type="button"
-              className={buttonSecondary}
+              className={`${buttonSecondary} w-full sm:w-auto`}
               onClick={resetFilters}
               disabled={running}
             >
               Clear filters
             </button>
-            <p className="text-xs leading-relaxed text-muted">
-              Up to {aiAnalysisCap} posts are analyzed per search.
-            </p>
           </div>
         </form>
       </section>
@@ -785,25 +743,7 @@ export default function SearchWorkbench({
           analyze={outcome.history.parameters.analyze !== false}
           aiAnalysisCap={aiAnalysisCap}
         />
-      ) : (
-        <section className={`${cardClass} ${cardPad}`}>
-          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-              <IconSparkles className="h-5 w-5" />
-            </span>
-            <div>
-              <h2 className={sectionTitleClass}>How results are scored</h2>
-              <p className="mt-1 text-[0.8125rem] leading-relaxed text-body">
-                Each post is classified into one of seven categories and scored
-                from 0 to 100 using intent (35%), relevance (30%),
-                specificity (20%), and opportunity (15%). Scores of 75 or more
-                become High priority, 50 and above Medium, and the rest Low.
-                Save the posts worth pursuing to your lead pipeline.
-              </p>
-            </div>
-          </div>
-        </section>
-      )}
+      ) : null}
     </div>
   );
 }

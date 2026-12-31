@@ -16,7 +16,7 @@ export default function AuthLayout({
         </Link>
         <Link
           href="/"
-          className="inline-flex h-9 shrink-0 items-center rounded-full border border-line-strong bg-surface/70 px-3 text-xs font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft sm:px-3.5 sm:text-[0.8125rem]"
+          className="inline-flex min-h-11 shrink-0 items-center rounded-control border border-line-strong bg-surface px-3 text-xs font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft sm:min-h-9 sm:px-3.5 sm:text-[0.8125rem]"
         >
           Back to home
         </Link>

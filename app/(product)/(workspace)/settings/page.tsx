@@ -15,10 +15,7 @@ import {
   IconAlert,
   IconArrowRight,
   IconCheck,
-  IconLink,
   IconLogOut,
-  IconShield,
-  IconSparkles,
 } from "@/components/app/icons";
 import {
   alertSuccessClass,
@@ -28,7 +25,6 @@ import {
   buttonSecondary,
   cardClass,
   cardPad,
-  eyebrowClass,
   pageTitleClass,
   sectionTitleClass,
 } from "@/components/app/ui";
@@ -191,21 +187,19 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   const notice = threadsKey ? THREADS_NOTICES[threadsKey] : undefined;
 
   return (
-    <div>
+    <div className="space-y-5">
       <header>
-        <p className={eyebrowClass}>Workspace</p>
-        <h1 className={`mt-2 ${pageTitleClass}`}>Settings</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-          Manage your profile, connected sources, AI analysis, and workspace
-          data. Each account has its own private workspace.
+        <h1 className={pageTitleClass}>Settings</h1>
+        <p className="mt-1 max-w-xl text-sm text-body">
+          Profile, sources, automation, and workspace data.
         </p>
       </header>
 
       {notice ? (
         <div
-          className={`mt-5 ${
+          className={
             notice.tone === "success" ? alertSuccessClass : alertWarningClass
-          }`}
+          }
           role={notice.tone === "success" ? "status" : "alert"}
         >
           {notice.tone === "success" ? (
@@ -217,184 +211,139 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
         </div>
       ) : null}
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] xl:items-start">
-        <div className="min-w-0 space-y-6">
-          <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-profile-title">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] xl:items-start">
+        <div className="min-w-0 space-y-5">
+          <section
+            className={`${cardClass} ${cardPad}`}
+            aria-labelledby="settings-profile-title"
+          >
             <h2 id="settings-profile-title" className={sectionTitleClass}>
               Profile
             </h2>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Your account details. The email is used to sign in and cannot be
-              changed here.
-            </p>
-
-            <dl className="mt-4 grid gap-3 rounded-[14px] border border-line bg-paper/60 p-3.5 text-sm sm:grid-cols-2">
+            <dl className="mt-3 flex flex-col gap-1 text-xs text-muted sm:flex-row sm:flex-wrap sm:gap-x-5">
               <div className="min-w-0">
-                <dt className="text-xs font-medium text-muted">Email address</dt>
-                <dd className="mt-1 break-all font-medium text-ink">
+                <dt className="inline">Email </dt>
+                <dd className="inline break-all font-medium text-ink">
                   {user.email}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-medium text-muted">Member since</dt>
-                <dd className="mt-1 font-medium text-ink">
+                <dt className="inline">Member since </dt>
+                <dd className="inline font-medium text-ink">
                   {formatDate(user.createdAt)}
                 </dd>
               </div>
             </dl>
-
             <SettingsProfileForm initialFullName={user.fullName} />
           </section>
 
-          <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-sources-title">
+          <section
+            className={`${cardClass} ${cardPad}`}
+            aria-labelledby="settings-sources-title"
+          >
             <h2 id="settings-sources-title" className={sectionTitleClass}>
               Data sources
             </h2>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Choose where searches pull posts from. Live sources appear only
-              when they are available for your account. Manual import works
-              without connecting an account.
-            </p>
 
-            <ul className="mt-4 space-y-4">
+            <ul className="mt-3 divide-y divide-line">
               {threadsConfigured || connection ? (
-              <li className="rounded-[14px] border border-line bg-paper/60 p-4">
-                <div className="flex flex-wrap items-start gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ink text-white">
-                    <IconLink className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-ink">Threads</p>
-                      <span
+                <li className="pb-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-ink">Threads</p>
+                    <span
+                      className={
+                        threadsConnected
+                          ? pillConnected
+                          : threadsExpired
+                            ? pillExpired
+                            : pillNeutral
+                      }
+                    >
+                      {threadsConnected
+                        ? "Connected"
+                        : threadsExpired
+                          ? "Expired"
+                          : "Not connected"}
+                    </span>
+                    {threadsConnected && connection ? (
+                      <span className="text-xs font-medium text-body">
+                        @{connection.username}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {!threadsConnected ? (
+                    <p className="mt-1.5 text-xs leading-relaxed text-body">
+                      {threadsExpired
+                        ? "Connection expired. Reconnect to keep searching live posts."
+                        : "Connect Threads to search live public posts."}
+                    </p>
+                  ) : null}
+
+                  {!threadsConfigured ? (
+                    <p className={`${alertWarningClass} mt-3 text-xs`}>
+                      <IconAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Threads connection is unavailable right now. Use Live
+                        Threads search instead.
+                      </span>
+                    </p>
+                  ) : null}
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {threadsConfigured ? (
+                      <a
+                        href="/api/auth/threads"
                         className={
-                          threadsConnected
-                            ? pillConnected
-                            : threadsExpired
-                              ? pillExpired
-                              : pillNeutral
+                          threadsConnected ? buttonSecondary : buttonPrimary
                         }
                       >
-                        {threadsConnected
-                          ? "Connected"
-                          : threadsExpired
-                            ? "Expired"
-                            : "Not connected"}
-                      </span>
-                      {threadsConnected && connection ? (
-                        <span className="text-xs font-medium text-body">
-                          @{connection.username}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    {threadsConnected && connection ? (
-                      <div className="mt-2 space-y-1.5 text-xs leading-relaxed text-body">
-                        <p>
-                          Search reads public Threads posts that your granted
-                          permissions allow. Reply drafts are published from
-                          your connected account only when you explicitly
-                          confirm Send on a lead page.
-                        </p>
-                        <p>
-                          Reconnect Threads if your connection expires or is
-                          revoked.
-                        </p>
-                      </div>
-                    ) : (
-                      <p className="mt-2 text-xs leading-relaxed text-body">
-                        {threadsExpired
-                          ? "Your Threads connection expired. Reconnect to keep searching live posts."
-                          : "Connect your Threads account to search live public posts. Manual import works without connecting an account."}
-                      </p>
-                    )}
-
-                    {!threadsConfigured ? (
-                      <p className={`${alertWarningClass} mt-3 text-xs`}>
-                        <IconAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        <span>
-                          Threads account connection is not available right
-                          now. Use Live Threads search on the Search page
-                          instead.
-                        </span>
-                      </p>
+                        {threadsConnected || threadsExpired
+                          ? "Reconnect Threads"
+                          : "Connect Threads"}
+                        <IconArrowRight className="h-4 w-4" />
+                      </a>
                     ) : null}
-
-                    <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                      {threadsConfigured ? (
-                        <a
-                          href="/api/auth/threads"
-                          className={
-                            threadsConnected ? buttonSecondary : buttonPrimary
-                          }
-                        >
-                          {threadsConnected
-                            ? "Reconnect Threads"
-                            : threadsExpired
-                              ? "Reconnect Threads"
-                              : "Connect Threads"}
-                          <IconArrowRight className="h-4 w-4" />
-                        </a>
-                      ) : null}
-                      {connection ? (
-                        <ThreadsDisconnectButton username={connection.username} />
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-              </li>
-              ) : null}
-
-              {otherSources.map((source) => (
-                <li
-                  key={source.source}
-                  className="rounded-[14px] border border-line bg-paper/60 p-4"
-                >
-                  <div className="flex flex-wrap items-start gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-                      {source.source === "manual" ? (
-                        <IconShield className="h-4 w-4" />
-                      ) : source.source === "ckelepel_threads" ? (
-                        <IconLink className="h-4 w-4" />
-                      ) : (
-                        <IconSparkles className="h-4 w-4" />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-semibold text-ink">
-                          {source.label}
-                        </p>
-                        <ConnectorStateBadge state={source.state} />
-                      </div>
-                      <p className="mt-2 text-xs leading-relaxed text-body">
-                        {source.message}
-                      </p>
-                      {source.source === "manual" ? (
-                        <Link
-                          href="/search"
-                          className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-accent underline-offset-4 hover:underline"
-                        >
-                          Open Search
-                          <IconArrowRight className="h-3.5 w-3.5" />
-                        </Link>
-                      ) : null}
-                      {source.source === "ckelepel_threads" && isOwner ? (
-                        <ThreadsHomeFeedCookieForm initial={homeFeedCookie} />
-                      ) : null}
-                    </div>
+                    {connection ? (
+                      <ThreadsDisconnectButton username={connection.username} />
+                    ) : null}
                   </div>
                 </li>
-              ))}
-            </ul>
+              ) : null}
 
-            <p className="mt-4 text-xs leading-relaxed text-muted">
-              Disconnecting a source revokes the permission when Threads allows
-              it and removes the connection from your workspace. Searches,
-              leads, notes, and drafts already in your workspace are kept until
-              you delete them. You can delete individual search history entries
-              from Search History.
-            </p>
+              {otherSources.map((source) => {
+                const healthy =
+                  source.state === "available" ||
+                  source.state === "connected";
+                return (
+                  <li key={source.source} className="py-4 last:pb-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-ink">
+                        {source.label}
+                      </p>
+                      <ConnectorStateBadge state={source.state} />
+                    </div>
+                    {!healthy && source.message ? (
+                      <p className="mt-1 text-xs leading-relaxed text-body">
+                        {source.message}
+                      </p>
+                    ) : null}
+                    {source.source === "manual" ? (
+                      <Link
+                        href="/search"
+                        className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
+                      >
+                        Open Search
+                        <IconArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    ) : null}
+                    {source.source === "ckelepel_threads" && isOwner ? (
+                      <ThreadsHomeFeedCookieForm initial={homeFeedCookie} />
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           </section>
 
           <section
@@ -414,12 +363,8 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 {initialSchedule.enabled ? "Enabled" : "Paused"}
               </span>
             </div>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Configure a search that runs every hour with the same saved goal
-              and keywords, analyzes fresh matching posts, and saves relevant
-              leads automatically. Turn on auto-send to publish replies from
-              your connected Threads account to the owners of posts found by
-              that same goal during the hourly run.
+            <p className="mt-1 text-xs text-muted">
+              Runs your saved search every hour and saves matching leads.
             </p>
             <SettingsScheduleForm
               initial={initialSchedule}
@@ -440,8 +385,11 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
           </section>
         </div>
 
-        <div className="min-w-0 space-y-6">
-          <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-ai-title">
+        <div className="min-w-0 space-y-5">
+          <section
+            className={`${cardClass} ${cardPad}`}
+            aria-labelledby="settings-ai-title"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="settings-ai-title" className={sectionTitleClass}>
                 AI analysis
@@ -451,102 +399,62 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                   provider.kind === "groq" ? pillConnected : pillNeutral
                 }
               >
-                {provider.kind === "groq" ? "Model active" : "Built-in"}
+                {provider.kind === "groq" ? "Active" : "Built-in"}
               </span>
             </div>
-            <p className="mt-3 text-sm font-medium text-ink">
-              {provider.kind === "groq"
-                ? provider.model
-                : "Built-in analyzer"}
+            <p className="mt-2 text-sm font-medium text-ink">
+              {provider.kind === "groq" ? provider.model : "Built-in analyzer"}
             </p>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              {provider.kind === "groq"
-                ? "New posts and reply drafts are analyzed with AI. Public post text is sent for classification and drafting only."
-                : "New posts and reply drafts are analyzed by the built-in analyzer. Results are repeatable and do not use an external AI model."}
+            <p className="mt-1 text-xs leading-relaxed text-body">
+              Classifies, scores, and drafts replies. Review output before
+              acting on it.
             </p>
-            <ul className="mt-3.5 space-y-2 text-xs leading-relaxed text-body">
-              <li className="flex gap-2">
-                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-                <span>
-                  Categories: Website Development, Website Redesign,
-                  E-commerce Website, Web Application, Looking for Web
-                  Developer, General Business Discussion, and Not Relevant.
-                </span>
-              </li>
-              <li className="flex gap-2">
-                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-                <span>
-                  Scores combine intent, relevance, specificity, and
-                  opportunity. High priority starts at 75, Medium at 50.
-                </span>
-              </li>
-              <li className="flex gap-2">
-                <span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-                <span>
-                  Reply drafts are suggestions only and are not sent unless you
-                  confirm Send on a lead page or turn on auto-send in Hourly
-                  automation. Manual sending requires a connected Threads
-                  account and a confirmed reply before it is published.
-                </span>
-              </li>
-            </ul>
             <Link
               href="/privacy-policy#ai-and-providers"
-              className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-accent underline-offset-4 hover:underline"
+              className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
             >
-              How AI is used in the Privacy Policy
+              How AI is used
               <IconArrowRight className="h-3.5 w-3.5" />
             </Link>
           </section>
 
-          <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-learning-title">
+          <section
+            className={`${cardClass} ${cardPad}`}
+            aria-labelledby="settings-learning-title"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="settings-learning-title" className={sectionTitleClass}>
                 Feedback learning
               </h2>
-              <span
-                className={learningProfile ? pillConnected : pillNeutral}
-              >
-                {learningProfile ? "Profile active" : "Not trained yet"}
+              <span className={learningProfile ? pillConnected : pillNeutral}>
+                {learningProfile ? "Active" : "Not trained"}
               </span>
             </div>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Relevant and Not relevant feedback is saved immediately, but the
-              learned profile normally rebuilds on the hourly schedule. Use
-              Retrain now to rebuild it from your latest feedback right away so
-              new searches and analyses use it without waiting.
-            </p>
-            <dl className="mt-4 grid gap-3 rounded-[14px] border border-line bg-paper/60 p-3.5 text-sm sm:grid-cols-2">
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-4">
               <div>
-                <dt className="text-xs font-medium text-muted">
-                  Feedback items
-                </dt>
-                <dd className="mt-1 font-medium text-ink">
+                <dt className="text-xs text-muted">Feedback</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums text-ink">
                   {learningProfile?.feedbackCount ?? 0}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-medium text-muted">
-                  Last trained
-                </dt>
-                <dd className="mt-1 font-medium text-ink">
-                  {learningProfile
-                    ? formatDate(learningProfile.lastLearnedAt)
-                    : "Never"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-muted">Relevant</dt>
-                <dd className="mt-1 font-medium text-ink">
+                <dt className="text-xs text-muted">Relevant</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums text-ink">
                   {learningProfile?.relevantCount ?? 0}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-medium text-muted">
-                  Not relevant
-                </dt>
-                <dd className="mt-1 font-medium text-ink">
+                <dt className="text-xs text-muted">Not relevant</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums text-ink">
                   {learningProfile?.irrelevantCount ?? 0}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Last trained</dt>
+                <dd className="mt-0.5 font-semibold text-ink">
+                  {learningProfile
+                    ? formatDate(learningProfile.lastLearnedAt)
+                    : "Never"}
                 </dd>
               </div>
             </dl>
@@ -555,77 +463,64 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
             </div>
           </section>
 
-          <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-privacy-title">
+          <section
+            className={`${cardClass} ${cardPad}`}
+            aria-labelledby="settings-privacy-title"
+          >
             <h2 id="settings-privacy-title" className={sectionTitleClass}>
               Privacy and data
             </h2>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Read how we access, use, store, and share information in the{" "}
+            <p className="mt-1.5 text-xs leading-relaxed text-body">
+              See how data is handled in the{" "}
               <Link
                 href="/privacy-policy"
-                className="font-medium text-accent underline-offset-4 hover:underline"
+                className="font-medium text-accent hover:underline"
               >
                 Privacy Policy
               </Link>
               .
             </p>
 
-            <div className="mt-4 rounded-[14px] border border-line bg-paper/60 p-3.5">
+            <div className="mt-4 border-t border-line pt-4">
               <p className="text-sm font-medium text-ink">
                 Delete workspace data
               </p>
-              <p className="mt-1.5 text-xs leading-relaxed text-body">
-                This removes your saved leads, local business leads, notes,
-                reply drafts, search history, analyses, imported posts, hourly
-                automation schedule, and Threads connection right away, so you
-                do not need to wait for a request. Your login stays active and
-                you can start fresh at any time. Individual search history
-                entries can also be deleted from Search History.
+              <p className="mt-1 text-xs leading-relaxed text-body">
+                Removes leads, notes, replies, history, analyses, and the
+                Threads connection. Your login stays active.
               </p>
               <div className="mt-3">
                 <DeleteWorkspaceDataButton />
               </div>
             </div>
 
-            <div className="mt-3.5 rounded-[14px] border border-line bg-paper/60 p-3.5">
-              <p className="text-sm font-medium text-ink">
-                Delete your account
-              </p>
-              <p className="mt-1.5 text-xs leading-relaxed text-body">
-                To remove your login and profile as well, email{" "}
-                <a
-                  href={privacyMailto}
-                  className="font-medium text-accent underline decoration-accent-line underline-offset-4 hover:text-accent-dark"
-                >
-                  {CONTACT_EMAIL}
-                </a>{" "}
-                with the subject &ldquo;Privacy Request&rdquo;. We may ask for
-                details to verify that you control the account before we act.
-              </p>
-            </div>
-
-            <p className="mt-3.5 text-xs leading-relaxed text-muted">
-              Workspace data is kept while your account is active or until you
-              delete it, unless the Privacy Policy says otherwise. If you
-              disconnect Threads, we keep your existing workspace data until you
-              delete it.
+            <p className="mt-4 border-t border-line pt-3 text-xs leading-relaxed text-body">
+              To delete your account too, email{" "}
+              <a
+                href={privacyMailto}
+                className="font-medium text-accent hover:underline"
+              >
+                {CONTACT_EMAIL}
+              </a>{" "}
+              with the subject &ldquo;Privacy Request&rdquo;.
             </p>
           </section>
 
-          <section className={`${cardClass} ${cardPad}`} aria-labelledby="settings-account-title">
-            <h2 id="settings-account-title" className={sectionTitleClass}>
-              Session
-            </h2>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              You are signed in to your private workspace. Sign out when you are
-              done on this device.
-            </p>
-            <form action={signOutAction} className="mt-4">
-              <button type="submit" className={buttonSecondary}>
-                <IconLogOut className="h-4 w-4" />
-                Sign out
-              </button>
-            </form>
+          <section
+            className={`${cardClass} ${cardPad}`}
+            aria-labelledby="settings-account-title"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="settings-account-title" className={sectionTitleClass}>
+                Session
+              </h2>
+              <form action={signOutAction}>
+                <button type="submit" className={buttonSecondary}>
+                  <IconLogOut className="h-4 w-4" />
+                  Sign out
+                </button>
+              </form>
+            </div>
           </section>
         </div>
       </div>

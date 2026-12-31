@@ -5,10 +5,8 @@ import SearchHistoryList from "@/components/app/SearchHistoryList";
 import SearchWorkbench from "@/components/app/SearchWorkbench";
 import { IconArrowRight } from "@/components/app/icons";
 import {
-  buttonSecondary,
   cardClass,
   cardPad,
-  eyebrowClass,
   pageTitleClass,
   sectionTitleClass,
 } from "@/components/app/ui";
@@ -51,7 +49,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
     (goalParam.length >= 3 || keywordParam.length >= 2);
 
   const [history, dataSources] = await Promise.all([
-    store.listSearchHistory(user.id, 12),
+    store.listSearchHistory(user.id, 5),
     listDataSourcesForUser(user.id),
   ]);
   const sources = dataSources
@@ -65,19 +63,19 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   const canUseCommunities = isThreadsHomeFeedOwner(user);
 
   return (
-    <div>
-      <header>
-        <p className={eyebrowClass}>Lead discovery</p>
-        <h1 className={`mt-2 ${pageTitleClass}`}>Search</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-          Describe what you want to find in natural language. The planner turns
-          your goal into effective search phrases, and AI analysis matches each
-          post to what you are looking for.
-        </p>
+    <div className="space-y-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className={pageTitleClass}>Search</h1>
+          <p className="mt-1 max-w-xl text-sm text-body">
+            Describe what you need in plain language and let AI find matching
+            posts.
+          </p>
+        </div>
       </header>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start">
-        <div className="min-w-0 space-y-6">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start">
+        <div className="min-w-0 space-y-5">
           <SearchWorkbench
             initialKeyword={keywordParam}
             initialGoal={goalParam}
@@ -95,72 +93,26 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
             className={`${cardClass} ${cardPad}`}
             aria-labelledby="search-history-title"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
               <h2 id="search-history-title" className={sectionTitleClass}>
-                Search history
+                Recent searches
               </h2>
               <Link
                 href="/history"
-                className="inline-flex items-center gap-1 text-xs font-medium text-accent underline-offset-4 hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
               >
                 View all
                 <IconArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Every search is recorded with its source, filters, result count,
-              and status, including empty, failed, and rate-limited runs.
-            </p>
-            <div className="mt-4">
+            <div className="mt-2">
               <SearchHistoryList items={history} />
             </div>
           </section>
         </div>
 
-        <aside aria-label="Manual import and search tips" className="min-w-0 space-y-6">
+        <aside className="min-w-0" aria-label="Manual import">
           <ManualImportPanel />
-
-          <section className={`${cardClass} ${cardPad}`} aria-labelledby="search-tips-title">
-            <h2 id="search-tips-title" className={sectionTitleClass}>
-              Search tips
-            </h2>
-            <ul className="mt-3 space-y-3 text-[0.8125rem] leading-relaxed text-body">
-              <li>
-                Write your goal the way you would tell a colleague, such as
-                &ldquo;saya ingin mencari customer yang butuh website&rdquo; or
-                &ldquo;cari info loker web developer&rdquo;.
-              </li>
-              <li>
-                The planner generates up to {limits.maxKeywords} effective
-                search phrases from your goal. You can add topic keywords such
-                as &ldquo;website&rdquo; or &ldquo;web developer&rdquo; to keep
-                the search focused.
-              </li>
-              <li>
-                The result limit controls how many posts a source returns. AI
-                analysis runs on up to {aiAnalysisCap} posts per search; extra
-                posts are still returned without analysis.
-              </li>
-              <li>
-                Use the post language filter to keep only Indonesian or only
-                English posts; the default searches and plans in both
-                languages.
-              </li>
-              <li>
-                Live Threads search retrieves public posts that match your
-                keywords on Threads and, when your account has home-feed access,
-                merges in your Threads home feed. The workspace owner can also
-                include posts from joined Threads Communities. Result badges
-                show whether each post came from Normal search, Home feed, or a
-                Threads Community. Searching only reads posts, and nothing is
-                posted or replied to on your behalf.
-              </li>
-            </ul>
-            <Link href="/leads" className={`${buttonSecondary} mt-4 w-full`}>
-              View saved leads
-              <IconArrowRight className="h-4 w-4" />
-            </Link>
-          </section>
         </aside>
       </div>
     </div>

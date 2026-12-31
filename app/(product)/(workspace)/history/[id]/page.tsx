@@ -7,13 +7,8 @@ import {
   TestDataBadge,
 } from "@/components/app/Badges";
 import SearchResultsSection from "@/components/app/SearchResultsSection";
-import { summarizeParameters } from "@/components/app/SearchHistoryList";
 import { IconArrowLeft } from "@/components/app/icons";
-import {
-  buttonSecondary,
-  eyebrowClass,
-  pageTitleClass,
-} from "@/components/app/ui";
+import { buttonSecondary, pageTitleClass } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import { getAiAnalysisCapPerSearch } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
@@ -57,70 +52,54 @@ export default async function HistoryDetailPage({
   const { history, result } = detail;
   const aiAnalysisCap = getAiAnalysisCapPerSearch();
   const completedAt = history.completedAt ?? history.createdAt;
-  const paramsSummary = summarizeParameters(history.parameters);
 
   return (
-    <div>
+    <div className="space-y-5">
       <div>
         <Link
           href="/history"
-          className="inline-flex h-9 items-center gap-2 rounded-full pr-3 text-[0.8125rem] font-medium text-body transition-colors hover:text-ink"
+          className="inline-flex min-h-10 items-center gap-2 pr-3 text-[0.8125rem] font-medium text-body transition-colors hover:text-ink"
         >
           <IconArrowLeft className="h-4 w-4" />
-          Back to search history
+          Back to history
         </Link>
       </div>
 
-      <header className="mt-4 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <p className={eyebrowClass}>Search history</p>
-          <h1 className={`mt-2 break-words ${pageTitleClass}`}>
+          <h1 className={`break-words ${pageTitleClass}`}>
             {history.keyword}
           </h1>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <SourceBadge source={history.dataSource} />
             {history.dataSource === "demo" ? <TestDataBadge /> : null}
             <SearchStatusBadge status={history.status} />
-          </div>
-          <p className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-            <span>
+            <span className="text-xs tabular-nums text-muted">
               {history.resultCount}{" "}
-              {history.resultCount === 1 ? "result" : "results"}
+              {history.resultCount === 1 ? "result" : "results"} ·{" "}
+              <time dateTime={completedAt}>{formatDateTime(completedAt)}</time>
             </span>
-            <span aria-hidden="true">·</span>
-            <time dateTime={completedAt}>{formatDateTime(completedAt)}</time>
             {history.errorCode ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono text-[0.6875rem]">
-                  {history.errorCode}
-                </span>
-              </>
+              <span className="font-mono text-[0.6875rem] text-muted">
+                {history.errorCode}
+              </span>
             ) : null}
-          </p>
-          {paramsSummary ? (
-            <p className="mt-1 break-words text-xs text-muted">
-              {paramsSummary}
-            </p>
-          ) : null}
+          </div>
         </div>
         <Link href="/search" className={`${buttonSecondary} shrink-0`}>
           New search
         </Link>
       </header>
 
-      <div className="mt-6">
-        <SearchResultsSection
-          key={history.id}
-          initialHistory={history}
-          initialPage={result}
-          analyze={history.parameters.analyze !== false}
-          aiAnalysisCap={aiAnalysisCap}
-          title="Stored results"
-          description="Posts returned by this search are kept with the history entry even when you did not save them as leads. Delete this history entry to remove only the record and its stored result links; posts, analyses, and saved leads remain."
-          card
-        />
-      </div>
+      <SearchResultsSection
+        key={history.id}
+        initialHistory={history}
+        initialPage={result}
+        analyze={history.parameters.analyze !== false}
+        aiAnalysisCap={aiAnalysisCap}
+        title="Results"
+        card
+      />
     </div>
   );
 }

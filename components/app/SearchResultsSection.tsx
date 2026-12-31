@@ -570,9 +570,11 @@ export default function SearchResultsSection({
         <p className="mt-1 text-xs leading-relaxed text-muted">
           {note}
           {hasMore
-            ? nextCursor
-              ? `${note ? " " : ""}More matching posts are available. Use Load more to fetch the next page.`
-              : `${note ? " " : ""}More matching posts are available than the ${limit ?? "requested"} requested. Increase the result limit to see more.`
+            ? `${note ? " " : ""}${
+                nextCursor
+                  ? "More results are available."
+                  : `More results exist than the ${limit ?? "requested"} requested.`
+              }`
             : ""}
         </p>
       ) : null}
@@ -610,58 +612,55 @@ export default function SearchResultsSection({
       ) : null}
 
       {history.parameters.plan || history.parameters.goal ? (
-        <div className="mt-4 rounded-[14px] border border-line bg-paper/60 p-4">
-          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+        <details className="mt-4 rounded-control border border-line bg-paper/50">
+          <summary className="flex min-h-10 cursor-pointer list-none items-center px-3.5 text-xs font-medium text-body [&::-webkit-details-marker]:hidden">
             Search plan
-          </p>
-          {history.parameters.goal ? (
-            <p className="mt-1.5 break-words text-sm leading-relaxed text-ink">
-              Goal: &ldquo;{history.parameters.goal}&rdquo;
-            </p>
-          ) : null}
-          {history.parameters.language &&
-          history.parameters.language !== "all" ? (
-            <p className="mt-1 text-xs leading-relaxed text-muted">
-              Post language:{" "}
-              {SEARCH_POST_LANGUAGE_LABELS[history.parameters.language] ??
-                history.parameters.language}
-            </p>
-          ) : null}
-          {history.parameters.communityIds &&
-          history.parameters.communityIds.length > 0 ? (
-            <p className="mt-1 text-xs leading-relaxed text-muted">
-              Threads Communities:{" "}
-              {history.parameters.communityIds
-                .map((id) => getThreadsCommunity(id)?.name ?? id)
-                .join(", ")}
-            </p>
-          ) : null}
-          {history.parameters.plan ? (
-            <>
-              <p className="mt-1.5 text-sm leading-relaxed text-body">
-                {history.parameters.plan.summary}
+          </summary>
+          <div className="border-t border-line px-3.5 py-3">
+            {history.parameters.goal ? (
+              <p className="break-words text-sm leading-relaxed text-ink">
+                Goal: &ldquo;{history.parameters.goal}&rdquo;
               </p>
-              <p className="mt-2 break-words text-xs leading-relaxed text-muted">
-                <span className="font-medium text-body">Search phrases:</span>{" "}
-                {history.parameters.plan.queries.join(" · ")}
+            ) : null}
+            {history.parameters.language &&
+            history.parameters.language !== "all" ? (
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                Language:{" "}
+                {SEARCH_POST_LANGUAGE_LABELS[history.parameters.language] ??
+                  history.parameters.language}
               </p>
-              {planCriteriaLines(history.parameters.plan).length > 0 ? (
-                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-muted">
-                  {planCriteriaLines(history.parameters.plan).map((line) => (
-                    <li key={line} className="break-words">
-                      {line}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {history.parameters.plan.source === "rules" ? (
-                <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                  Generated with the built-in planner.
+            ) : null}
+            {history.parameters.communityIds &&
+            history.parameters.communityIds.length > 0 ? (
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                Communities:{" "}
+                {history.parameters.communityIds
+                  .map((id) => getThreadsCommunity(id)?.name ?? id)
+                  .join(", ")}
+              </p>
+            ) : null}
+            {history.parameters.plan ? (
+              <>
+                <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
+                  {history.parameters.plan.summary}
                 </p>
-              ) : null}
-            </>
-          ) : null}
-        </div>
+                <p className="mt-2 break-words text-xs leading-relaxed text-muted">
+                  <span className="font-medium text-body">Search phrases:</span>{" "}
+                  {history.parameters.plan.queries.join(" · ")}
+                </p>
+                {planCriteriaLines(history.parameters.plan).length > 0 ? (
+                  <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-muted">
+                    {planCriteriaLines(history.parameters.plan).map((line) => (
+                      <li key={line} className="break-words">
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </details>
       ) : null}
 
       {diagnostics.length > 0 ? (
@@ -684,60 +683,45 @@ export default function SearchResultsSection({
 
       {categoryCounts.length > 0 ? (
         <div
-          className="mt-4 rounded-[14px] border border-line bg-paper/60 p-4"
+          className="mt-4 flex flex-wrap items-center gap-1.5"
           role="group"
           aria-labelledby={categoryFilterId}
         >
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <p
-              id={categoryFilterId}
-              className="text-xs font-semibold uppercase tracking-[0.12em] text-muted"
-            >
-              Filter results by AI category
-            </p>
-            <p className="text-xs text-muted" aria-live="polite">
-              {categoryFilterActive
-                ? `Showing ${pageResult.total} of ${pageResult.unfilteredTotal} ${pageResult.unfilteredTotal === 1 ? "post" : "posts"}`
-                : "Any category"}
-            </p>
-          </div>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            <button
-              type="button"
-              aria-pressed={!categoryFilterActive}
-              onClick={clearCategories}
-              disabled={loadingResults}
-              className={`${filterChipBase} ${
-                categoryFilterActive ? filterChipInactive : filterChipActive
-              }`}
-            >
-              Any category
-            </button>
-            {categoryCounts.map(({ category, count }) => {
-              const selected = selectedCategories.includes(category);
-              return (
-                <button
-                  key={category}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => toggleCategory(category)}
-                  disabled={loadingResults}
-                  className={`${filterChipBase} ${
-                    selected ? filterChipActive : filterChipInactive
-                  }`}
-                >
-                  {category}
-                  <span className="font-mono text-[0.625rem] opacity-70">
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <p className={hintClass}>
-            Select one or more categories to show only matching results. Posts
-            without AI analysis stay hidden while a category filter is active.
-          </p>
+          <span
+            id={categoryFilterId}
+            className="mr-1 text-xs font-medium text-muted"
+          >
+            Category
+          </span>
+          <button
+            type="button"
+            aria-pressed={!categoryFilterActive}
+            onClick={clearCategories}
+            disabled={loadingResults}
+            className={`${filterChipBase} ${
+              categoryFilterActive ? filterChipInactive : filterChipActive
+            }`}
+          >
+            All
+          </button>
+          {categoryCounts.map(({ category, count }) => {
+            const selected = selectedCategories.includes(category);
+            return (
+              <button
+                key={category}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => toggleCategory(category)}
+                disabled={loadingResults}
+                className={`${filterChipBase} ${
+                  selected ? filterChipActive : filterChipInactive
+                }`}
+              >
+                {category}
+                <span className="tabular-nums opacity-70">{count}</span>
+              </button>
+            );
+          })}
         </div>
       ) : null}
 
@@ -758,8 +742,8 @@ export default function SearchResultsSection({
               {history.status === "failed"
                 ? "The search failed before returning posts."
                 : history.status === "empty"
-                  ? "Try rephrasing your goal, adding a topic keyword, widening the date range, or clearing the category and relevance filters."
-                  : "This history entry was recorded before result lists were stored, or its posts are no longer available."}
+                  ? "Try a broader goal, another keyword, or a wider date range."
+                  : "Results are no longer available for this search."}
             </p>
           </div>
         </div>
@@ -773,15 +757,14 @@ export default function SearchResultsSection({
               No results match the selected AI categories
             </p>
             <p className="mx-auto mt-1 max-w-md text-[0.8125rem] leading-relaxed text-muted">
-              Choose another category, select more categories, or show results
-              from any category.
+              Choose another category or show all results.
             </p>
             <button
               type="button"
               className={`${buttonSmall} mt-3 min-h-11 px-4`}
               onClick={clearCategories}
             >
-              Show any category
+              Show all
             </button>
           </div>
         </div>

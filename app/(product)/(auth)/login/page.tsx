@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import LoginForm from "@/components/app/LoginForm";
-import { eyebrowClass } from "@/components/app/ui";
 import {
   getSessionUser,
   isDemoWorkspaceAvailable,
@@ -32,13 +31,11 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 
   return (
     <div className="w-full max-w-[460px] rounded-card border border-line bg-surface p-5 shadow-pop sm:p-8">
-      <p className={eyebrowClass}>Workspace access</p>
-      <h1 className="mt-2 font-display text-[2rem] font-medium leading-tight tracking-[-0.03em] text-ink">
+      <h1 className="font-display text-[1.75rem] font-semibold leading-tight tracking-[-0.03em] text-ink">
         Welcome back
       </h1>
-      <p className="mt-2 text-sm leading-relaxed text-body">
-        Sign in to search conversations, review AI-scored leads, and keep your
-        outreach organized.
+      <p className="mt-1.5 text-sm text-body">
+        Sign in to your workspace.
       </p>
 
       <LoginForm

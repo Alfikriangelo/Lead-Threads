@@ -14,9 +14,11 @@ import { buttonBase } from "./ui";
 export default function AnalysisFeedback({
   analysisId,
   initialFeedback,
+  compact = false,
 }: {
   analysisId: string;
   initialFeedback: FeedbackValue | null;
+  compact?: boolean;
 }) {
   const router = useRouter();
   const [feedback, setFeedback] = useState<FeedbackValue | null>(initialFeedback);
@@ -46,7 +48,13 @@ export default function AnalysisFeedback({
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-      <span className="text-xs font-medium text-muted">Was this analysis useful?</span>
+      {compact ? (
+        <span className="sr-only">Was this analysis useful?</span>
+      ) : (
+        <span className="text-xs font-medium text-muted">
+          Was this analysis useful?
+        </span>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
@@ -60,7 +68,13 @@ export default function AnalysisFeedback({
           }`}
         >
           <IconThumbUp className="h-3.5 w-3.5" />
-          {pending === "relevant" ? "Saving..." : "Relevant"}
+          {compact
+            ? pending === "relevant"
+              ? "Saving..."
+              : "Relevant"
+            : pending === "relevant"
+              ? "Saving..."
+              : "Relevant"}
         </button>
         <button
           type="button"

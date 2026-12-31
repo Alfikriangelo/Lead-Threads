@@ -343,20 +343,19 @@ export default function SavedLocalLeadsTable({
 
   return (
     <section
-      className={`${cardClass} ${cardPad} mt-6`}
+      className={`${cardClass} ${cardPad}`}
       aria-labelledby="saved-local-leads-title"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="saved-local-leads-title" className={sectionTitleClass}>
           Saved local leads
         </h2>
-        <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
+        <span className="text-xs tabular-nums text-muted">
           {scopeTotal} {scopeTotal === 1 ? "lead" : "leads"}
         </span>
       </div>
-      <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-        These leads stay saved across searches. New Google Maps searches do not
-        replace this table with their current results.
+      <p className="mt-1 text-[0.8125rem] text-body">
+        Saved across searches.
       </p>
 
       {scopeTotal > 0 ? (
@@ -501,9 +500,8 @@ export default function SavedLocalLeadsTable({
             <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
               No saved local leads yet
             </h3>
-            <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-body">
-              Run a search on the Local Leads page and matching businesses will
-              be saved here for later review.
+            <p className="mx-auto mt-1.5 max-w-sm text-sm text-body">
+              Search Local Leads to save matching businesses here.
             </p>
           </div>
         </div>

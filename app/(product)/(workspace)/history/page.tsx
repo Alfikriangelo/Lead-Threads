@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SearchHistoryList from "@/components/app/SearchHistoryList";
-import { IconArrowRight, IconClock } from "@/components/app/icons";
+import { IconArrowRight } from "@/components/app/icons";
 import {
   buttonSecondary,
   cardClass,
   cardPad,
-  eyebrowClass,
   pageTitleClass,
   sectionTitleClass,
 } from "@/components/app/ui";
@@ -14,7 +13,7 @@ import { requireUser } from "@/lib/auth";
 import { getStore } from "@/lib/store";
 
 export const metadata: Metadata = {
-  title: "Search History",
+  title: "History",
   description:
     "Review, revisit, and delete your workspace search history records.",
 };
@@ -48,18 +47,11 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
   return (
-    <div>
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className={eyebrowClass}>Lead discovery</p>
-          <h1 className={`mt-2 ${pageTitleClass}`}>Search History</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-            Every search you run is recorded with its keywords, source,
-            filters, result count, and status, including empty, partial, and
-            failed runs. Open an entry to review the posts it returned,
-            including posts you never saved as leads. Delete an entry to remove
-            only that record and its stored result links.
-          </p>
+          <h1 className={pageTitleClass}>History</h1>
+          <p className="mt-1 text-sm text-body">Every search you run.</p>
         </div>
         <Link href="/search" className={`${buttonSecondary} shrink-0`}>
           New search
@@ -68,37 +60,26 @@ export default async function HistoryPage({ searchParams }: HistoryPageProps) {
       </header>
 
       <section
-        className={`${cardClass} ${cardPad} mt-6`}
+        className={`${cardClass} ${cardPad}`}
         aria-labelledby="history-list-title"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-              <IconClock className="h-4 w-4" />
-            </span>
-            <h2 id="history-list-title" className={`min-w-0 ${sectionTitleClass}`}>
-              All searches
-            </h2>
-          </div>
-          <p className="text-xs text-muted" role="status">
+          <h2 id="history-list-title" className={sectionTitleClass}>
+            All searches
+          </h2>
+          <p className="text-xs tabular-nums text-muted" role="status">
             {total} {total === 1 ? "search" : "searches"}
             {totalPages > 1 ? ` · Page ${page} of ${totalPages}` : ""}
           </p>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          Deleting a history record removes only that record and its stored
-          result links. It does not delete saved leads, reply drafts, stored
-          posts, or analyses. Use Delete workspace data in Settings to remove
-          all workspace data.
-        </p>
-        <div className="mt-4">
+        <div className="mt-3">
           <SearchHistoryList items={items} showDelete />
         </div>
 
         {page > 1 || hasMore ? (
           <nav
             aria-label="Search history pagination"
-            className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4"
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4"
           >
             {page > 1 ? (
               <Link

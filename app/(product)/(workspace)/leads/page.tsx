@@ -7,11 +7,12 @@ import {
   StatusBadge,
   TestDataBadge,
 } from "@/components/app/Badges";
+import DataTable from "@/components/app/DataTable";
 import {
   IconArrowLeft,
   IconArrowRight,
   IconExternal,
-  IconTarget,
+  IconSearch,
 } from "@/components/app/icons";
 import {
   badgeBase,
@@ -20,13 +21,14 @@ import {
   buttonSecondary,
   buttonSmall,
   cardClass,
-  cardPad,
   emptyStateClass,
-  eyebrowClass,
   inputClass,
-  labelClass,
   pageTitleClass,
   selectClass,
+  tableCellClass,
+  tableHeadCellClass,
+  tableHeadClass,
+  tableRowClass,
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import {
@@ -77,11 +79,23 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
   );
   const query = parsedQuery.success
     ? parsedQuery.data
-    : { ...DEFAULT_QUERY, q: undefined, status: undefined, priority: undefined, category: undefined, source: undefined };
+    : {
+        ...DEFAULT_QUERY,
+        q: undefined,
+        status: undefined,
+        priority: undefined,
+        category: undefined,
+        source: undefined,
+      };
 
-  const hasFilters = Boolean(
-    query.q || query.status || query.priority || query.category || query.source,
-  );
+  const activeFilterCount = [
+    query.q,
+    query.status,
+    query.priority,
+    query.category,
+    query.source,
+  ].filter(Boolean).length;
+  const hasFilters = activeFilterCount > 0;
 
   const localPage = parsePositivePage(params.localPage);
   const localQuery = localLeadListQuerySchema.parse({
@@ -117,7 +131,10 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
       : "threads");
   const isLocalView = view === "local";
   const start = result.total === 0 ? 0 : (result.page - 1) * result.limit + 1;
-  const end = Math.min(result.total, (result.page - 1) * result.limit + leads.length);
+  const end = Math.min(
+    result.total,
+    (result.page - 1) * result.limit + leads.length,
+  );
 
   function pageHref(page: number): string {
     const search = new URLSearchParams();
@@ -139,539 +156,618 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
   }
 
   return (
-    <div>
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-5">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className={eyebrowClass}>Lead management</p>
-          <h1 className={`mt-2 ${pageTitleClass}`}>Leads</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-            Switch between Threads leads and contacted local businesses with
-            the buttons below. Threads leads show their AI category, priority,
-            pipeline status, and notes; open one to update status, write notes,
-            and draft a reply.
+          <h1 className={pageTitleClass}>Leads</h1>
+          <p className="mt-1 text-sm text-body">
+            Saved Threads leads and contacted local businesses.
           </p>
         </div>
         <Link href="/search" className={`${buttonPrimary} shrink-0`}>
-          Find more leads
-          <IconArrowRight className="h-4 w-4" />
+          <IconSearch className="h-4 w-4" />
+          New search
         </Link>
       </header>
 
       {!hasAnyLeads ? (
-        <section className={`${emptyStateClass} mt-6`} aria-labelledby="leads-empty-title">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
-            <IconTarget className="h-5 w-5" />
-          </span>
+        <section
+          className={emptyStateClass}
+          aria-labelledby="leads-empty-title"
+        >
           <div>
             <h2
               id="leads-empty-title"
-              className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
+              className="font-display text-base font-semibold text-ink"
             >
               No saved leads yet
             </h2>
-            <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
-              Search for posts that describe a website, store, or web app need,
-              then choose Save as lead on the results you want to pursue. You
-              can also import a post manually on the Search page.
+            <p className="mx-auto mt-1 max-w-sm text-sm text-body">
+              Run a search, review the results, and save the posts worth
+              pursuing.
             </p>
           </div>
           <Link href="/search" className={buttonPrimary}>
-            Go to Search
+            Find leads
             <IconArrowRight className="h-4 w-4" />
           </Link>
         </section>
       ) : (
         <>
           <nav
-            className="mt-6 flex flex-wrap items-center gap-2"
-            aria-label="Switch lead source view"
+            className="inline-flex flex-wrap gap-1 rounded-control border border-line bg-surface p-1"
+            aria-label="Lead source"
           >
             <Link
               href={pageHref(1)}
               aria-current={!isLocalView ? "page" : undefined}
-              className={`${buttonBase} h-10 border px-4 text-[0.8125rem] ${
+              className={`${buttonBase} h-10 px-3.5 text-[0.8125rem] ${
                 !isLocalView
-                  ? "border-accent bg-accent text-white"
-                  : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
+                  ? "bg-accent-soft font-semibold text-accent-dark"
+                  : "text-body hover:bg-paper"
               }`}
             >
-              Threads leads
-              <span
-                className={`font-mono text-[0.6875rem] ${
-                  !isLocalView ? "text-white/80" : "text-muted"
-                }`}
-              >
-                {allLeadsCount}
-              </span>
+              Threads
+              <span className="tabular-nums opacity-70">{allLeadsCount}</span>
             </Link>
             <Link
               href="/leads?view=local"
               aria-current={isLocalView ? "page" : undefined}
-              className={`${buttonBase} h-10 border px-4 text-[0.8125rem] ${
+              className={`${buttonBase} h-10 px-3.5 text-[0.8125rem] ${
                 isLocalView
-                  ? "border-accent bg-accent text-white"
-                  : "border-line-strong bg-surface text-body hover:border-accent hover:bg-accent-soft"
+                  ? "bg-accent-soft font-semibold text-accent-dark"
+                  : "text-body hover:bg-paper"
               }`}
             >
-              Local business leads
-              <span
-                className={`font-mono text-[0.6875rem] ${
-                  isLocalView ? "text-white/80" : "text-muted"
-                }`}
-              >
+              Local
+              <span className="tabular-nums opacity-70">
                 {contactedLocalTotal}
               </span>
             </Link>
           </nav>
 
           {isLocalView ? (
-            <section
-              className="mt-6"
-              aria-labelledby="local-business-leads-title"
-            >
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="min-w-0">
-                  <h2
-                    id="local-business-leads-title"
-                    className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
-                  >
-                    Local business leads
-                  </h2>
-                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-body">
-                    Local businesses you marked as contacted in Local Leads.
-                    They stay in a separate group from Threads leads and never
-                    enter Threads reply automation.
-                  </p>
-                </div>
-                <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-                  {contactedLocalTotal} contacted
-                </span>
-              </div>
+            <section className="space-y-3" aria-label="Local business leads">
               {contactedLocalTotal > 0 ? (
                 <>
-                <ul className="mt-4 space-y-3.5">
-                {contactedLocalLeads.map((lead) => {
-                  const phoneHref = lead.phone
-                    ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-                    : null;
-                  return (
-                    <li key={`local-${lead.id}`}>
-                      <article className={`${cardClass} p-4 sm:p-5`}>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="break-words text-sm font-semibold text-ink">
-                            {lead.name}
-                          </span>
-                          <StatusBadge status="Contacted" />
-                          <span
-                            className={`${badgeBase} border-accent-line bg-accent-soft text-accent-dark`}
-                          >
-                            Local business
-                          </span>
-                          <span className="text-xs text-muted lg:ml-auto">
-                            Contacted {formatDate(lead.contactedAt)}
-                          </span>
-                        </div>
-
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <span
-                            className={`${badgeBase} ${
-                              lead.websiteStatus === "NO_WEBSITE"
-                                ? "border-accent-line bg-accent-soft text-accent-dark"
-                                : lead.websiteStatus === "SOCIAL_ONLY"
-                                  ? "border-[#f0d49b] bg-warning-soft text-warning"
-                                  : "border-line bg-paper text-muted"
-                            }`}
-                          >
-                            {LOCAL_WEBSITE_STATUS_LABELS[lead.websiteStatus]}
-                          </span>
-                          {lead.category ? (
-                            <span className="text-xs text-muted">
-                              {lead.category}
-                            </span>
+                  <ul className="grid gap-3 xl:hidden" aria-label="Local business leads">
+                    {contactedLocalLeads.map((lead) => {
+                      const phoneHref = lead.phone
+                        ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+                        : null;
+                      return (
+                        <li key={`local-${lead.id}`} className={`${cardClass} p-4`}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <h2 className="break-words text-sm font-semibold text-ink">
+                                {lead.name}
+                              </h2>
+                              <p className="mt-1 text-xs text-muted">
+                                {[
+                                  LOCAL_WEBSITE_STATUS_LABELS[lead.websiteStatus],
+                                  lead.category,
+                                  lead.rating !== null
+                                    ? `${lead.rating.toFixed(1)}/5`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            </div>
+                            <StatusBadge status="Contacted" />
+                          </div>
+                          {lead.address ? (
+                            <p className="mt-2 text-[0.8125rem] leading-relaxed text-body">
+                              {lead.address}
+                            </p>
                           ) : null}
-                          {lead.rating !== null ? (
-                            <span className="text-xs text-muted">
-                              {lead.rating.toFixed(1)} / 5
-                              {lead.reviewCount !== null
-                                ? ` (${lead.reviewCount} reviews)`
-                                : ""}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {lead.address ? (
-                          <p className="mt-3 break-words text-sm leading-relaxed text-body">
-                            {lead.address}
-                          </p>
-                        ) : null}
-
-                        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                          <span>
-                            Phone:{" "}
-                            {phoneHref && lead.phone ? (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                            {lead.phone && phoneHref ? (
                               <a
                                 href={phoneHref}
-                                className="font-medium text-accent underline-offset-2 hover:underline"
+                                className="font-medium text-accent hover:underline"
                               >
                                 {lead.phone}
                               </a>
                             ) : (
-                              "No public phone"
+                              <span className="text-muted">No phone</span>
                             )}
-                          </span>
-                          {lead.googleMapsUrl ? (
-                            <a
-                              href={lead.googleMapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-medium text-accent underline-offset-2 hover:underline"
-                            >
-                              Google Maps
-                              <IconExternal className="h-3.5 w-3.5" />
-                            </a>
-                          ) : null}
-                        </p>
+                            {lead.googleMapsUrl ? (
+                              <a
+                                href={lead.googleMapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                              >
+                                Maps
+                                <IconExternal className="h-3.5 w-3.5" />
+                              </a>
+                            ) : null}
+                            <span className="tabular-nums text-muted">
+                              Contacted {formatDate(lead.contactedAt)}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
 
-                        <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                          <Link
-                            href="/local-leads"
-                            className={`${buttonSmall} min-h-11 px-4`}
-                          >
-                            Open Local Leads
-                            <IconArrowRight className="h-3.5 w-3.5" />
-                          </Link>
-                        </div>
-                      </article>
-                    </li>
-                  );
-                })}
-                </ul>
-                {localTotalPages > 1 ? (
-                  <nav
-                    aria-label="Local business leads pagination"
-                    className="mt-6 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    {localSafePage > 1 ? (
-                      <Link
-                        href={localPageHref(localSafePage - 1)}
-                        className={`${buttonSecondary} flex-1 sm:flex-none`}
-                      >
-                        <IconArrowLeft className="h-4 w-4" />
-                        Previous
-                      </Link>
-                    ) : (
-                      <span className="hidden sm:block" />
-                    )}
-                    <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
-                      Showing {(localSafePage - 1) * contactedLocalPage.limit + 1}
-                      –{Math.min(localSafePage * contactedLocalPage.limit, contactedLocalTotal)} of{" "}
-                      {contactedLocalTotal} · Page {localSafePage} of{" "}
-                      {localTotalPages}
-                    </span>
-                    {localSafePage < localTotalPages ? (
-                      <Link
-                        href={localPageHref(localSafePage + 1)}
-                        className={`${buttonSecondary} flex-1 sm:flex-none`}
-                      >
-                        Next
-                        <IconArrowRight className="h-4 w-4" />
-                      </Link>
-                    ) : (
-                      <span className="hidden sm:block" />
-                    )}
-                  </nav>
-                ) : null}
+                  <DataTable label="Local business leads table">
+                    <colgroup>
+                      <col className="w-[34%]" />
+                      <col className="w-[20%]" />
+                      <col className="w-[16%]" />
+                      <col className="w-[18%]" />
+                      <col className="w-[12%]" />
+                    </colgroup>
+                    <thead className={tableHeadClass}>
+                      <tr>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Business
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Website
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Phone
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Contacted
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          <span className="sr-only">Actions</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {contactedLocalLeads.map((lead) => {
+                        const phoneHref = lead.phone
+                          ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+                          : null;
+                        return (
+                          <tr key={`local-${lead.id}`} className={tableRowClass}>
+                            <td className={tableCellClass}>
+                              <p className="break-words text-sm font-semibold text-ink">
+                                {lead.name}
+                              </p>
+                              <p className="mt-1 break-words text-xs text-muted">
+                                {[
+                                  lead.category,
+                                  lead.rating !== null
+                                    ? `${lead.rating.toFixed(1)}/5`
+                                    : null,
+                                  lead.address,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            </td>
+                            <td className={tableCellClass}>
+                              <span
+                                className={`${badgeBase} ${
+                                  lead.websiteStatus === "NO_WEBSITE"
+                                    ? "border-accent-line bg-accent-soft text-accent-dark"
+                                    : lead.websiteStatus === "SOCIAL_ONLY"
+                                      ? "border-[#f0d49b] bg-warning-soft text-warning"
+                                      : "border-line bg-paper text-muted"
+                                }`}
+                              >
+                                {LOCAL_WEBSITE_STATUS_LABELS[lead.websiteStatus]}
+                              </span>
+                            </td>
+                            <td className={`${tableCellClass} text-xs`}>
+                              {lead.phone && phoneHref ? (
+                                <a
+                                  href={phoneHref}
+                                  className="font-medium text-accent hover:underline"
+                                >
+                                  {lead.phone}
+                                </a>
+                              ) : (
+                                <span className="text-muted">—</span>
+                              )}
+                            </td>
+                            <td className={`${tableCellClass} text-xs tabular-nums text-body`}>
+                              {formatDate(lead.contactedAt)}
+                            </td>
+                            <td className={tableCellClass}>
+                              <Link
+                                href="/local-leads"
+                                className={`${buttonSmall} h-9 px-3 text-xs`}
+                              >
+                                Open
+                              </Link>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </DataTable>
+
+                  {localTotalPages > 1 ? (
+                    <nav
+                      aria-label="Local business leads pagination"
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      {localSafePage > 1 ? (
+                        <Link
+                          href={localPageHref(localSafePage - 1)}
+                          className={buttonSecondary}
+                        >
+                          <IconArrowLeft className="h-4 w-4" />
+                          Previous
+                        </Link>
+                      ) : (
+                        <span className="hidden sm:block" />
+                      )}
+                      <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
+                        Page {localSafePage} of {localTotalPages}
+                      </span>
+                      {localSafePage < localTotalPages ? (
+                        <Link
+                          href={localPageHref(localSafePage + 1)}
+                          className={buttonSecondary}
+                        >
+                          Next
+                          <IconArrowRight className="h-4 w-4" />
+                        </Link>
+                      ) : (
+                        <span className="hidden sm:block" />
+                      )}
+                    </nav>
+                  ) : null}
                 </>
               ) : (
-                <div className={`${emptyStateClass} mt-4`}>
+                <section className={emptyStateClass}>
                   <div>
-                    <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
+                    <h2 className="font-display text-base font-semibold text-ink">
                       No contacted local leads yet
-                    </h3>
-                    <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
-                      Open Local Leads and mark a saved local business as
-                      contacted to show it in this view.
+                    </h2>
+                    <p className="mx-auto mt-1 max-w-sm text-sm text-body">
+                      Mark a local business as contacted in Local Leads to see it
+                      here.
                     </p>
                   </div>
                   <Link href="/local-leads" className={buttonSecondary}>
                     Open Local Leads
-                    <IconArrowRight className="h-4 w-4" />
                   </Link>
-                </div>
+                </section>
               )}
             </section>
-          ) : null}
-
-          {!isLocalView ? (
-            <>
-          <div className="mt-6 flex flex-wrap items-end justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
-                Threads leads
-              </h2>
-              <p className="mt-1 max-w-2xl text-sm leading-relaxed text-body">
-                Leads saved from Threads search, manual imports, and sample
-                data.
-              </p>
-            </div>
-            <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-              {allLeadsCount} saved
-            </span>
-          </div>
-
-          {allLeadsCount === 0 ? (
-            <section
-              className={`${emptyStateClass} mt-4`}
-              aria-labelledby="threads-leads-empty-title"
-            >
+          ) : allLeadsCount === 0 ? (
+            <section className={emptyStateClass}>
               <div>
-                <h2
-                  id="threads-leads-empty-title"
-                  className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
-                >
+                <h2 className="font-display text-base font-semibold text-ink">
                   No Threads leads saved yet
                 </h2>
-                <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
-                  Search for posts that describe a website, store, or web app
-                  need, then choose Save as lead on the results you want to
-                  pursue. Switch to Local business leads above to see
-                  contacted local businesses.
+                <p className="mx-auto mt-1 max-w-sm text-sm text-body">
+                  Run a search and save the posts you want to pursue.
                 </p>
               </div>
               <Link href="/search" className={buttonSecondary}>
-                Go to Search
-                <IconArrowRight className="h-4 w-4" />
+                Find leads
               </Link>
             </section>
           ) : (
-            <>
-          <section
-            className={`${cardClass} ${cardPad} mt-4`}
-            aria-labelledby="lead-filters-title"
-          >
-            <h2 id="lead-filters-title" className="font-display text-[1.0625rem] font-medium tracking-[-0.015em] text-ink">
-              Filter leads
-            </h2>
-            <form action="/leads" method="get" className="mt-4 space-y-4">
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))]">
-                <div className="md:col-span-2 xl:col-span-1">
-                  <label htmlFor="leads-q" className={labelClass}>
-                    Search
-                  </label>
-                  <input
-                    id="leads-q"
-                    name="q"
-                    type="search"
-                    defaultValue={query.q ?? ""}
-                    placeholder="Posts, authors, notes, categories..."
-                    maxLength={100}
-                    autoComplete="off"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="leads-status" className={labelClass}>
-                    Status
-                  </label>
-                  <select
-                    id="leads-status"
-                    name="status"
-                    defaultValue={query.status ?? ""}
-                    className={selectClass}
-                  >
-                    <option value="">All statuses</option>
-                    {LEAD_STATUSES.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="leads-priority" className={labelClass}>
-                    Priority
-                  </label>
-                  <select
-                    id="leads-priority"
-                    name="priority"
-                    defaultValue={query.priority ?? ""}
-                    className={selectClass}
-                  >
-                    <option value="">All priorities</option>
-                    {PRIORITIES.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="leads-category" className={labelClass}>
-                    Category
-                  </label>
-                  <select
-                    id="leads-category"
-                    name="category"
-                    defaultValue={query.category ?? ""}
-                    className={selectClass}
-                  >
-                    <option value="">All categories</option>
-                    {LEAD_CATEGORIES.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="leads-source" className={labelClass}>
-                    Source
-                  </label>
-                  <select
-                    id="leads-source"
-                    name="source"
-                    defaultValue={query.source ?? ""}
-                    className={selectClass}
-                  >
-                    <option value="">All sources</option>
-                    {DATA_SOURCES.map((item) => (
-                      <option key={item} value={item}>
-                        {DATA_SOURCE_LABELS[item]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button type="submit" className={buttonPrimary}>
-                  Apply filters
-                </button>
-                {hasFilters ? (
-                  <Link href="/leads" className={buttonSecondary}>
-                    Reset
-                  </Link>
-                ) : null}
-                <p className="text-xs text-muted" role="status">
-                  Showing {start}-{end} of {result.total}{" "}
-                  {result.total === 1 ? "lead" : "leads"}
-                  {hasFilters ? ` (from ${allLeadsCount} saved)` : ""}
-                </p>
-              </div>
-            </form>
-          </section>
-
-          {leads.length === 0 ? (
-            <section className={`${emptyStateClass} mt-6`} aria-labelledby="leads-no-match-title">
-              <div>
-                <h2
-                  id="leads-no-match-title"
-                  className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
-                >
-                  No leads match these filters
-                </h2>
-                <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-body">
-                  Try a different keyword, clear one of the dropdown filters, or
-                  reset to see every saved lead again.
-                </p>
-              </div>
-              <Link href="/leads" className={buttonSecondary}>
-                Reset filters
-              </Link>
-            </section>
-          ) : (
-            <>
-              <ul className="mt-5 space-y-3.5">
-                {leads.map((lead) => {
-                  const { post, analysis } = lead;
-                  const note = lead.notes.trim();
-                  return (
-                    <li key={lead.id}>
-                      <Link
-                        href={`/leads/${lead.id}`}
-                        className={`${cardClass} block p-4 transition-colors hover:border-accent-line sm:p-5`}
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="break-words text-sm font-semibold text-ink">
-                            {post.authorIdentifier
-                              ? `@${post.authorIdentifier}`
-                              : "Unknown author"}
-                          </span>
-                          <StatusBadge status={lead.status} />
-                          <PriorityBadge priority={analysis.priority} />
-                          <span className="inline-flex items-center rounded-full border border-accent-line bg-accent-soft px-2.5 py-1 font-mono text-[0.6875rem] font-semibold leading-none text-accent-dark lg:ml-auto">
-                            Score {analysis.score}/100
-                          </span>
-                        </div>
-
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <CategoryBadge category={analysis.classification} />
-                          <ResultOriginBadge source={post.source} />
-                          {post.source === "demo" ? <TestDataBadge /> : null}
-                          <span className="text-xs text-muted">
-                            Saved {formatDate(lead.createdAt)}
-                          </span>
-                        </div>
-
-                        <p className="mt-3 break-words text-sm leading-relaxed text-body">
-                          {truncate(post.content, 190)}
-                        </p>
-
-                        {note ? (
-                          <p className="mt-2 break-words rounded-[10px] border border-line bg-paper/70 px-3 py-2 text-xs leading-relaxed text-muted">
-                            <span className="font-medium text-body">Note:</span>{" "}
-                            {truncate(note, 150)}
-                          </p>
-                        ) : null}
-
-                        <span className="mt-3.5 inline-flex items-center gap-1.5 text-xs font-medium text-accent">
-                          Open lead
-                          <IconArrowRight className="h-3.5 w-3.5" />
-                        </span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-
-              {result.page > 1 || result.hasMore ? (
-                <nav
-                  aria-label="Leads pagination"
-                  className="mt-6 flex flex-wrap items-center justify-between gap-2"
-                >
-                  {result.page > 1 ? (
-                    <Link
-                      href={pageHref(result.page - 1)}
-                      className={`${buttonSecondary} flex-1 sm:flex-none`}
-                    >
-                      Previous
-                    </Link>
-                  ) : (
-                    <span className="hidden sm:block" />
-                  )}
-                  <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
-                    Page {result.page} of{" "}
-                    {Math.max(1, Math.ceil(result.total / result.limit))}
+            <section className="space-y-3" aria-label="Threads leads">
+              <details
+                className={cardClass}
+                open={hasFilters || undefined}
+              >
+                <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-4 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
+                  <span>
+                    Filters
+                    {hasFilters ? (
+                      <span className="ml-2 text-xs font-normal text-muted">
+                        {activeFilterCount} active
+                      </span>
+                    ) : null}
                   </span>
-                  {result.hasMore ? (
-                    <Link
-                      href={pageHref(result.page + 1)}
-                      className={`${buttonSecondary} flex-1 sm:flex-none`}
+                  <span className="text-xs text-muted">
+                    {result.total} of {allLeadsCount}
+                  </span>
+                </summary>
+                <form
+                  action="/leads"
+                  method="get"
+                  className="space-y-3 border-t border-line p-4"
+                >
+                  <input type="hidden" name="view" value="threads" />
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.5fr)_repeat(4,minmax(0,1fr))]">
+                    <div className="sm:col-span-2 xl:col-span-1">
+                      <label htmlFor="leads-q" className="sr-only">
+                        Search leads
+                      </label>
+                      <input
+                        id="leads-q"
+                        name="q"
+                        type="search"
+                        defaultValue={query.q ?? ""}
+                        placeholder="Search posts, authors, notes..."
+                        maxLength={100}
+                        autoComplete="off"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="leads-status" className="sr-only">
+                        Status
+                      </label>
+                      <select
+                        id="leads-status"
+                        name="status"
+                        defaultValue={query.status ?? ""}
+                        className={selectClass}
+                      >
+                        <option value="">All statuses</option>
+                        {LEAD_STATUSES.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="leads-priority" className="sr-only">
+                        Priority
+                      </label>
+                      <select
+                        id="leads-priority"
+                        name="priority"
+                        defaultValue={query.priority ?? ""}
+                        className={selectClass}
+                      >
+                        <option value="">All priorities</option>
+                        {PRIORITIES.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="leads-category" className="sr-only">
+                        Category
+                      </label>
+                      <select
+                        id="leads-category"
+                        name="category"
+                        defaultValue={query.category ?? ""}
+                        className={selectClass}
+                      >
+                        <option value="">All categories</option>
+                        {LEAD_CATEGORIES.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="leads-source" className="sr-only">
+                        Source
+                      </label>
+                      <select
+                        id="leads-source"
+                        name="source"
+                        defaultValue={query.source ?? ""}
+                        className={selectClass}
+                      >
+                        <option value="">All sources</option>
+                        {DATA_SOURCES.map((item) => (
+                          <option key={item} value={item}>
+                            {DATA_SOURCE_LABELS[item]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="submit" className={buttonPrimary}>
+                      Apply filters
+                    </button>
+                    {hasFilters ? (
+                      <Link href="/leads" className={buttonSecondary}>
+                        Reset
+                      </Link>
+                    ) : null}
+                    <span className="text-xs tabular-nums text-muted" role="status">
+                      Showing {start}–{end} of {result.total}
+                    </span>
+                  </div>
+                </form>
+              </details>
+
+              {leads.length === 0 ? (
+                <section
+                  className={emptyStateClass}
+                  aria-labelledby="leads-no-match-title"
+                >
+                  <div>
+                    <h2
+                      id="leads-no-match-title"
+                      className="font-display text-base font-semibold text-ink"
                     >
-                      Next
-                      <IconArrowRight className="h-4 w-4" />
-                    </Link>
-                  ) : (
-                    <span className="hidden sm:block" />
-                  )}
-                </nav>
-              ) : null}
-            </>
+                      No leads match these filters
+                    </h2>
+                    <p className="mx-auto mt-1 max-w-sm text-sm text-body">
+                      Try a different keyword or reset the filters.
+                    </p>
+                  </div>
+                  <Link href="/leads" className={buttonSecondary}>
+                    Reset filters
+                  </Link>
+                </section>
+              ) : (
+                <>
+                  <ul className="grid gap-3 xl:hidden" aria-label="Threads leads">
+                    {leads.map((lead) => {
+                      const { post, analysis } = lead;
+                      const note = lead.notes.trim();
+                      return (
+                        <li key={lead.id}>
+                          <Link
+                            href={`/leads/${lead.id}`}
+                            className={`${cardClass} block p-4 transition-colors hover:border-accent-line`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="break-words text-sm font-semibold text-ink">
+                                {post.authorIdentifier
+                                  ? `@${post.authorIdentifier}`
+                                  : "Unknown author"}
+                              </span>
+                              <StatusBadge status={lead.status} />
+                              <PriorityBadge priority={analysis.priority} />
+                              <span className="ml-auto text-xs tabular-nums text-muted">
+                                {analysis.score}/100
+                              </span>
+                            </div>
+                            <p className="mt-2 line-clamp-3 break-words text-[0.8125rem] leading-relaxed text-body">
+                              {truncate(post.content, 190)}
+                            </p>
+                            {note ? (
+                              <p className="mt-1.5 line-clamp-1 break-words text-xs text-muted">
+                                Note: {truncate(note, 120)}
+                              </p>
+                            ) : null}
+                            <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                              <span>{analysis.classification}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">
+                                Saved {formatDate(lead.createdAt)}
+                              </span>
+                            </p>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  <DataTable label="Threads leads table">
+                    <colgroup>
+                      <col className="w-[44%]" />
+                      <col className="w-[19%]" />
+                      <col className="w-[11%]" />
+                      <col className="w-[14%]" />
+                      <col className="w-[12%]" />
+                    </colgroup>
+                    <thead className={tableHeadClass}>
+                      <tr>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Lead
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Status
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Score
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          Saved
+                        </th>
+                        <th scope="col" className={tableHeadCellClass}>
+                          <span className="sr-only">Actions</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {leads.map((lead) => {
+                        const { post, analysis } = lead;
+                        const note = lead.notes.trim();
+                        return (
+                          <tr key={lead.id} className={tableRowClass}>
+                            <td className={tableCellClass}>
+                              <Link
+                                href={`/leads/${lead.id}`}
+                                className="break-words text-sm font-semibold text-ink hover:text-accent"
+                              >
+                                {post.authorIdentifier
+                                  ? `@${post.authorIdentifier}`
+                                  : "Unknown author"}
+                              </Link>
+                              <p className="mt-1 line-clamp-2 break-words text-[0.8125rem] leading-relaxed text-body">
+                                {truncate(post.content, 170)}
+                              </p>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <CategoryBadge category={analysis.classification} />
+                                <ResultOriginBadge
+                                  source={post.source}
+                                  communityId={post.communityId}
+                                />
+                                {post.source === "demo" ? <TestDataBadge /> : null}
+                                {note ? (
+                                  <span className="break-words text-xs text-muted">
+                                    Note: {truncate(note, 60)}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </td>
+                            <td className={tableCellClass}>
+                              <div className="flex flex-col items-start gap-1.5">
+                                <StatusBadge status={lead.status} />
+                                <PriorityBadge priority={analysis.priority} />
+                              </div>
+                            </td>
+                            <td className={`${tableCellClass} text-sm font-semibold tabular-nums text-ink`}>
+                              {analysis.score}
+                              <span className="text-xs font-normal text-muted">
+                                /100
+                              </span>
+                            </td>
+                            <td className={`${tableCellClass} text-xs tabular-nums text-body`}>
+                              {formatDate(lead.createdAt)}
+                            </td>
+                            <td className={tableCellClass}>
+                              <Link
+                                href={`/leads/${lead.id}`}
+                                className={`${buttonSmall} h-9 px-3 text-xs`}
+                              >
+                                Open
+                              </Link>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </DataTable>
+
+                  {result.page > 1 || result.hasMore ? (
+                    <nav
+                      aria-label="Leads pagination"
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      {result.page > 1 ? (
+                        <Link
+                          href={pageHref(result.page - 1)}
+                          className={buttonSecondary}
+                        >
+                          <IconArrowLeft className="h-4 w-4" />
+                          Previous
+                        </Link>
+                      ) : (
+                        <span className="hidden sm:block" />
+                      )}
+                      <span className="order-first w-full text-center text-xs text-muted sm:order-none sm:w-auto">
+                        Page {result.page} of{" "}
+                        {Math.max(1, Math.ceil(result.total / result.limit))}
+                      </span>
+                      {result.hasMore ? (
+                        <Link
+                          href={pageHref(result.page + 1)}
+                          className={buttonSecondary}
+                        >
+                          Next
+                          <IconArrowRight className="h-4 w-4" />
+                        </Link>
+                      ) : (
+                        <span className="hidden sm:block" />
+                      )}
+                    </nav>
+                  ) : null}
+                </>
+              )}
+            </section>
           )}
-            </>
-          )}
-            </>
-          ) : null}
         </>
       )}
     </div>

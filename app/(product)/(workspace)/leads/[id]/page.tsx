@@ -16,16 +16,11 @@ import LeadNotesPanel from "@/components/app/LeadNotesPanel";
 import ReanalyzeButton from "@/components/app/ReanalyzeButton";
 import ReplyPanel from "@/components/app/ReplyPanel";
 import ScoreBars from "@/components/app/ScoreBars";
-import {
-  IconArrowLeft,
-  IconExternal,
-  IconSparkles,
-} from "@/components/app/icons";
+import { IconArrowLeft, IconExternal } from "@/components/app/icons";
 import {
   buttonSecondary,
   cardClass,
   cardPad,
-  eyebrowClass,
   pageTitleClass,
   sectionTitleClass,
 } from "@/components/app/ui";
@@ -77,36 +72,31 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
     post.source === "threads" ? "Open on Threads" : "Open original post";
 
   return (
-    <div>
+    <div className="space-y-5">
       <div>
         <Link
           href="/leads"
-          className="inline-flex h-9 items-center gap-2 rounded-full pr-3 text-[0.8125rem] font-medium text-body transition-colors hover:text-ink"
+          className="inline-flex min-h-11 items-center gap-2 pr-3 text-[0.8125rem] font-medium text-body transition-colors hover:text-ink sm:min-h-9"
         >
           <IconArrowLeft className="h-4 w-4" />
           Back to leads
         </Link>
       </div>
 
-      <header className="mt-4 flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <p className={eyebrowClass}>Lead detail</p>
-          <h1 className={`mt-2 break-all ${pageTitleClass}`}>{authorLabel}</h1>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <h1 className={`break-words ${pageTitleClass}`}>{authorLabel}</h1>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <StatusBadge status={lead.status} />
             <PriorityBadge priority={analysis.priority} />
             <CategoryBadge category={analysis.classification} />
             <ResultOriginBadge source={post.source} />
             {post.source === "demo" ? <TestDataBadge /> : null}
           </div>
-          <p className="mt-2.5 text-xs leading-relaxed text-muted">
+          <p className="mt-2 text-xs text-muted">
+            Saved {formatDateTime(lead.createdAt)}
             {post.publishedAt
-              ? `Published ${formatDateTime(post.publishedAt)}`
-              : "Published date not provided"}{" "}
-            · Saved {formatDateTime(lead.createdAt)} · Updated{" "}
-            {formatDateTime(lead.updatedAt)}
-            {post.retrievedAt
-              ? ` · Retrieved ${formatDateTime(post.retrievedAt)}`
+              ? ` · Published ${formatDateTime(post.publishedAt)}`
               : ""}
           </p>
         </div>
@@ -123,8 +113,8 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
         ) : null}
       </header>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start">
-        <div className="min-w-0 space-y-6">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start">
+        <div className="min-w-0 space-y-5">
           <section className={`${cardClass} ${cardPad}`} aria-labelledby="lead-post-title">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="lead-post-title" className={sectionTitleClass}>
@@ -135,23 +125,12 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
             <p className="mt-4 whitespace-pre-line break-words text-[0.9375rem] leading-relaxed text-ink">
               {post.content}
             </p>
-            <p className="mt-4 border-t border-line pt-3 text-xs leading-relaxed text-muted">
-              {post.publishedAt
-                ? `Original post published ${formatDateTime(post.publishedAt)}.`
-                : "The source did not provide a publish date for this post."}{" "}
-              {post.permalink
-                ? "Use the link above to view it at the source."
-                : "No original link is stored for this post."}
-            </p>
           </section>
 
           <section className={`${cardClass} ${cardPad}`} aria-labelledby="lead-analysis-title">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-                    <IconSparkles className="h-4 w-4" />
-                  </span>
                   <h2 id="lead-analysis-title" className={sectionTitleClass}>
                     AI analysis
                   </h2>
@@ -164,17 +143,13 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   {analysis.explanation}
                 </p>
               </div>
-              <div className="shrink-0 rounded-[14px] border border-accent-line bg-accent-soft px-4 py-3 text-center">
-                <p className="font-mono text-[0.625rem] font-medium uppercase tracking-[0.14em] text-accent-dark">
-                  Lead score
-                </p>
-                <p className="mt-1 font-display text-[2rem] font-medium leading-none tracking-[-0.03em] text-accent-dark">
+              <div className="shrink-0 rounded-control border border-accent-line bg-accent-soft px-4 py-3 text-center">
+                <p className="text-xs font-medium text-accent-dark">Score</p>
+                <p className="mt-1 font-display text-3xl font-semibold leading-none tracking-[-0.03em] tabular-nums text-accent-dark">
                   {analysis.score}
-                  <span className="text-base font-normal text-accent-dark">
-                    /100
-                  </span>
+                  <span className="text-base font-normal">/100</span>
                 </p>
-                <p className="mt-1 text-[0.6875rem] font-semibold text-accent-dark">
+                <p className="mt-1 text-xs font-medium text-accent-dark">
                   {analysis.priority} priority
                 </p>
               </div>
@@ -225,10 +200,8 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   initialFeedback={analysis.feedback}
                 />
               </div>
-              <p className="mt-2.5 text-xs leading-relaxed text-muted">
-                AI output can be wrong. Use your judgment before acting on a
-                score, category, or draft. Your feedback is stored with this
-                analysis to help you track which suggestions were useful.
+              <p className="mt-2 text-xs text-muted">
+                AI output can be wrong. Review before acting on it.
               </p>
             </div>
           </section>
@@ -236,7 +209,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
           <LeadNotesPanel leadId={lead.id} initialNotes={lead.notes} />
         </div>
 
-        <aside aria-label="Lead pipeline and reply drafts" className="min-w-0 space-y-6">
+        <aside aria-label="Lead pipeline and reply drafts" className="min-w-0 space-y-5">
           <LeadControls leadId={lead.id} initialStatus={lead.status} />
           <LeadAutoReplyPanel
             leadId={lead.id}

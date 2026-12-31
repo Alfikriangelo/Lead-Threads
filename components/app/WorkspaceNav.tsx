@@ -31,7 +31,7 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: IconDashboard },
   { href: "/search", label: "Search", icon: IconSearch },
-  { href: "/history", label: "Search History", icon: IconClock },
+  { href: "/history", label: "History", icon: IconClock },
   { href: "/automation", label: "Automation", icon: IconBolt },
   { href: "/leads", label: "Leads", icon: IconTarget },
   { href: "/local-leads", label: "Local Leads", icon: IconMap },
@@ -41,36 +41,27 @@ const NAV_ITEMS: NavItem[] = [
 function UserCard({ user }: { user: User }) {
   const initials = initialsFromName(user.fullName, user.email);
   return (
-    <div className="mt-6 rounded-[14px] border border-white/10 bg-white/[0.05] p-3">
-      <div className="flex items-center gap-2.5">
-        <span
-          className={`${avatarClass} h-9 w-9 bg-violet text-xs text-ink`}
-          aria-hidden="true"
-        >
-          {initials}
-        </span>
-        <div className="min-w-0">
-          <p
-            className="truncate text-[0.8125rem] font-medium text-white"
-            title={user.fullName}
-          >
-            {user.fullName}
-          </p>
-          <p
-            className="truncate text-[0.6875rem] text-sidebar-muted"
-            title={user.email}
-          >
-            {user.email}
-          </p>
-        </div>
-      </div>
-      <form action={signOutAction} className="mt-3">
+    <div className="mt-4 flex items-center gap-2.5 border-t border-white/10 pt-4">
+      <span
+        className={`${avatarClass} h-9 w-9 shrink-0 bg-violet text-xs text-ink`}
+        aria-hidden="true"
+      >
+        {initials}
+      </span>
+      <p
+        className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-white"
+        title={user.fullName}
+      >
+        {user.fullName}
+      </p>
+      <form action={signOutAction}>
         <button
           type="submit"
-          className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-full border border-white/15 text-[0.8125rem] font-medium text-white transition-colors hover:border-white/40 hover:bg-white/10"
+          aria-label="Sign out"
+          title="Sign out"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-control text-sidebar-muted transition-colors hover:bg-white/10 hover:text-white lg:h-9 lg:w-9"
         >
           <IconLogOut className="h-4 w-4" />
-          Sign out
         </button>
       </form>
     </div>
@@ -98,11 +89,8 @@ export function WorkspaceSidebar({ user }: { user: User }) {
         <span>Threads Lead Finder</span>
       </Link>
 
-      <nav aria-label="Workspace" className="mt-9 flex-1">
-        <p className="px-3 font-mono text-[0.625rem] font-medium uppercase tracking-[0.18em] text-sidebar-muted">
-          Workspace
-        </p>
-        <ul className="mt-2.5 space-y-1">
+      <nav aria-label="Workspace" className="mt-8 flex-1">
+        <ul className="space-y-1">
           {NAV_ITEMS.map((item) => {
             const active = isActivePath(pathname, item.href);
             const Icon = item.icon;
@@ -111,7 +99,7 @@ export function WorkspaceSidebar({ user }: { user: User }) {
                 <Link
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  className={`flex min-h-11 items-center gap-3 rounded-control px-3 text-sm font-medium transition-colors ${
                     active
                       ? "bg-white text-ink shadow-[0_8px_24px_-12px_rgba(0,0,0,0.55)]"
                       : "text-sidebar-muted hover:bg-white/10 hover:text-white"
@@ -174,7 +162,7 @@ export function WorkspaceMobileTopBar({ user }: { user: User }) {
           aria-label="Open navigation menu"
           aria-expanded={open}
           aria-controls="workspace-mobile-menu"
-          className="-ml-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+          className="-ml-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink transition-colors hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
         >
           <IconMenu className="h-5 w-5" />
         </button>
@@ -188,7 +176,7 @@ export function WorkspaceMobileTopBar({ user }: { user: User }) {
         <Link
           href="/settings"
           aria-label={`Account settings for ${user.fullName}`}
-          className={`${avatarClass} h-8 w-8 shrink-0 text-xs`}
+          className={`${avatarClass} h-9 w-9 shrink-0 text-xs`}
         >
           {initialsFromName(user.fullName, user.email)}
         </Link>
@@ -224,17 +212,14 @@ export function WorkspaceMobileTopBar({ user }: { user: User }) {
                 type="button"
                 onClick={closeMenu}
                 aria-label="Close navigation menu"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sidebar-muted transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-sidebar-muted transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
               >
                 <IconX className="h-5 w-5" />
               </button>
             </div>
 
             <nav aria-label="Workspace" className="mt-6 flex-1">
-              <p className="px-3 font-mono text-[0.625rem] font-medium uppercase tracking-[0.18em] text-sidebar-muted">
-                Workspace
-              </p>
-              <ul className="mt-2.5 space-y-1">
+              <ul className="space-y-1">
                 {NAV_ITEMS.map((item) => {
                   const active = isActivePath(pathname, item.href);
                   const Icon = item.icon;
@@ -244,7 +229,7 @@ export function WorkspaceMobileTopBar({ user }: { user: User }) {
                         href={item.href}
                         onClick={() => setOpen(false)}
                         aria-current={active ? "page" : undefined}
-                        className={`flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                        className={`flex min-h-11 items-center gap-3 rounded-control px-3 text-sm font-medium transition-colors ${
                           active
                             ? "bg-white text-ink shadow-[0_8px_24px_-12px_rgba(0,0,0,0.55)]"
                             : "text-sidebar-muted hover:bg-white/10 hover:text-white"

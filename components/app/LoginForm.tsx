@@ -12,7 +12,6 @@ import {
   alertErrorClass,
   alertSuccessClass,
   buttonPrimary,
-  hintClass,
   inputClass,
   labelClass,
 } from "./ui";
@@ -80,10 +79,6 @@ export default function LoginForm({
             required
             className={inputClass}
           />
-          <p className={hintClass}>
-            Passwords are case-sensitive. Never share your password with
-            anyone.
-          </p>
         </div>
 
         <button
@@ -108,17 +103,12 @@ export default function LoginForm({
 
       {demoEnabled ? (
         <div className="mt-6 border-t border-line pt-5">
-          <p className="text-center text-xs font-medium uppercase tracking-[0.14em] text-muted">
-            Or explore first
-          </p>
-          <div className="mt-3 rounded-xl border border-accent-line bg-accent-soft/60 p-4">
+          <div className="rounded-control border border-line bg-paper/60 p-4">
             <p className="text-sm font-medium text-ink">
               Try the demo workspace
             </p>
-            <p className="mt-1 text-[0.8125rem] leading-relaxed text-body">
-              Open a demo workspace to try the app. Data stays in this demo
-              workspace. New analysis uses the AI model when available,
-              otherwise the built-in analyzer.
+            <p className="mt-1 text-xs text-muted">
+              Explore with sample data before signing up.
             </p>
             <DemoWorkspaceButton />
           </div>

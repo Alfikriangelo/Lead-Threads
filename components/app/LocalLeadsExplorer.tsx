@@ -758,7 +758,7 @@ export default function LocalLeadsExplorer({
   return (
     <>
       <section
-        className={`${cardClass} ${cardPad} mt-6`}
+        className={`${cardClass} ${cardPad}`}
         aria-labelledby="local-search-title"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -766,12 +766,8 @@ export default function LocalLeadsExplorer({
             <h2 id="local-search-title" className={sectionTitleClass}>
               Find local businesses
             </h2>
-            <p className="mt-1.5 max-w-2xl text-[0.8125rem] leading-relaxed text-body">
-              Search Google Maps for a business category and area, then keep
-              places that do not have a real website yet. Matching results are
-              saved automatically and this page only shows results from your
-              current search. Open Saved Local Leads to browse every lead you
-              saved earlier.
+            <p className="mt-1 text-sm text-body">
+              Search a category and area. Matches are saved automatically.
             </p>
           </div>
           <span
@@ -781,11 +777,6 @@ export default function LocalLeadsExplorer({
                 : "border-[#f0d49b] bg-warning-soft text-warning"
             }`}
           >
-            {configured ? (
-              <IconCheck className="h-3.5 w-3.5" />
-            ) : (
-              <IconAlert className="h-3.5 w-3.5" />
-            )}
             {configured ? "Google Places connected" : "Setup needed"}
           </span>
         </div>
@@ -909,30 +900,25 @@ export default function LocalLeadsExplorer({
             </div>
           </div>
           <p className={hintClass}>
-            One Google Places Text Search request is made per search and returns
-            up to 20 places. After searching, you can pan the map to fetch
-            businesses around that area; previously fetched areas are skipped.
-            Website filtering happens after Google responds, so a search can
-            return fewer matches than places fetched.
+            Pan the map to load more nearby results. Website filters apply
+            after Google returns places.
           </p>
         </form>
       </section>
 
-      <div className="mt-6 space-y-6">
+      <div className="mt-5 space-y-5">
         <section className="min-w-0" aria-labelledby="local-map-title">
           <div className={`${cardClass} ${cardPad}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="local-map-title" className={sectionTitleClass}>
                 Map
               </h2>
-              <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
+              <span className="text-xs tabular-nums text-muted">
                 {mapLeads.length} {mapLeads.length === 1 ? "result" : "results"}
               </span>
             </div>
-            <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Click a marker or a result row to focus it on the map. After a
-              search, pan or zoom the map to fetch more businesses for that
-              search. Markers are colored by website status.
+            <p className="mt-1 text-[0.8125rem] text-body">
+              Pan the map to find more places.
             </p>
             {activeQuery ? (
               <p className="mt-1 text-xs leading-relaxed text-muted">
@@ -999,7 +985,7 @@ export default function LocalLeadsExplorer({
               <h2 id="local-search-results-title" className={sectionTitleClass}>
                 Search results
               </h2>
-              <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
+              <span className="text-xs tabular-nums text-muted">
                 {scopeTotal} {scopeTotal === 1 ? "result" : "results"}
               </span>
             </div>
