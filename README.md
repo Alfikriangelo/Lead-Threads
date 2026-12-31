@@ -357,6 +357,8 @@ final production origin before `npm run build`. Trailing slashes are stripped.
      -f supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql
    psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
      -f supabase/migrations/20261231000001_twenty_minute_automation.sql
+   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+     -f supabase/migrations/20261231000002_automation_at_wib_quarter_hours.sql
    ```
 
    The `20261230000002_engine_schema.sql` migration creates the dedicated
@@ -442,14 +444,15 @@ One Rust search engine serves both manual/API traffic and scheduled automation:
   the same origin using `SUPABASE_DB_URL` against the `engine` schema. Keep
   `SUPABASE_URL` and `SUPABASE_ANON_KEY` in the Vercel environment as well.
 - **Scheduled automation:** Supabase `pg_cron` + `pg_net` calls the Vercel Rust
-  routes `/api/cron/learn` (minutes 6, 26, 46), `/api/cron/schedule` (minutes 7,
-  27, 47), and `/api/cron/process` (every minute), so scheduled searches, queued
+  routes `/api/cron/learn` (minutes 19, 39, 59), `/api/cron/schedule` (minutes
+  0, 20, 40), and `/api/cron/process` (every minute), so scheduled searches, queued
   analysis drain, and auto-replies run through the same Rust engine on Vercel
   every 20 minutes. Store `CRON_SECRET` in Supabase Vault as
   `lead_threads_cron_secret` and apply
-  `supabase/migrations/20261231000001_twenty_minute_automation.sql` (which
-  supersedes the hourly schedule from
-  `20261230000003_reinstate_pg_cron_engine_triggers.sql`).
+  `supabase/migrations/20261231000002_automation_at_wib_quarter_hours.sql`
+  (which sets the final schedule after
+  `20261231000001_twenty_minute_automation.sql` superseded the hourly schedule
+  from `20261230000003_reinstate_pg_cron_engine_triggers.sql`).
   `.github/workflows/learn.yml` remains as a manual `workflow_dispatch`
   fallback that builds the Rust batch binary (`cargo build --release
   -p lead-threads-batch --bin batch`) and runs `batch check` followed by
@@ -661,7 +664,7 @@ set.
 Users can mark analyses as `relevant` or `irrelevant` through
 `POST /api/analysis/[id]/feedback`. A scheduled learning job
 (`POST /api/cron/learn`) is triggered every 20 minutes by Supabase `pg_cron` +
-`pg_net` (`supabase/migrations/20261231000001_twenty_minute_automation.sql`)
+`pg_net` (`supabase/migrations/20261231000002_automation_at_wib_quarter_hours.sql`)
 and rebuilds a
 per-user learned preference profile (`lib/learning.ts`) from all labelled
 feedback:
@@ -687,12 +690,12 @@ for the cron endpoints and `CRON_SECRET` to authorize scheduled cron calls
 (sent as `Authorization: Bearer <CRON_SECRET>`). Vercel Hobby only permits
 daily cron and GitHub Actions scheduled workflows were not firing reliably for
 this repository, so the 20-minute cadence runs from Postgres via `pg_cron` and
-`pg_net`: `hourly-automation-learn` at minutes 6, 26, and 46 and
-`hourly-automation-schedule` at minutes 7, 27, and 47. The job names keep the
+`pg_net`: `hourly-automation-learn` at minutes 19, 39, and 59 and
+`hourly-automation-schedule` at minutes 0, 20, and 40 (WIB :00, :20, :40). The job names keep the
 historical `hourly-automation-*` prefix for compatibility. Store the bearer
 token in Supabase Vault under the name `lead_threads_cron_secret` before
 applying
-`supabase/migrations/20261231000001_twenty_minute_automation.sql`. The GitHub Actions
+`supabase/migrations/20261231000002_automation_at_wib_quarter_hours.sql`. The GitHub Actions
 workflow `.github/workflows/learn.yml` remains available for manual
 `workflow_dispatch` runs only. See
 `supabase/migrations/20261224000006_feedback_learning.sql` for the
@@ -706,8 +709,10 @@ the Vercel Rust routes `/api/cron/learn`, `/api/cron/schedule`, and
 `supabase/migrations/20261230000001_unschedule_pg_cron_worker_triggers.sql`
 migration is kept for history; `supabase/migrations/20261230000003_reinstate_pg_cron_engine_triggers.sql`
 restored the jobs, and
-`supabase/migrations/20261231000001_twenty_minute_automation.sql` reschedules
-them to run every 20 minutes idempotently. `.github/workflows/learn.yml` (`batch hourly`)
+`supabase/migrations/20261231000001_twenty_minute_automation.sql` rescheduled
+them to every 20 minutes, and
+`supabase/migrations/20261231000002_automation_at_wib_quarter_hours.sql`
+aligns the sweep to WIB :00, :20, :40 idempotently. `.github/workflows/learn.yml` (`batch hourly`)
 remains available for manual `workflow_dispatch` runs only.
 
 Each user can configure one scheduled search from Settings or
@@ -790,12 +795,13 @@ Scheduled and queue triggering runs in Supabase `pg_cron` + `pg_net` and reads t
 bearer token from Supabase Vault, so a missing secret or failed HTTP call is
 visible in `cron.job_run_details` and `net._http_response` instead of silently
 returning 401. `20261225000003_hourly_pg_cron.sql` originally scheduled the
-learn and sweep jobs (now every 20 minutes via
-`20261231000001_twenty_minute_automation.sql`); `20261226000002_queue_pg_cron.sql` schedules the queue worker
+learn and sweep jobs (now every 20 minutes at :00, :20, :40 via
+`20261231000002_automation_at_wib_quarter_hours.sql`); `20261226000002_queue_pg_cron.sql` schedules the queue worker
 every minute; and `20261230000003_reinstate_pg_cron_engine_triggers.sql`
 restored those jobs for the Vercel Rust engine routes after an earlier
-migration moved them to GitHub Actions; `20261231000001_twenty_minute_automation.sql`
-changes the learn and schedule jobs to every 20 minutes. The GitHub Actions workflow remains as
+migration moved them to GitHub Actions; `20261231000002_automation_at_wib_quarter_hours.sql`
+sets the learn and schedule jobs to run every 20 minutes at WIB :00, :20, :40
+(learn one minute earlier). The GitHub Actions workflow remains as
 a manual `workflow_dispatch` fallback with a secret check and `curl
 --fail-with-body`.
 
@@ -1129,8 +1135,8 @@ environment-dependent and require credentials and the latest migrations.
   Automation page and run history are used, the eleventh
   `20261225000003_hourly_pg_cron.sql` installs the Postgres cron jobs
   (after storing `CRON_SECRET` in Vault as `lead_threads_cron_secret`;
-  `20261231000001_twenty_minute_automation.sql` sets the learn and schedule
-  cadence to every 20 minutes), and
+  `20261231000002_automation_at_wib_quarter_hours.sql` sets the learn and
+  schedule cadence to every 20 minutes at WIB :00, :20, :40), and
   the twelfth `20261225000004_reply_send_source.sql` must be applied before
   sending replies so auto-sent post insights can classify scheduled vs manual-run
   sends.
@@ -1145,7 +1151,7 @@ environment-dependent and require credentials and the latest migrations.
   `20261225000001_search_schedules.sql` must be applied before using scheduled
   automation, the tenth `20261225000002_search_schedule_runs.sql` before
   opening the Automation page, the eleventh
-  `20261231000001_twenty_minute_automation.sql` to enable the 20-minute cron
-  jobs, and the
+  `20261231000002_automation_at_wib_quarter_hours.sql` to enable the 20-minute
+  cron jobs at WIB :00, :20, :40, and the
   twelfth `20261225000004_reply_send_source.sql` before sending replies so the
   auto-sent post insights on the Automation page can classify scheduled sends.

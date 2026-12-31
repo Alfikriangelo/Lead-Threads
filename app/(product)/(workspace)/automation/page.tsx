@@ -392,7 +392,7 @@ function scheduleLabel(
   return schedule.goal.trim() || schedule.keywords.join(", ") || "Saved search";
 }
 
-/** pg_cron runs the scheduled sweep every 20 minutes at :07, :27, and :47 UTC. */
+/** pg_cron runs the scheduled sweep every 20 minutes at :00, :20, and :40 UTC (also :00, :20, :40 WIB). */
 function nextScheduledRun(now: Date): Date {
   const next = new Date(now);
   next.setUTCSeconds(0, 0);
@@ -775,7 +775,7 @@ export default async function AutomationPage({
                 ) : null}
               </div>
               <span className="rounded-control border border-line bg-paper px-2.5 py-1 text-xs font-medium text-body">
-                Every 20 minutes at :14, :34, :54 WIB
+                Every 20 minutes at :00, :20, :40 WIB
               </span>
             </div>
 

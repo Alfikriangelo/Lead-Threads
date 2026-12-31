@@ -279,8 +279,8 @@ export function isScheduleRunStatus(
 /** Scheduled automation cadence, matching the Supabase pg_cron job. */
 export const AUTOMATION_INTERVAL_MINUTES = 20;
 export const AUTOMATION_INTERVAL_MS = AUTOMATION_INTERVAL_MINUTES * 60_000;
-/** UTC minutes when the scheduled automation sweep runs. */
-export const AUTOMATION_SCHEDULE_UTC_MINUTES = [7, 27, 47] as const;
+/** Minutes past each hour when the scheduled automation sweep runs (UTC and WIB share the same minute because WIB is UTC+7). */
+export const AUTOMATION_SCHEDULE_UTC_MINUTES = [0, 20, 40] as const;
 
 /**
  * Per-user scheduled automation: fetch fresh posts for a goal/keywords, analyze
