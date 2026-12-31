@@ -23,7 +23,7 @@ import { isNotFoundApiError, workerData } from "@/lib/worker";
 const GOOGLE_MAPS_TIMEOUT_MS = 20_000;
 
 export type LocalLeadSearchResult = {
-  /** All saved local leads for this user after the upsert, newest first. */
+  /** Leads discovered by this specific search or map view, never the full saved library. */
   leads: LocalBusinessLeadRecord[];
   /** Place ids that matched this search's filters and were saved/updated. */
   matchedPlaceIds: string[];
@@ -114,7 +114,7 @@ export async function searchLocalBusinessLeadsForUser(
           (!input.requirePhone || Boolean(lead.phone)),
       );
       return {
-        leads: existing,
+        leads: savedInArea,
         matchedPlaceIds: savedInArea.map((lead) => lead.placeId),
         stats: {
           fetchedCount: 0,
@@ -221,10 +221,8 @@ export async function searchLocalBusinessLeadsForUser(
       // Area cache is best-effort; the matched leads are already saved.
     }
   }
-  const leads = await store.listLocalLeads(userId);
-
   return {
-    leads,
+    leads: saved,
     matchedPlaceIds: saved.map((lead) => lead.placeId),
     stats: {
       fetchedCount: places.length,

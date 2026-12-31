@@ -1,37 +1,50 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import LocalLeadsExplorer from "@/components/app/LocalLeadsExplorer";
-import { eyebrowClass, pageTitleClass } from "@/components/app/ui";
+import { IconArrowRight, IconMap } from "@/components/app/icons";
+import {
+  buttonSecondary,
+  eyebrowClass,
+  pageTitleClass,
+} from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import { isGoogleMapsConfigured } from "@/lib/env";
-import { listLocalLeadsForUser } from "@/lib/services/local-leads";
 
 export const metadata: Metadata = {
   title: "Local Leads",
   description:
-    "Discover local businesses on Google Maps, filter for businesses without a website, and keep them on a map with contact details.",
+    "Search Google Maps for local businesses without a real website and review only the results from your current search.",
 };
 
 export default async function LocalLeadsPage() {
-  const user = await requireUser();
-  const leads = await listLocalLeadsForUser(user.id);
+  await requireUser();
   const configured = isGoogleMapsConfigured();
 
   return (
     <div>
-      <header>
-        <p className={eyebrowClass}>Local discovery</p>
-        <h1 className={`mt-2 ${pageTitleClass}`}>Local Leads</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
-          Find local businesses such as coffee shops, salons, or clinics on
-          Google Maps. Filter for places without a real website, then review
-          their phone, address, rating, coordinates, and Google Maps link on
-          the map. Mark a saved business as contacted to add it to the Local
-          business leads group on the Leads page; local leads stay separate
-          from Threads leads and never enter Threads reply automation.
-        </p>
+      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className={eyebrowClass}>Local discovery</p>
+          <h1 className={`mt-2 ${pageTitleClass}`}>Local Leads</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-body">
+            Find local businesses such as coffee shops, salons, or clinics on
+            Google Maps. This page shows only the results of your current
+            search. Previously saved local leads live in their own table page,
+            and contacted businesses still appear in the Local business leads
+            group on the Leads page.
+          </p>
+        </div>
+        <Link
+          href="/local-leads/saved"
+          className={`${buttonSecondary} shrink-0`}
+        >
+          <IconMap className="h-4 w-4" />
+          Saved Local Leads
+          <IconArrowRight className="h-4 w-4" />
+        </Link>
       </header>
 
-      <LocalLeadsExplorer initialLeads={leads} configured={configured} />
+      <LocalLeadsExplorer configured={configured} />
     </div>
   );
 }

@@ -104,7 +104,7 @@ export default function LocalLeadsMap({
       } catch {
         if (!cancelled) {
           setError(
-            "The map could not load. Saved leads are still available in the list.",
+            "The map could not load. Search results are still available in the table.",
           );
         }
       }
@@ -193,7 +193,7 @@ export default function LocalLeadsMap({
       <div
         ref={containerRef}
         role="region"
-        aria-label="Map of saved local business leads"
+        aria-label="Map of current local search results"
         className="h-full w-full"
       />
       {error ? (

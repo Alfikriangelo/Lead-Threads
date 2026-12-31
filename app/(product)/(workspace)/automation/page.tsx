@@ -202,10 +202,10 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
   const hourly = insight.sendSource === "hourly_automation";
 
   return (
-    <li className="py-5 first:pt-0 last:pb-0">
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+    <tr className="align-top">
+      <td className="px-4 py-4 align-top">
+        <div className="min-w-[240px] max-w-[420px] space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="break-all text-sm font-semibold text-ink">
               {authorLabel}
             </span>
@@ -221,74 +221,66 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
             <PriorityBadge priority={insight.analysis.priority} />
             <StatusBadge status={insight.leadStatus} />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-            <Link
-              href={`/leads/${insight.leadId}`}
-              className={`${buttonSmall} h-8 px-3 text-xs`}
-              aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
-            >
-              Open lead
-              <IconArrowRight className="h-3.5 w-3.5" />
-            </Link>
-            {insight.post.permalink ? (
-              <a
-                href={insight.post.permalink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
-              >
-                Open post
-                <IconExternal className="h-3.5 w-3.5" />
-              </a>
-            ) : null}
-          </div>
-        </div>
-
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-          <span>
-            Sent{" "}
-            <time dateTime={insight.sentAt}>
-              {formatDateTime(insight.sentAt)}
-            </time>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>Lead score {insight.analysis.score}/100</span>
-          {insight.remoteReplyId ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="break-all">
-                Threads reply ID {insight.remoteReplyId}
-              </span>
-            </>
-          ) : null}
-        </p>
-
-        <div className="rounded-[14px] border border-line bg-paper/60 p-3.5">
-          <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-muted">
-            Post
-          </p>
-          <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+          <p className="whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
             {truncate(insight.post.content, 320)}
           </p>
-          <p className="mt-2 text-xs leading-relaxed text-muted">
+          <p className="text-xs leading-relaxed text-muted">
             {insight.analysis.classification}
             {insight.post.publishedAt
               ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
               : ""}
           </p>
         </div>
-
-        <div className="rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5">
-          <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-accent-dark">
-            Reply sent
-          </p>
-          <p className="mt-1.5 whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+      </td>
+      <td className="px-4 py-4 align-top">
+        <div className="min-w-[240px] max-w-[420px] space-y-2">
+          <p className="whitespace-pre-line break-words rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5 text-[0.8125rem] leading-relaxed text-ink">
             {insight.replyContent}
           </p>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+            <span>
+              Sent{" "}
+              <time dateTime={insight.sentAt}>
+                {formatDateTime(insight.sentAt)}
+              </time>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Lead score {insight.analysis.score}/100</span>
+            {insight.remoteReplyId ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="break-all">
+                  Threads reply ID {insight.remoteReplyId}
+                </span>
+              </>
+            ) : null}
+          </p>
         </div>
-      </div>
-    </li>
+      </td>
+      <td className="px-4 py-4 align-top">
+        <div className="flex min-w-[120px] flex-col gap-2">
+          <Link
+            href={`/leads/${insight.leadId}`}
+            className={`${buttonSmall} h-8 px-3 text-xs`}
+            aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
+          >
+            Open lead
+            <IconArrowRight className="h-3.5 w-3.5" />
+          </Link>
+          {insight.post.permalink ? (
+            <a
+              href={insight.post.permalink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
+            >
+              Open post
+              <IconExternal className="h-3.5 w-3.5" />
+            </a>
+          ) : null}
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -1332,11 +1324,28 @@ export default async function AutomationPage({
                 {sentOffset + sentReplies.length} of {sentTotal}
               </p>
             ) : null}
-            <ul className="mt-4 divide-y divide-line">
-              {sentReplies.map((insight) => (
-                <SentPostInsight key={insight.replyId} insight={insight} />
-              ))}
-            </ul>
+            <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
+              <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+                <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
+                  <tr>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Post
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Reply sent
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {sentReplies.map((insight) => (
+                    <SentPostInsight key={insight.replyId} insight={insight} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
 
@@ -1421,72 +1430,100 @@ export default async function AutomationPage({
             </div>
           </div>
         ) : (
-          <ul className="mt-4 divide-y divide-line">
-            {runs.map((run) => {
-              const view = runView(run);
-              return (
-                <li key={run.id} className="py-4 first:pt-0 last:pb-0">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-ink">
-                          {scheduleLabel(run)}
-                        </span>
-                        <span
-                          className={`${badgeBase} border-line bg-paper text-muted`}
-                        >
-                          {run.trigger === "manual"
-                            ? "Manual run"
-                            : "Hourly run"}
-                        </span>
-                        <ScheduleRunStatusBadge status={view.status} />
-                      </div>
-                      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                        <span>
-                          Started{" "}
-                          <time dateTime={run.startedAt}>
-                            {formatDateTime(run.startedAt)}
-                          </time>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          Finished{" "}
-                          <time dateTime={run.finishedAt}>
-                            {formatDateTime(run.finishedAt)}
-                          </time>
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          Duration{" "}
-                          {formatDuration(run.startedAt, run.finishedAt)}
-                        </span>
-                      </p>
-                      <RunMetrics run={run} view={view} />
-                      {run.goal.trim() && run.keywords.length > 0 ? (
-                        <p className="mt-1 break-words text-xs text-muted">
-                          Keywords: {run.keywords.join(", ")}
-                        </p>
-                      ) : null}
-                      {view.errorMessage ? (
-                        <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
-                          {view.errorMessage}
-                        </p>
-                      ) : null}
-                    </div>
-                    {run.searchHistoryId ? (
-                      <Link
-                        href={`/history/${run.searchHistoryId}`}
-                        className={`${buttonSmall} h-8 self-start px-3 text-xs sm:shrink-0`}
-                        aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
-                      >
-                        View results
-                      </Link>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
+            <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+              <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
+                <tr>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Run
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Timing
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Results
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {runs.map((run) => {
+                  const view = runView(run);
+                  return (
+                    <tr key={run.id} className="align-top">
+                      <td className="px-4 py-4 align-top">
+                        <div className="min-w-[200px] max-w-[320px] space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-ink">
+                              {scheduleLabel(run)}
+                            </span>
+                            <span
+                              className={`${badgeBase} border-line bg-paper text-muted`}
+                            >
+                              {run.trigger === "manual"
+                                ? "Manual run"
+                                : "Hourly run"}
+                            </span>
+                            <ScheduleRunStatusBadge status={view.status} />
+                          </div>
+                          {run.goal.trim() && run.keywords.length > 0 ? (
+                            <p className="break-words text-xs text-muted">
+                              Keywords: {run.keywords.join(", ")}
+                            </p>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <div className="min-w-[170px] space-y-1 text-xs text-muted">
+                          <p>
+                            Started{" "}
+                            <time dateTime={run.startedAt}>
+                              {formatDateTime(run.startedAt)}
+                            </time>
+                          </p>
+                          <p>
+                            Finished{" "}
+                            <time dateTime={run.finishedAt}>
+                              {formatDateTime(run.finishedAt)}
+                            </time>
+                          </p>
+                          <p>
+                            Duration{" "}
+                            {formatDuration(run.startedAt, run.finishedAt)}
+                          </p>
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        <div className="min-w-[250px] max-w-[420px]">
+                          <RunMetrics run={run} view={view} />
+                          {view.errorMessage ? (
+                            <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
+                              {view.errorMessage}
+                            </p>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 align-top">
+                        {run.searchHistoryId ? (
+                          <Link
+                            href={`/history/${run.searchHistoryId}`}
+                            className={`${buttonSmall} h-8 px-3 text-xs`}
+                            aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
+                          >
+                            View results
+                          </Link>
+                        ) : (
+                          <span className="text-xs text-muted">No history</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {page > 1 || hasMore ? (

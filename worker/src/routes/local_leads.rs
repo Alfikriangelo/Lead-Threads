@@ -387,7 +387,7 @@ async fn search_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
                 .collect();
             return Ok(json_success(
                 json!({
-                    "leads": existing,
+                    "leads": &saved_in_area,
                     "matchedPlaceIds": matched_place_ids,
                     "stats": {
                         "fetchedCount": 0,
@@ -497,11 +497,10 @@ async fn search_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response
         )
         .await;
     }
-    let leads = db::list_local_leads(&db, &user.id).await?;
     let matched_place_ids: Vec<&str> = saved.iter().map(|lead| lead.place_id.as_str()).collect();
     Ok(json_success(
         json!({
-            "leads": leads,
+            "leads": &saved,
             "matchedPlaceIds": matched_place_ids,
             "stats": {
                 "fetchedCount": places.len(),

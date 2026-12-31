@@ -542,10 +542,10 @@ describe("local lead persistence and search service", () => {
     );
     assert.equal(second.stats.matchedCount, 1);
     assert.deepEqual(second.matchedPlaceIds, ["place-no-site"]);
-    assert.equal(second.leads.length, 2);
-    for (const lead of second.leads) {
-      assert.equal(lead.id, firstIds.get(lead.placeId));
-    }
+    assert.equal(second.leads.length, 1);
+    assert.equal(second.leads[0]?.placeId, "place-no-site");
+    assert.equal(second.leads[0]?.id, firstIds.get("place-no-site"));
+    assert.equal((await store.listLocalLeads("user-search-a")).length, 2);
 
     await store.deleteWorkspaceData("user-search-a");
   });
@@ -590,7 +590,9 @@ describe("local lead persistence and search service", () => {
     assert.equal(fetched.stats.skipped, undefined);
     assert.equal(fetched.stats.matchedCount, 1);
     assert.deepEqual(fetched.matchedPlaceIds, ["place-new-in-view"]);
-    assert.equal(fetched.leads.length, 2);
+    assert.equal(fetched.leads.length, 1);
+    assert.equal(fetched.leads[0]?.placeId, "place-new-in-view");
+    assert.equal((await store.listLocalLeads(userId)).length, 2);
     assert.equal((await store.listLocalLeadSearchAreas(userId)).length, 1);
 
     await store.deleteWorkspaceData(userId);

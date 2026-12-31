@@ -169,7 +169,6 @@ type AreaStatus = {
 };
 
 type LocalLeadsExplorerProps = {
-  initialLeads: LocalBusinessLeadRecord[];
   configured: boolean;
 };
 
@@ -215,17 +214,11 @@ function ConfidenceBadge({ confidence }: { confidence: LocalLeadConfidence }) {
 }
 
 export default function LocalLeadsExplorer({
-  initialLeads,
   configured,
 }: LocalLeadsExplorerProps) {
-  // After a reload, infer the category from the newest categorized saved lead
-  // so map panning works immediately even before restoring local storage.
-  const fallbackQuery = (
-    initialLeads.find((lead) => Boolean(lead.category))?.category ?? ""
-  ).trim();
-  const initialActiveQuery = fallbackQuery.length >= 2 ? fallbackQuery : "";
+  const initialActiveQuery = "";
 
-  const [leads, setLeads] = useState(initialLeads);
+  const [leads, setLeads] = useState<LocalBusinessLeadRecord[]>([]);
   const [query, setQuery] = useState(initialActiveQuery);
   const [location, setLocation] = useState("");
   const [websiteFilter, setWebsiteFilter] =
@@ -237,10 +230,7 @@ export default function LocalLeadsExplorer({
   const [contactPendingId, setContactPendingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(
-    initialLeads[0]?.id ?? null,
-  );
-  const [matchedPlaceIds, setMatchedPlaceIds] = useState<string[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeQuery, setActiveQuery] = useState(initialActiveQuery);
   const [focusKey, setFocusKey] = useState(0);
   const [areaStatus, setAreaStatus] = useState<AreaStatus | null>(null);
@@ -372,10 +362,12 @@ export default function LocalLeadsExplorer({
         websiteFilter: websiteFilterRef.current,
         requirePhone: requirePhoneRef.current,
       });
-      const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } =
-        result.data;
-      setLeads(nextLeads);
-      setMatchedPlaceIds(nextMatched);
+      const { leads: nextLeads, stats } = result.data;
+      setLeads((current) => {
+        const byId = new Map(current.map((lead) => [lead.id, lead]));
+        for (const lead of nextLeads) byId.set(lead.id, lead);
+        return Array.from(byId.values());
+      });
       setSelectedId((current) =>
         current && nextLeads.some((lead) => lead.id === current)
           ? current
@@ -387,15 +379,15 @@ export default function LocalLeadsExplorer({
           tone: "info",
           message:
             count > 0
-              ? `This map view was already fetched earlier (${count} matching saved ${
-                  count === 1 ? "lead" : "leads"
-                }), so Google Maps was not called again.`
-              : "This map view was already fetched earlier and had no matching leads, so Google Maps was not called again.",
+              ? `This map view was already fetched earlier (${count} matching ${
+                  count === 1 ? "result" : "results"
+                } in this area), so Google Maps was not called again.`
+              : "This map view was already fetched earlier and had no matching results, so Google Maps was not called again.",
         });
       } else {
         setAreaStatus({
           tone: "success",
-          message: `Fetched ${stats.fetchedCount} places around this map view. ${stats.matchedCount} matched your filters and were saved.`,
+          message: `Fetched ${stats.fetchedCount} places around this map view. ${stats.matchedCount} matched your filters and were added to this search.`,
         });
       }
     }
@@ -452,7 +444,9 @@ export default function LocalLeadsExplorer({
     }
     const { leads: nextLeads, matchedPlaceIds: nextMatched, stats } = result.data;
     setLeads(nextLeads);
-    setMatchedPlaceIds(nextMatched);
+    setListFilter("all");
+    setContactFilter("all");
+    setListQuery("");
     setCurrentPage(1);
     activeQueryRef.current = trimmedQuery;
     setActiveQuery(trimmedQuery);
@@ -467,7 +461,7 @@ export default function LocalLeadsExplorer({
       : undefined;
     setSelectedId(firstMatched?.id ?? null);
     setNotice(
-      `Fetched ${stats.fetchedCount} places from Google Maps. ${stats.matchedCount} matched your filters and were saved to your local leads.`,
+      `Fetched ${stats.fetchedCount} places from Google Maps. ${stats.matchedCount} matched your filters and are shown in this search. Saved local leads are available on the Saved Local Leads page.`,
     );
   }
 
@@ -519,16 +513,11 @@ export default function LocalLeadsExplorer({
     }
     const nextLeads = leads.filter((item) => item.id !== lead.id);
     setLeads(nextLeads);
-    setMatchedPlaceIds((previous) =>
-      previous.filter((placeId) => placeId !== lead.placeId),
-    );
     if (selectedId === lead.id) {
       setSelectedId(nextLeads[0]?.id ?? null);
     }
     setNotice(`Removed ${lead.name} from saved local leads.`);
   }
-
-  const matchedSet = new Set(matchedPlaceIds);
 
   const statusCounts = leads.reduce<Record<SavedListFilter, number>>(
     (counts, lead) => {
@@ -604,8 +593,9 @@ export default function LocalLeadsExplorer({
             <p className="mt-1.5 max-w-2xl text-[0.8125rem] leading-relaxed text-body">
               Search Google Maps for a business category and area, then keep
               places that do not have a real website yet. Matching results are
-              saved automatically with their contact details, coordinates, and
-              Google Maps link.
+              saved automatically and this page only shows results from your
+              current search. Open Saved Local Leads to browse every lead you
+              saved earlier.
             </p>
           </div>
           <span
@@ -630,7 +620,8 @@ export default function LocalLeadsExplorer({
             <span>
               Add <code className="font-mono">GOOGLE_MAPS_API</code> on the
               server with Places API (New) and billing enabled to search Google
-              Maps. Saved local leads still load below.
+              Maps. You can still browse saved local leads on the Saved Local
+              Leads page.
             </span>
           </div>
         ) : null}
@@ -759,13 +750,13 @@ export default function LocalLeadsExplorer({
                 Map
               </h2>
               <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-                {leads.length} saved
+                {leads.length} {leads.length === 1 ? "result" : "results"}
               </span>
             </div>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-body">
-              Click a marker or a saved lead to focus it on the map. After a
-              search, pan or zoom the map to automatically fetch businesses
-              around that view. Markers are colored by website status.
+              Click a marker or a result row to focus it on the map. After a
+              search, pan or zoom the map to fetch more businesses for that
+              search. Markers are colored by website status.
             </p>
             {activeQuery ? (
               <p className="mt-1 text-xs leading-relaxed text-muted">
@@ -825,15 +816,15 @@ export default function LocalLeadsExplorer({
         <section
           ref={listSectionRef}
           className="min-w-0 scroll-mt-6"
-          aria-labelledby="saved-local-title"
+          aria-labelledby="local-search-results-title"
         >
           <div className={`${cardClass} ${cardPad}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="saved-local-title" className={sectionTitleClass}>
-                Saved local leads
+              <h2 id="local-search-results-title" className={sectionTitleClass}>
+                Search results
               </h2>
               <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.12em] text-muted">
-                {leads.length} {leads.length === 1 ? "lead" : "leads"}
+                {leads.length} {leads.length === 1 ? "result" : "results"}
               </span>
             </div>
 
@@ -842,7 +833,7 @@ export default function LocalLeadsExplorer({
                 <div
                   className="flex flex-wrap items-center gap-2"
                   role="group"
-                  aria-label="Filter saved leads by website status"
+                  aria-label="Filter search results by website status"
                 >
                   {SAVED_LIST_FILTERS.map((option) => {
                     const active = listFilter === option.value;
@@ -876,7 +867,7 @@ export default function LocalLeadsExplorer({
                 <div
                   className="flex flex-wrap items-center gap-2"
                   role="group"
-                  aria-label="Filter saved leads by contact status"
+                  aria-label="Filter search results by contact status"
                 >
                   {SAVED_CONTACT_FILTERS.map((option) => {
                     const active = contactFilter === option.value;
@@ -909,7 +900,7 @@ export default function LocalLeadsExplorer({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <label htmlFor="saved-leads-filter" className="sr-only">
-                    Filter saved leads by name, category, address, or phone
+                    Filter search results by name, category, address, or phone
                   </label>
                   <input
                     id="saved-leads-filter"
@@ -959,12 +950,12 @@ export default function LocalLeadsExplorer({
                 </span>
                 <div>
                   <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
-                    No local leads yet
+                    No search results yet
                   </h3>
                   <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-body">
-                    Try a category such as &ldquo;coffee shop&rdquo; and a city
-                    such as &ldquo;Bandung&rdquo;. Results without a real
-                    website appear here and on the map.
+                    Run a category and location search above. Only the results
+                    from your current search appear here and on the map.
+                    Previously saved leads are on the Saved Local Leads page.
                   </p>
                 </div>
               </div>
@@ -975,11 +966,12 @@ export default function LocalLeadsExplorer({
                 </span>
                 <div>
                   <h3 className="font-display text-lg font-medium tracking-[-0.02em] text-ink">
-                    No saved leads match this filter
+                    No search results match this filter
                   </h3>
                   <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed text-body">
                     Try a different keyword or clear the filters to see all{" "}
-                    {leads.length} saved {leads.length === 1 ? "lead" : "leads"}.
+                    {leads.length} current{" "}
+                    {leads.length === 1 ? "result" : "results"}.
                   </p>
                   <button
                     type="button"
@@ -992,234 +984,232 @@ export default function LocalLeadsExplorer({
               </div>
             ) : (
               <>
-                <ul className="mt-4 space-y-3">
-                  {pagedLeads.map((lead) => {
-                    const selected = lead.id === selectedId;
-                    const isMatched = matchedSet.has(lead.placeId);
-                    const hasCoordinates =
-                      lead.latitude !== null && lead.longitude !== null;
-                    const closed =
-                      lead.businessStatus !== null &&
-                      lead.businessStatus !== "OPERATIONAL";
-                    const phoneHref = lead.phone
-                      ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-                      : null;
-                    return (
-                      <li key={lead.id}>
-                        <article
-                          className={`rounded-card border p-4 transition-colors ${
-                            selected
-                              ? "border-accent-line bg-accent-soft/50 shadow-card"
-                              : "border-line bg-surface"
-                          }`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <span
-                              aria-hidden="true"
-                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                                STATUS_AVATAR_CLASSES[lead.websiteStatus]
-                              }`}
-                            >
-                              {leadInitials(lead.name)}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-start justify-between gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedId(lead.id)}
-                                  aria-pressed={selected}
-                                  aria-label={`Show ${lead.name} on the map`}
-                                  className="min-w-0 flex-1 text-left"
+                <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
+                  <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+                    <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
+                      <tr>
+                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                          Business
+                        </th>
+                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                          Website
+                        </th>
+                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                          Phone
+                        </th>
+                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                          Location
+                        </th>
+                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                          Status
+                        </th>
+                        <th scope="col" className="px-3 py-2.5 font-semibold">
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {pagedLeads.map((lead) => {
+                        const selected = lead.id === selectedId;
+                        const hasCoordinates =
+                          lead.latitude !== null && lead.longitude !== null;
+                        const closed =
+                          lead.businessStatus !== null &&
+                          lead.businessStatus !== "OPERATIONAL";
+                        const phoneHref = lead.phone
+                          ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+                          : null;
+                        return (
+                          <tr
+                            key={lead.id}
+                            className={
+                              selected ? "bg-accent-soft/50" : "bg-surface"
+                            }
+                          >
+                            <td className="px-3 py-3 align-top">
+                              <div className="flex items-start gap-2.5">
+                                <span
+                                  aria-hidden="true"
+                                  className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                                    STATUS_AVATAR_CLASSES[lead.websiteStatus]
+                                  }`}
                                 >
-                                  <h3 className="font-display text-base font-medium leading-snug tracking-[-0.015em] text-ink hover:text-accent">
+                                  {leadInitials(lead.name)}
+                                </span>
+                                <div className="min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedId(lead.id)}
+                                    aria-pressed={selected}
+                                    aria-label={`Show ${lead.name} on the map`}
+                                    className="text-left font-medium leading-snug text-ink hover:text-accent"
+                                  >
                                     {lead.name}
-                                  </h3>
-                                  <span className="mt-0.5 block text-xs text-muted">
+                                  </button>
+                                  <p className="mt-0.5 text-xs text-muted">
                                     {lead.category ??
                                       "Uncategorized local business"}
-                                  </span>
-                                </button>
-                                <WebsiteStatusBadge
-                                  status={lead.websiteStatus}
-                                />
+                                  </p>
+                                  <p className="mt-1 text-xs text-muted">
+                                    <span aria-hidden="true" className="text-warning">
+                                      ★
+                                    </span>{" "}
+                                    {lead.rating !== null
+                                      ? lead.rating.toFixed(1)
+                                      : "No rating"}
+                                    {lead.reviewCount !== null
+                                      ? ` (${lead.reviewCount})`
+                                      : ""}
+                                  </p>
+                                </div>
                               </div>
-                              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                                <span className="inline-flex items-center gap-1 font-medium text-ink">
-                                  <span
-                                    aria-hidden="true"
-                                    className="text-warning"
-                                  >
-                                    ★
-                                  </span>
-                                  {lead.rating !== null
-                                    ? `${lead.rating.toFixed(1)} / 5`
-                                    : "No rating yet"}
-                                  {lead.reviewCount !== null ? (
-                                    <span className="font-normal text-muted">
-                                      ({lead.reviewCount}{" "}
-                                      {lead.reviewCount === 1
-                                        ? "review"
-                                        : "reviews"}
-                                      )
-                                    </span>
-                                  ) : null}
+                            </td>
+                            <td className="px-3 py-3 align-top">
+                              <WebsiteStatusBadge status={lead.websiteStatus} />
+                              {lead.websiteUrl ? (
+                                <a
+                                  href={lead.websiteUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="mt-1 block max-w-[180px] break-all text-xs text-accent underline-offset-2 hover:underline"
+                                >
+                                  {websiteHost(lead.websiteUrl)}
+                                </a>
+                              ) : (
+                                <p className="mt-1 text-xs text-muted">
+                                  None listed
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 align-top">
+                              {lead.phone && phoneHref ? (
+                                <a
+                                  href={phoneHref}
+                                  className="text-xs text-accent underline-offset-2 hover:underline"
+                                >
+                                  {lead.phone}
+                                </a>
+                              ) : (
+                                <span className="text-xs text-muted">
+                                  No public phone
                                 </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`${badgeBase} ${
-                                lead.contacted
-                                  ? "border-[#bfe3d2] bg-positive-soft text-positive"
-                                  : "border-line bg-paper text-muted"
-                              }`}
-                            >
-                              {lead.contacted ? (
-                                <IconCheck className="h-3.5 w-3.5" />
-                              ) : null}
-                              {lead.contacted ? "Contacted" : "Not contacted"}
-                            </span>
-                            <ConfidenceBadge confidence={lead.confidence} />
-                            {isMatched ? (
-                              <span
-                                className={`${badgeBase} border-accent-line bg-surface text-accent-dark`}
-                              >
-                                Matched search
-                              </span>
-                            ) : null}
-                            {closed ? (
-                              <span
-                                className={`${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`}
-                              >
-                                {businessStatusLabel(lead.businessStatus ?? "")}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          {lead.address ? (
-                            <p className="mt-2.5 text-sm leading-relaxed text-body">
-                              {lead.address}
-                            </p>
-                          ) : null}
-
-                          <dl className="mt-3 grid gap-x-4 gap-y-2 rounded-control border border-line bg-paper/50 px-3 py-2.5 text-xs sm:grid-cols-2">
-                            <div className="flex min-w-0 gap-2">
-                              <dt className="shrink-0 font-medium text-muted">
-                                Phone
-                              </dt>
-                              <dd className="min-w-0 break-all text-body">
-                                {lead.phone && phoneHref ? (
-                                  <a
-                                    href={phoneHref}
-                                    className="text-accent underline-offset-2 hover:underline"
-                                  >
-                                    {lead.phone}
-                                  </a>
-                                ) : (
-                                  "No public phone"
-                                )}
-                              </dd>
-                            </div>
-                            <div className="flex min-w-0 gap-2">
-                              <dt className="shrink-0 font-medium text-muted">
-                                Website
-                              </dt>
-                              <dd className="min-w-0 break-all text-body">
-                                {lead.websiteUrl ? (
-                                  <a
-                                    href={lead.websiteUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-accent underline-offset-2 hover:underline"
-                                  >
-                                    {websiteHost(lead.websiteUrl)}
-                                  </a>
-                                ) : (
-                                  "None listed"
-                                )}
-                              </dd>
-                            </div>
-                          </dl>
-
-                          <p className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[0.6875rem] text-muted">
-                            <span>
-                              Business status:{" "}
-                              <span className="text-body">
+                              )}
+                            </td>
+                            <td className="max-w-[240px] px-3 py-3 align-top">
+                              {lead.address ? (
+                                <p className="text-xs leading-relaxed text-body">
+                                  {lead.address}
+                                </p>
+                              ) : (
+                                <p className="text-xs text-muted">
+                                  No address
+                                </p>
+                              )}
+                              <p className="mt-1 text-[0.6875rem] text-muted">
+                                <span className="font-mono">
+                                  {hasCoordinates
+                                    ? `${lead.latitude?.toFixed(5)}, ${lead.longitude?.toFixed(5)}`
+                                    : "No coordinates"}
+                                </span>
+                                {" · "}
                                 {lead.businessStatus
                                   ? businessStatusLabel(lead.businessStatus)
-                                  : "Unknown"}
-                              </span>
-                            </span>
-                            <span>
-                              Source:{" "}
-                              <span className="text-body">
+                                  : "Unknown status"}
+                              </p>
+                            </td>
+                            <td className="px-3 py-3 align-top">
+                              <div className="flex flex-wrap gap-1.5">
+                                <span
+                                  className={`${badgeBase} ${
+                                    lead.contacted
+                                      ? "border-[#bfe3d2] bg-positive-soft text-positive"
+                                      : "border-line bg-paper text-muted"
+                                  }`}
+                                >
+                                  {lead.contacted ? (
+                                    <IconCheck className="h-3.5 w-3.5" />
+                                  ) : null}
+                                  {lead.contacted
+                                    ? "Contacted"
+                                    : "Not contacted"}
+                                </span>
+                                <ConfidenceBadge confidence={lead.confidence} />
+                                {closed ? (
+                                  <span
+                                    className={`${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`}
+                                  >
+                                    {businessStatusLabel(
+                                      lead.businessStatus ?? "",
+                                    )}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="mt-1.5 text-[0.6875rem] text-muted">
+                                Source:{" "}
                                 {LOCAL_LEAD_SOURCE_LABELS[lead.source]}
-                              </span>
-                            </span>
-                            <span className="font-mono">
-                              {hasCoordinates
-                                ? `${lead.latitude?.toFixed(5)}, ${lead.longitude?.toFixed(5)}`
-                                : "No coordinates"}
-                            </span>
-                          </p>
-
-                          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                            {lead.googleMapsUrl ? (
-                              <a
-                                href={lead.googleMapsUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={buttonSmall}
-                              >
-                                Google Maps
-                                <IconExternal className="h-3.5 w-3.5" />
-                              </a>
-                            ) : null}
-                            {phoneHref ? (
-                              <a href={phoneHref} className={buttonSmall}>
-                                Call
-                              </a>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => void onToggleContacted(lead)}
-                              disabled={
-                                contactPendingId === lead.id ||
-                                deletingId === lead.id
-                              }
-                              aria-pressed={lead.contacted}
-                              className={`${buttonSmall} ${
-                                lead.contacted
-                                  ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
-                                  : ""
-                              }`}
-                            >
-                              <IconCheck className="h-3.5 w-3.5" />
-                              {contactPendingId === lead.id
-                                ? "Saving..."
-                                : lead.contacted
-                                  ? "Mark not contacted"
-                                  : "Mark contacted"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void onDelete(lead)}
-                              disabled={deletingId === lead.id}
-                              className={`${buttonSmall} text-danger hover:border-danger hover:bg-danger-soft sm:ml-auto`}
-                            >
-                              <IconTrash className="h-3.5 w-3.5" />
-                              {deletingId === lead.id
-                                ? "Removing..."
-                                : "Remove"}
-                            </button>
-                          </div>
-                        </article>
-                      </li>
-                    );
-                  })}
-                </ul>
+                              </p>
+                            </td>
+                            <td className="px-3 py-3 align-top">
+                              <div className="flex flex-wrap gap-1.5">
+                                {lead.googleMapsUrl ? (
+                                  <a
+                                    href={lead.googleMapsUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`${buttonSmall} h-8 px-2.5 text-xs`}
+                                  >
+                                    Maps
+                                    <IconExternal className="h-3 w-3" />
+                                  </a>
+                                ) : null}
+                                {phoneHref ? (
+                                  <a
+                                    href={phoneHref}
+                                    className={`${buttonSmall} h-8 px-2.5 text-xs`}
+                                  >
+                                    Call
+                                  </a>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => void onToggleContacted(lead)}
+                                  disabled={
+                                    contactPendingId === lead.id ||
+                                    deletingId === lead.id
+                                  }
+                                  aria-pressed={lead.contacted}
+                                  className={`${buttonSmall} h-8 px-2.5 text-xs ${
+                                    lead.contacted
+                                      ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
+                                      : ""
+                                  }`}
+                                >
+                                  <IconCheck className="h-3 w-3" />
+                                  {contactPendingId === lead.id
+                                    ? "Saving..."
+                                    : lead.contacted
+                                      ? "Not contacted"
+                                      : "Contacted"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void onDelete(lead)}
+                                  disabled={deletingId === lead.id}
+                                  className={`${buttonSmall} h-8 px-2.5 text-xs text-danger hover:border-danger hover:bg-danger-soft`}
+                                >
+                                  <IconTrash className="h-3 w-3" />
+                                  {deletingId === lead.id
+                                    ? "Removing..."
+                                    : "Remove"}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
                 <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-xs text-muted">
@@ -1236,15 +1226,15 @@ export default function LocalLeadsExplorer({
                       {filteredLeads.length}
                     </span>{" "}
                     {hasListFilters
-                      ? `matching (${leads.length} total)`
+                      ? `matching (${leads.length} current results)`
                       : filteredLeads.length === 1
-                        ? "saved lead"
-                        : "saved leads"}
+                        ? "current result"
+                        : "current results"}
                   </p>
                   {totalPages > 1 ? (
                     <nav
                       className="flex flex-wrap items-center gap-1.5"
-                      aria-label="Saved local leads pagination"
+                      aria-label="Local search results pagination"
                     >
                       <button
                         type="button"

@@ -661,17 +661,33 @@ export default function SearchResultsSection({
           </div>
         </div>
       ) : (
-        <ul className="mt-4 space-y-4">
-          {visibleItems.map((item) => (
-            <li key={`${history.id}-${item.post.id}`}>
-              <SearchResultCard
-                item={item}
-                analyze={analyze}
-                aiAnalysisCap={aiAnalysisCap}
-              />
-            </li>
-          ))}
-        </ul>
+        <div className="mt-4 overflow-x-auto rounded-card border border-line bg-surface">
+          <table className="w-full min-w-[1040px] border-collapse text-left text-sm">
+            <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
+              <tr>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Post
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  AI analysis
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Lead
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {visibleItems.map((item) => (
+                <SearchResultCard
+                  key={`${history.id}-${item.post.id}`}
+                  item={item}
+                  analyze={analyze}
+                  aiAnalysisCap={aiAnalysisCap}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       {nextCursor && history.dataSource !== "manual" ? (
