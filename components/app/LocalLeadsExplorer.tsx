@@ -232,7 +232,7 @@ function buildResultsUrl(
   if (filters.contact) params.set("contact", filters.contact);
   const query = filters.q.trim();
   if (query) params.set("q", query);
-  return `/api/local-leads/results?${params.toString()}`;
+  return `/api/local-leads?${params.toString()}`;
 }
 
 export default function LocalLeadsExplorer({

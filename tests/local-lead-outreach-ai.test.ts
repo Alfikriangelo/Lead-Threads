@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { generateLocalLeadOutreach, type LocalLeadOutreachLead } from "@/lib/ai";
 import { resetGroqKeyHealth } from "@/lib/ai/key-health";
-import { LOCAL_LEAD_DEMO_URL } from "@/lib/local-lead-outreach";
+import {
+  LOCAL_LEAD_COFFEE_DEMO_URL,
+  LOCAL_LEAD_DEMO_URL,
+  LOCAL_LEAD_MAKEUP_DEMO_URL,
+} from "@/lib/local-lead-outreach";
 import { PORTFOLIO_URL } from "@/lib/site";
 
 const originalGroqKey = process.env.GROQ_API_KEY;
@@ -57,7 +61,7 @@ describe("local lead AI outreach message", () => {
                     "Halo kak, selamat siang! 😊\n\n" +
                     "Perkenalkan, saya Fikri. Saya mendapatkan kontak Indri MakeUp Artist di Jakarta Selatan dari Google Maps. Saya lihat bisnis kakak bergerak di bidang makeup artist dengan rating 4.9 dari 50 ulasan.\n\n" +
                     "Saya menyediakan jasa pembuatan website dan sistem custom. Untuk makeup artist, website bisa menampilkan portfolio, paket layanan, dan booking online, serta halaman admin untuk mengelola jadwal dan pelanggan.\n\n" +
-                    `Demo: ${LOCAL_LEAD_DEMO_URL}\nPortfolio: ${PORTFOLIO_URL}\n\n` +
+                    `Demo: ${LOCAL_LEAD_MAKEUP_DEMO_URL}\nPortfolio: ${PORTFOLIO_URL}\n\n` +
                     "Kalau kakak tertarik, saya bisa kirim video demo dan kita diskusikan lebih lanjut. Terima kasih kak! 🙏",
                 }),
               },
@@ -84,7 +88,9 @@ describe("local lead AI outreach message", () => {
     assert.match(userPrompt, /"reviewCount": 50/);
     assert.match(userPrompt, /"address": "Jl\. Contoh No\. 1/);
     assert.match(userPrompt, /Current WIB time-of-day greeting: selamat siang/);
-    assert.ok(result.message.includes(LOCAL_LEAD_DEMO_URL));
+    assert.match(userPrompt, new RegExp(`Demo URL: ${LOCAL_LEAD_MAKEUP_DEMO_URL}`));
+    assert.match(userPrompt, new RegExp(`Portfolio URL: ${PORTFOLIO_URL}`));
+    assert.ok(result.message.includes(LOCAL_LEAD_MAKEUP_DEMO_URL));
     assert.ok(result.message.includes(PORTFOLIO_URL));
     assert.match(result.message, /Indri MakeUp Artist/);
   });
@@ -116,7 +122,7 @@ describe("local lead AI outreach message", () => {
     assert.equal(result.modelProvider, "template");
     assert.match(result.message, /^Halo kak, selamat siang! 😊/);
     assert.match(result.message, /Fikri/);
-    assert.ok(result.message.includes(LOCAL_LEAD_DEMO_URL));
+    assert.ok(result.message.includes(LOCAL_LEAD_MAKEUP_DEMO_URL));
     assert.ok(result.message.includes(PORTFOLIO_URL));
   });
 
@@ -145,5 +151,52 @@ describe("local lead AI outreach message", () => {
     assert.ok(calls >= 1);
     assert.equal(result.source, "template");
     assert.match(result.message, /Indri MakeUp Artist/);
+  });
+
+  it("sends the coffee-shop demo URL and replaces a stale default link", async () => {
+    let userPrompt = "";
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      userPrompt = body.messages[1].content;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  message:
+                    "Halo kak, selamat siang! 😊\n\n" +
+                    "Perkenalkan, saya Fikri. Saya mendapatkan kontak Kopi Braga di Bandung dari Google Maps.\n\n" +
+                    "Saya menyediakan jasa pembuatan website untuk coffee shop, mulai dari menu, galeri suasana, hingga sistem pemesanan dan admin.\n\n" +
+                    `Demo: ${LOCAL_LEAD_DEMO_URL}\nPortfolio: ${PORTFOLIO_URL}\n\n` +
+                    "Kalau kakak tertarik, saya bisa kirim video demo dan kita diskusikan lebih lanjut. Terima kasih kak! 🙏",
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const result = await generateLocalLeadOutreach(
+      {
+        ...makeupLead,
+        name: "Kopi Braga",
+        category: "Coffee shop",
+      },
+      {
+        now: new Date("2026-12-31T05:00:00Z"),
+        groqDeps: { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+      },
+    );
+
+    assert.match(userPrompt, new RegExp(`Demo URL: ${LOCAL_LEAD_COFFEE_DEMO_URL}`));
+    assert.equal(result.source, "ai");
+    assert.ok(result.message.includes(LOCAL_LEAD_COFFEE_DEMO_URL));
+    assert.ok(!result.message.includes(LOCAL_LEAD_DEMO_URL));
+    assert.ok(result.message.includes(PORTFOLIO_URL));
   });
 });

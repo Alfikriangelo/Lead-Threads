@@ -3,6 +3,7 @@ import type { LearnedPreferences, LocalBusinessLeadRecord } from "@/lib/domain";
 import { getGroqConfig, isAiHeuristicFallbackEnabled } from "@/lib/env";
 import {
   buildLocalLeadOutreachMessage,
+  getLocalLeadDemoUrl,
   getLocalLeadGreeting,
   isUsableGeneratedLocalLeadOutreachMessage,
   normalizeGeneratedLocalLeadOutreachMessage,
@@ -69,6 +70,7 @@ export async function generateLocalLeadOutreach(
   source: "ai" | "template";
 }> {
   const now = options.now ?? new Date();
+  const demoUrl = getLocalLeadDemoUrl(lead);
   const templateMessage = () => buildLocalLeadOutreachMessage(lead, { now });
   const provider = getAiProviderInfo();
   if (provider.kind === "heuristic" || options.forceTemplate) {
@@ -83,7 +85,7 @@ export async function generateLocalLeadOutreach(
   let usedModel = config.model;
   try {
     const raw = await generateLocalOutreachMessageWithGroq(
-      { lead, greeting: getLocalLeadGreeting(now) },
+      { lead, greeting: getLocalLeadGreeting(now), demoUrl },
       config.apiKeys,
       config.model,
       {
@@ -98,8 +100,8 @@ export async function generateLocalLeadOutreach(
         },
       },
     );
-    const message = normalizeGeneratedLocalLeadOutreachMessage(raw);
-    if (!isUsableGeneratedLocalLeadOutreachMessage(message)) {
+    const message = normalizeGeneratedLocalLeadOutreachMessage(raw, demoUrl);
+    if (!isUsableGeneratedLocalLeadOutreachMessage(message, demoUrl)) {
       throw new AiError(
         "invalid_response",
         "The AI returned an unusable WhatsApp message. Please try again.",

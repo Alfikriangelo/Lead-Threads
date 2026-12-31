@@ -7,10 +7,11 @@ import type { LocalBusinessLeadRecord } from "@/lib/domain";
 import { PORTFOLIO_URL } from "@/lib/site";
 
 export const LOCAL_LEAD_DEMO_URL = "https://larasari.vercel.app/";
+export const LOCAL_LEAD_MAKEUP_DEMO_URL =
+  "https://larasari-makeup.vercel.app/";
+export const LOCAL_LEAD_COFFEE_DEMO_URL = "https://seduhcoffee.vercel.app/";
 export const LOCAL_LEAD_OUTREACH_MAX_CHARS = 1800;
 
-const DEMO_LINK_PATTERN =
-  /https?:\/\/(?:www\.)?larasari\.vercel\.app\/?/gi;
 const PORTFOLIO_LINK_PATTERN =
   /https?:\/\/(?:www\.)?alfikriportfolio\.vercel\.app\/?/gi;
 const ANY_URL_PATTERN = /https?:\/\/[^\s<>()"']+/gi;
@@ -61,7 +62,17 @@ const INDONESIAN_PROVINCES = new Set([
 type OutreachProfile = {
   website: string;
   admin: string;
+  demoUrl: string;
 };
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function urlPatternFor(url: string): RegExp {
+  const host = new URL(url).hostname.replace(/^www\./, "");
+  return new RegExp(`https?:\\/\\/(?:www\\.)?${escapeRegExp(host)}\\/?`, "gi");
+}
 
 function resolveOutreachProfile(
   lead: Pick<LocalBusinessLeadRecord, "name" | "category">,
@@ -78,6 +89,7 @@ function resolveOutreachProfile(
         "menampilkan portfolio hasil makeup, galeri klien, pilihan paket dan layanan, serta memudahkan calon pelanggan melakukan booking secara online",
       admin:
         "mengelola jadwal booking, data pelanggan, layanan, dan pembayaran",
+      demoUrl: LOCAL_LEAD_MAKEUP_DEMO_URL,
     };
   }
 
@@ -91,6 +103,7 @@ function resolveOutreachProfile(
         "menampilkan menu, galeri suasana, lokasi, dan memudahkan pelanggan memesan atau reservasi secara online",
       admin:
         "mengelola menu, pesanan, jadwal reservasi, stok bahan, dan laporan penjualan",
+      demoUrl: LOCAL_LEAD_COFFEE_DEMO_URL,
     };
   }
 
@@ -104,6 +117,7 @@ function resolveOutreachProfile(
         "menampilkan profil tenaga medis, daftar layanan, jadwal praktik, dan memudahkan pasien membuat janji temu secara online",
       admin:
         "mengelola jadwal praktik, data pasien, rekam kunjungan, dan pengingat jadwal",
+      demoUrl: LOCAL_LEAD_DEMO_URL,
     };
   }
 
@@ -117,6 +131,7 @@ function resolveOutreachProfile(
         "menampilkan daftar properti atau portfolio proyek, galeri foto, spesifikasi, dan formulir konsultasi calon pelanggan",
       admin:
         "mengelola listing properti, data calon pembeli, jadwal survei, dan status penawaran",
+      demoUrl: LOCAL_LEAD_DEMO_URL,
     };
   }
 
@@ -130,6 +145,7 @@ function resolveOutreachProfile(
         "menampilkan layanan, paket perawatan, galeri hasil pengerjaan, dan formulir booking servis online",
       admin:
         "mengelola jadwal servis, data kendaraan pelanggan, riwayat pengerjaan, dan pembayaran",
+      demoUrl: LOCAL_LEAD_DEMO_URL,
     };
   }
 
@@ -143,6 +159,7 @@ function resolveOutreachProfile(
         "menampilkan katalog produk, foto produk, harga, dan memudahkan pelanggan melakukan pemesanan secara online",
       admin:
         "mengelola produk, stok, pesanan, data pelanggan, dan laporan penjualan",
+      demoUrl: LOCAL_LEAD_DEMO_URL,
     };
   }
 
@@ -156,6 +173,7 @@ function resolveOutreachProfile(
         "menampilkan profil lembaga, daftar program, jadwal kelas, galeri kegiatan, dan formulir pendaftaran online",
       admin:
         "mengelola data siswa, jadwal kelas, pembayaran, dan pengumuman",
+      demoUrl: LOCAL_LEAD_DEMO_URL,
     };
   }
 
@@ -169,6 +187,7 @@ function resolveOutreachProfile(
         "menampilkan paket wisata atau kamar, galeri foto, harga, dan memudahkan tamu melakukan reservasi online",
       admin:
         "mengelola ketersediaan kamar atau paket, data tamu, jadwal, dan pembayaran",
+      demoUrl: LOCAL_LEAD_DEMO_URL,
     };
   }
 
@@ -177,7 +196,15 @@ function resolveOutreachProfile(
       "menampilkan profil bisnis, daftar layanan atau produk, galeri, testimoni pelanggan, serta memudahkan calon pelanggan menghubungi kakak secara online",
     admin:
       "mengelola data pelanggan, layanan atau produk, jadwal, dan pembayaran",
+    demoUrl: LOCAL_LEAD_DEMO_URL,
   };
+}
+
+/** Picks the most relevant existing demo website for this business type. */
+export function getLocalLeadDemoUrl(
+  lead: Pick<LocalBusinessLeadRecord, "name" | "category">,
+): string {
+  return resolveOutreachProfile(lead).demoUrl;
 }
 
 export function extractLocalLeadCity(address: string | null): string | null {
@@ -282,7 +309,7 @@ export function buildLocalLeadOutreachMessage(
     `Selain itu, saya juga bisa mengembangkan halaman admin untuk ${profile.admin}. Saya juga terbuka untuk mengembangkan sistem atau fitur lainnya sesuai kebutuhan operasional bisnis kakak.`,
     "",
     "Sebagai gambaran, berikut demo website yang pernah saya buat:",
-    LOCAL_LEAD_DEMO_URL,
+    profile.demoUrl,
     "",
     "Portfolio:",
     PORTFOLIO_URL,
@@ -323,13 +350,14 @@ function keepFirstLinkOnce(message: string, link: string): string {
  */
 export function normalizeGeneratedLocalLeadOutreachMessage(
   raw: string,
+  demoUrl: string = LOCAL_LEAD_DEMO_URL,
 ): string {
   let message = raw
     .replace(/\r\n?/g, "\n")
-    .replace(DEMO_LINK_PATTERN, LOCAL_LEAD_DEMO_URL)
+    .replace(urlPatternFor(demoUrl), demoUrl)
     .replace(PORTFOLIO_LINK_PATTERN, PORTFOLIO_URL)
     .replace(ANY_URL_PATTERN, (url) =>
-      url === LOCAL_LEAD_DEMO_URL || url === PORTFOLIO_URL ? url : "",
+      url === demoUrl || url === PORTFOLIO_URL ? url : "",
     )
     .split("\n")
     .map((line) => line.replace(/[ \t]+/g, " ").trimEnd())
@@ -337,12 +365,12 @@ export function normalizeGeneratedLocalLeadOutreachMessage(
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  message = keepFirstLinkOnce(message, LOCAL_LEAD_DEMO_URL);
+  message = keepFirstLinkOnce(message, demoUrl);
   message = keepFirstLinkOnce(message, PORTFOLIO_URL);
 
   const missing: string[] = [];
-  if (!message.includes(LOCAL_LEAD_DEMO_URL)) {
-    missing.push(`Demo website:\n${LOCAL_LEAD_DEMO_URL}`);
+  if (!message.includes(demoUrl)) {
+    missing.push(`Demo website:\n${demoUrl}`);
   }
   if (!message.includes(PORTFOLIO_URL)) {
     missing.push(`Portfolio:\n${PORTFOLIO_URL}`);
@@ -356,6 +384,7 @@ export function normalizeGeneratedLocalLeadOutreachMessage(
 /** Rejects unusable model output so the caller can use the template fallback. */
 export function isUsableGeneratedLocalLeadOutreachMessage(
   message: string,
+  demoUrl: string = LOCAL_LEAD_DEMO_URL,
 ): boolean {
   const textWithoutLinks = message.replace(ANY_URL_PATTERN, " ").toLowerCase();
   return (
@@ -363,7 +392,7 @@ export function isUsableGeneratedLocalLeadOutreachMessage(
     message.length <= LOCAL_LEAD_OUTREACH_MAX_CHARS + 400 &&
     /\bfikri\b/.test(textWithoutLinks) &&
     textWithoutLinks.includes("google maps") &&
-    message.includes(LOCAL_LEAD_DEMO_URL) &&
+    message.includes(demoUrl) &&
     message.includes(PORTFOLIO_URL)
   );
 }

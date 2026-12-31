@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { LocalBusinessLeadRecord } from "@/lib/domain";
 import {
+  LOCAL_LEAD_COFFEE_DEMO_URL,
   LOCAL_LEAD_DEMO_URL,
+  LOCAL_LEAD_MAKEUP_DEMO_URL,
   buildLocalLeadOutreachMessage,
   buildLocalLeadWhatsAppUrl,
   buildWhatsAppUrl,
+  getLocalLeadDemoUrl,
   getLocalLeadGreeting,
   isUsableGeneratedLocalLeadOutreachMessage,
   normalizeGeneratedLocalLeadOutreachMessage,
@@ -103,7 +106,8 @@ describe("local lead WhatsApp outreach helpers", () => {
     );
     assert.match(message, /portfolio hasil makeup/);
     assert.match(message, /jadwal booking, data pelanggan, layanan, dan pembayaran/);
-    assert.ok(message.includes(LOCAL_LEAD_DEMO_URL));
+    assert.ok(message.includes(LOCAL_LEAD_MAKEUP_DEMO_URL));
+    assert.ok(!message.includes(LOCAL_LEAD_DEMO_URL));
     assert.ok(message.includes(PORTFOLIO_URL));
 
     const url = buildLocalLeadWhatsAppUrl(lead(), {
@@ -139,6 +143,16 @@ describe("local lead WhatsApp outreach helpers", () => {
     assert.equal(normalized.split(PORTFOLIO_URL).length - 1, 1);
     assert.ok(!normalized.includes("example.com"));
     assert.ok(!normalized.includes("http://larasari.vercel.app\n"));
+  });
+
+  it("replaces a wrong demo link with the category-specific demo", () => {
+    const normalized = normalizeGeneratedLocalLeadOutreachMessage(
+      `Halo kak! Saya Fikri, dapat kontak dari Google Maps.\n\nDemo: ${LOCAL_LEAD_DEMO_URL}\nPortfolio: ${PORTFOLIO_URL}`,
+      LOCAL_LEAD_COFFEE_DEMO_URL,
+    );
+    assert.equal(normalized.split(LOCAL_LEAD_COFFEE_DEMO_URL).length - 1, 1);
+    assert.ok(normalized.includes(PORTFOLIO_URL));
+    assert.ok(!normalized.includes(LOCAL_LEAD_DEMO_URL));
   });
 
   it("appends both links when the model omitted them", () => {
@@ -182,5 +196,20 @@ describe("local lead WhatsApp outreach helpers", () => {
     assert.match(message, /pengembangan atau perbaikan website/);
     assert.match(message, /menu, galeri suasana/);
     assert.match(message, /jadwal reservasi/);
+    assert.ok(message.includes(LOCAL_LEAD_COFFEE_DEMO_URL));
+    assert.equal(
+      getLocalLeadDemoUrl({
+        name: "Kopi Braga",
+        category: "Coffee shop",
+      }),
+      LOCAL_LEAD_COFFEE_DEMO_URL,
+    );
+    assert.equal(
+      getLocalLeadDemoUrl({
+        name: "Indri MakeUp Artist",
+        category: "Makeup artist",
+      }),
+      LOCAL_LEAD_MAKEUP_DEMO_URL,
+    );
   });
 });

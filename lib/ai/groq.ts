@@ -932,9 +932,9 @@ Rules:
   - websiteStatus "HAS_WEBSITE": acknowledge the existing website (you may mention its URL) and offer to improve/redesign it rather than pretending none exists.
   - websiteStatus "SOCIAL_ONLY": note that the business currently only has social media, and offer a proper website to complement it.
   - websiteStatus "NO_WEBSITE": you may mention that you did not see a website yet, then offer to build one.
-- Include these two links exactly once each, on their own lines, with these exact URLs:
-  Demo: https://larasari.vercel.app/
-  Portfolio: https://alfikriportfolio.vercel.app/
+- Include the two links provided in the user message exactly once each, on their own lines, with those exact URLs. The Demo URL is a sample website relevant to this business type; do not substitute any other demo URL:
+  Demo: <provided Demo URL>
+  Portfolio: <provided Portfolio URL>
 - Close by offering to send a demo video or discuss further, and thank them.
 - Keep the message under 1600 characters, around 4-6 short paragraphs. Use at most two emojis total (😊 and 🙏 are fine). No markdown bullets, no headings, no placeholders like [nama], no fabricated prior relationship or history.`;
 
@@ -942,12 +942,13 @@ export async function generateLocalOutreachMessageWithGroq(
   input: {
     lead: LocalOutreachPromptLead;
     greeting: string;
+    demoUrl: string;
   },
   apiKey: GroqApiKeyInput,
   model: string,
   deps: GroqDeps = {},
 ): Promise<string> {
-  const { lead, greeting } = input;
+  const { lead, greeting, demoUrl } = input;
   const businessData = {
     name: lead.name,
     category: lead.category,
@@ -960,6 +961,8 @@ export async function generateLocalOutreachMessageWithGroq(
   };
   const userPrompt = [
     `Current WIB time-of-day greeting: ${greeting}`,
+    `Demo URL: ${demoUrl}`,
+    `Portfolio URL: ${PORTFOLIO_URL}`,
     "Write the WhatsApp outreach message using only the accurate business data below.",
     "[BUSINESS_DATA_START]",
     JSON.stringify(businessData, null, 2),
