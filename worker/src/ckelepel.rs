@@ -1880,27 +1880,106 @@ fn query_stop_words() -> &'static [&'static str] {
         "pingin", "untuk", "dengan", "dan", "atau", "yang", "di", "ke", "dari", "ini", "itu",
         "para", "saya", "aku", "kami", "kita", "kamu", "anda", "professional", "profesional",
         "murah", "terbaik", "best", "custom", "simple", "simpel", "company", "bisnis", "business",
-        "usaha", "web", "online", "digital", "solution", "solutions", "solusi", "agency", "agensi",
+        "usaha", "online", "digital", "solution", "solutions", "solusi", "agency", "agensi",
     ]
 }
 
-pub(crate) fn tokenize_query_text(text: &str) -> Vec<String> {
-    let normalized = text.nfkc_lowercase();
-    let mut tokens = Vec::new();
+fn tokenize_query_raw_words(text: &str) -> Vec<String> {
+    let normalized = text.to_lowercase();
+    let mut words = Vec::new();
     let mut current = String::new();
     for ch in normalized.chars() {
         if ch.is_alphanumeric() {
             current.push(ch);
         } else if !current.is_empty() {
-            tokens.push(std::mem::take(&mut current));
+            words.push(std::mem::take(&mut current));
         }
     }
     if !current.is_empty() {
-        tokens.push(current);
+        words.push(current);
     }
-    tokens
+    words
+}
+
+fn query_token_alias(token: &str) -> Option<&'static str> {
+    match token {
+        "apps" | "application" | "applications" | "aplikasi" => Some("app"),
+        "site" | "sites" | "situs" | "web" | "webpage" | "webpages" => Some("website"),
+        "ecommerce" => Some("commerce"),
+        "developer" | "developers" | "pengembang" | "programmer" | "programmers"
+        | "pemrogram" | "dev" => Some("developer"),
+        "system" | "systems" | "sistem" => Some("system"),
+        "inventory" | "inventari" | "inventaris" | "inventori" | "stock" | "stocks"
+        | "stok" | "persediaan" => Some("inventory"),
+        "store" | "stores" | "toko" | "shop" | "shops" => Some("store"),
+        "desain" | "designs" => Some("design"),
+        "kafe" | "cafes" => Some("cafe"),
+        "restoran" => Some("restaurant"),
+        "kue" | "cake" | "cakes" => Some("bakery"),
+        "kasir" | "cashier" | "point" => Some("pos"),
+        _ => None,
+    }
+}
+
+/// Tokenizes query text with the same bilingual phrase/token aliases as
+/// `tokenizeQueryText` in `lib/connectors/query-terms.ts`.
+pub(crate) fn tokenize_query_text(text: &str) -> Vec<String> {
+    let raw_words = tokenize_query_raw_words(text);
+    let mut words: Vec<String> = Vec::new();
+    let mut index = 0usize;
+    while index < raw_words.len() {
+        if index + 2 < raw_words.len()
+            && raw_words[index] == "point"
+            && raw_words[index + 1] == "of"
+            && raw_words[index + 2] == "sale"
+        {
+            words.push("pos".to_string());
+            index += 3;
+            continue;
+        }
+        if index + 1 < raw_words.len() {
+            let first = raw_words[index].as_str();
+            let second = raw_words[index + 1].as_str();
+            if first == "web" && (second == "app" || second == "apps") {
+                words.push("website".to_string());
+                words.push("app".to_string());
+                index += 2;
+                continue;
+            }
+            if first == "web" && (second == "site" || second == "sites") {
+                words.push("website".to_string());
+                index += 2;
+                continue;
+            }
+            if first == "situs" && second == "web" {
+                words.push("website".to_string());
+                index += 2;
+                continue;
+            }
+            if (first == "online" && second == "store")
+                || (first == "toko" && second == "online")
+            {
+                words.push("commerce".to_string());
+                index += 2;
+                continue;
+            }
+        }
+        let word = raw_words[index].as_str();
+        if word == "webapp" || word == "webapps" {
+            words.push("website".to_string());
+            words.push("app".to_string());
+            index += 1;
+            continue;
+        }
+        words.push(word.to_string());
+        index += 1;
+    }
+    words
         .into_iter()
         .map(|raw| {
+            if let Some(direct) = query_token_alias(&raw) {
+                return direct.to_string();
+            }
             let stemmed = if raw.chars().count() > 3
                 && raw.ends_with('s')
                 && !raw.ends_with("ss")
@@ -1909,45 +1988,25 @@ pub(crate) fn tokenize_query_text(text: &str) -> Vec<String> {
             } else {
                 raw
             };
-            match stemmed.as_str() {
-                "apps" | "application" | "applications" | "webapp" | "webapps" | "aplikasi" => {
-                    "app".to_string()
-                }
-                "site" | "sites" | "situs" => "website".to_string(),
-                "ecommerce" => "commerce".to_string(),
-                _ => stemmed,
-            }
+            query_token_alias(&stemmed)
+                .map(str::to_string)
+                .unwrap_or(stemmed)
         })
         .collect()
 }
 
-trait NfkcLowercase {
-    fn nfkc_lowercase(&self) -> String;
-}
-
-impl NfkcLowercase for str {
-    fn nfkc_lowercase(&self) -> String {
-        self.to_lowercase()
-    }
-}
-
-pub(crate) fn collect_query_terms(keywords: &[String]) -> Vec<String> {
+fn keyword_terms(keyword: &str) -> Vec<String> {
     let stop_words = query_stop_words();
-    let mut all: Vec<String> = Vec::new();
-    let mut specific: Vec<String> = Vec::new();
-    for keyword in keywords {
-        for token in tokenize_query_text(keyword) {
-            if token.chars().count() < 2 {
-                continue;
-            }
-            if !all.contains(&token) {
-                all.push(token.clone());
-            }
-            if !stop_words.contains(&token.as_str()) && !specific.contains(&token) {
-                specific.push(token);
-            }
-        }
-    }
+    let mut seen = std::collections::HashSet::new();
+    let all: Vec<String> = tokenize_query_text(keyword)
+        .into_iter()
+        .filter(|token| token.chars().count() >= 2 && seen.insert(token.clone()))
+        .collect();
+    let specific: Vec<String> = all
+        .iter()
+        .filter(|token| !stop_words.contains(&token.as_str()))
+        .cloned()
+        .collect();
     if specific.is_empty() {
         all
     } else {
@@ -1955,12 +2014,43 @@ pub(crate) fn collect_query_terms(keywords: &[String]) -> Vec<String> {
     }
 }
 
-pub(crate) fn matches_query_terms(content: &str, terms: &[String]) -> bool {
-    if terms.is_empty() {
-        return true;
+/// Scores how strongly content matches keyword phrases, mirroring
+/// `scoreQueryRelevance` in `lib/connectors/query-terms.ts`.
+pub(crate) fn score_query_relevance(content: &str, keywords: &[String]) -> f64 {
+    if keywords.is_empty() {
+        return 0.0;
     }
-    let tokens: std::collections::HashSet<String> = tokenize_query_text(content).into_iter().collect();
-    terms.iter().any(|term| tokens.contains(term))
+    let tokens: std::collections::HashSet<String> =
+        tokenize_query_text(content).into_iter().collect();
+    let mut matched_queries = 0usize;
+    let mut best_coverage = 0.0f64;
+    for keyword in keywords {
+        let terms = keyword_terms(keyword);
+        if terms.is_empty() {
+            continue;
+        }
+        let matched = terms
+            .iter()
+            .filter(|term| tokens.contains(*term))
+            .count();
+        let required = if terms.len() <= 2 { terms.len() } else { 2 };
+        if matched >= required {
+            matched_queries += 1;
+            let coverage = matched as f64 / terms.len() as f64;
+            if coverage > best_coverage {
+                best_coverage = coverage;
+            }
+        }
+    }
+    if matched_queries == 0 {
+        0.0
+    } else {
+        matched_queries as f64 + best_coverage
+    }
+}
+
+pub(crate) fn matches_query_keywords(content: &str, keywords: &[String]) -> bool {
+    keywords.is_empty() || score_query_relevance(content, keywords) > 0.0
 }
 
 fn wib_date_string(ms: f64) -> String {
@@ -2169,14 +2259,12 @@ pub async fn ckelepel_search(
         }
     };
 
-    let query_terms = collect_query_terms(&cleaned_keywords);
-
     let mut diagnostics: Vec<ConnectorDiagnostic> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     // Single-pass crawl with strict=false ranks exact phrase matches first while
     // keeping broader matches from the same HTTP crawl, avoiding a duplicate
-    // 20-second sequential re-fetch of the exact same URLs. Local term
-    // validation (`matches_query_terms`) still filters the merged pool below.
+    // 20-second sequential re-fetch of the exact same URLs. Local per-phrase
+    // validation (`matches_query_keywords`) still filters the merged pool below.
     let raw = match invoke_search(false, cookie).await {
         Ok(raw) => raw,
         Err(error) if error.code == "token_expired" && cookie.is_some() => {
@@ -2211,7 +2299,7 @@ pub async fn ckelepel_search(
     let language_filtered: Vec<ConnectorPost> = date_filtered
         .into_iter()
         .filter(|post| post_language::matches_post_language(&post.content, language))
-        .filter(|post| matches_query_terms(&post.content, &query_terms))
+        .filter(|post| matches_query_keywords(&post.content, &cleaned_keywords))
         .collect();
     let total = language_filtered.len() as i64;
     let start = cursor_offset as usize;

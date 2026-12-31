@@ -1,8 +1,13 @@
 import "server-only";
-import type { SearchPlan, SearchPostLanguage } from "@/lib/domain";
+import type {
+  LearnedPreferences,
+  SearchPlan,
+  SearchPostLanguage,
+} from "@/lib/domain";
 import { getGroqConfig } from "@/lib/env";
 import { recordMetric } from "@/lib/observability";
 import {
+  applyLearnedPreferencesToPlan,
   balancePlanCriteriaLanguages,
   balancePlanLanguages,
   ensureInventoryBuyerQueries,
@@ -24,6 +29,8 @@ export type PlanSearchInput = {
   language?: SearchPostLanguage;
   /** Deterministic seed used by scheduled runs to rotate query choices. */
   rotationSeed?: number;
+  /** Learned Relevant / Not relevant signals used to personalize the plan. */
+  preferences?: LearnedPreferences | null;
 };
 
 /**
@@ -99,13 +106,18 @@ export async function planSearch(
       ),
       rulesPlan,
     );
+    const personalizedPlan = applyLearnedPreferencesToPlan(
+      balancedPlan,
+      input.preferences,
+      { maxQueries: input.maxQueries, language },
+    );
     const rotatedPlan =
       input.rotationSeed === undefined
-        ? balancedPlan
+        ? personalizedPlan
         : {
-            ...balancedPlan,
+            ...personalizedPlan,
             queries: rotateQueriesDeterministically(
-              balancedPlan.queries,
+              personalizedPlan.queries,
               input.rotationSeed,
             ),
           };

@@ -1,5 +1,6 @@
 import "server-only";
 import { ApiError } from "@/lib/api";
+import { normalizeLearnedPreferences } from "@/lib/learning";
 import type {
   AutomationAlertRecord,
   AutomationEventRecord,
@@ -489,7 +490,11 @@ export class EngineStore implements DataStore {
     const data = await engineData<{ profile: UserLearningProfile | null }>(
       "/api/learning-profile",
     );
-    return data.profile ?? null;
+    if (!data.profile) return null;
+    return {
+      ...data.profile,
+      preferences: normalizeLearnedPreferences(data.profile.preferences),
+    };
   }
 
   saveUserLearningProfile(): ReturnType<DataStore["saveUserLearningProfile"]> {

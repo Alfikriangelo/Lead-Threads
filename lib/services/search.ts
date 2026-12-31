@@ -48,6 +48,7 @@ import {
 import {
   calibrateAnalysisWithLearning,
   partitionSuppressedPosts,
+  scoreLearnedPreferenceText,
 } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
@@ -257,6 +258,7 @@ function applyAnalysisFilters(
 function scoreCandidatePost(
   post: ConnectorPost,
   parameters: SearchParameters,
+  preferences?: LearnedPreferences | null,
 ): number {
   const content = post.content.toLowerCase();
   const include = parameters.plan?.criteria.includeKeywords ?? [];
@@ -310,16 +312,20 @@ function scoreCandidatePost(
       ),
     );
   }
+  // Learned Relevant / Not relevant signals personalize ordering without
+  // overriding the buyer-intent and non-buyer guards above.
+  score += scoreLearnedPreferenceText(post.content, preferences);
   return score;
 }
 
 function rankPostsForAnalysis(
   posts: ConnectorPost[],
   parameters: SearchParameters,
+  preferences?: LearnedPreferences | null,
 ): number[] {
   const scored = posts.map((post, index) => ({
     index,
-    score: scoreCandidatePost(post, parameters),
+    score: scoreCandidatePost(post, parameters, preferences),
   }));
   scored.sort((a, b) => b.score - a.score || a.index - b.index);
   return scored.map((entry) => entry.index);
@@ -1352,6 +1358,12 @@ export async function runSearch(
   if (input.cursor) parameters.cursor = input.cursor;
   const summary = input.goal ?? input.keywords.join(", ");
   let effectiveKeywords = input.keywords;
+  // Load the learned profile before planning so new feedback affects the
+  // current search plan, candidate ranking, and analysis for this request.
+  const learningProfile = await store
+    .getUserLearningProfile(userId)
+    .catch(() => null);
+  const learningPreferences = learningProfile?.preferences ?? null;
 
   const recordHistory = (
     status: SearchStatus,
@@ -1511,6 +1523,7 @@ export async function runSearch(
         maxQueries,
         language: input.language,
         rotationSeed: options.rotationSeed,
+        preferences: learningPreferences,
       },
       options.deadlineAt === undefined
         ? {}
@@ -1811,9 +1824,8 @@ export async function runSearch(
     const skippedSeenCount = uniqueSourcePosts.length - freshSourcePosts.length;
     // Learned negative feedback: suppress new posts similar to examples the
     // user marked not relevant before they are stored or analyzed.
-    const learningProfile = await store.getUserLearningProfile(userId);
     const { allowed: allowedSourcePosts, suppressed: suppressedSourcePosts } =
-      partitionSuppressedPosts(freshSourcePosts, learningProfile?.preferences);
+      partitionSuppressedPosts(freshSourcePosts, learningPreferences);
     const skippedSuppressedCount = suppressedSourcePosts.length;
     const sourcePosts =
       parameters.plan && parameters.schedule === true
@@ -1822,7 +1834,7 @@ export async function runSearch(
             .map((post, index) => ({
               post,
               index,
-              score: scoreCandidatePost(post, parameters),
+              score: scoreCandidatePost(post, parameters, learningPreferences),
             }))
             .sort((a, b) => b.score - a.score || a.index - b.index)
             .slice(0, input.limit)
@@ -1911,7 +1923,7 @@ export async function runSearch(
     const retrievedFallback = new Date().toISOString();
     const analysisCap = getAiAnalysisCapPerSearch();
     const rankedForAnalysis = input.analyze
-      ? rankPostsForAnalysis(sourcePosts, parameters)
+      ? rankPostsForAnalysis(sourcePosts, parameters, learningPreferences)
       : [];
     const prioritizedForAnalysis = new Set(rankedForAnalysis.slice(0, analysisCap));
     const entries: SearchResultItem[] = [];

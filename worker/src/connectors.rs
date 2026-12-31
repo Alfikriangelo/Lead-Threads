@@ -915,11 +915,10 @@ pub async fn home_feed_search(
 
     let retrieved_at = crate::api::now_iso();
     let (mut posts, mut diagnostics) = normalize_home_feed_html(&response.body, &retrieved_at);
-    let terms = ckelepel::collect_query_terms(&cleaned);
     posts.retain(|post| {
         ckelepel::is_within_wib_date_range(post.published_at.as_deref(), date_from, date_to)
             && post_language::matches_post_language(&post.content, language)
-            && ckelepel::matches_query_terms(&post.content, &terms)
+            && ckelepel::matches_query_keywords(&post.content, &cleaned)
     });
     let (deduped, duplicates) = dedupe_posts(posts);
     if duplicates > 0 {

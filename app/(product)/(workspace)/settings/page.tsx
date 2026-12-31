@@ -40,6 +40,7 @@ import {
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
 import { formatDate } from "@/lib/format";
+import { normalizeLearnedPreferences } from "@/lib/learning-preferences";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { CONTACT_EMAIL, privacyMailto } from "@/lib/site";
 import { listDataSourcesForUser } from "@/lib/services/data-sources";
@@ -121,6 +122,9 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   );
   const provider = getAiProviderInfo();
   const searchLimits = getSearchLimits();
+  const learnedPreferences = learningProfile
+    ? normalizeLearnedPreferences(learningProfile.preferences)
+    : null;
 
   const scheduleSources: ScheduleSourceOption[] = dataSources
     .filter(
@@ -458,6 +462,78 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                 </dd>
               </div>
             </dl>
+            <p className="mt-3 text-xs leading-relaxed text-body">
+              Feedback retrains automatically on every Relevant / Not relevant
+              label and in the 20-minute background sweep. Learned signals
+              personalize the next search plan, candidate ranking, analysis
+              calibration, and auto-lead filtering.
+            </p>
+            {learningProfile && learnedPreferences ? (
+              <div className="mt-4 space-y-3 text-xs">
+                {learnedPreferences.relevanceCauses.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-ink">
+                      Signals from relevant feedback
+                    </p>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-body">
+                      {learnedPreferences.relevanceCauses
+                        .slice(0, 4)
+                        .map((cause) => (
+                          <li key={cause}>{cause}</li>
+                        ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {learnedPreferences.preferredTopics.length > 0 ||
+                learnedPreferences.preferredKeywords.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-ink">Learned preferences</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {Array.from(
+                        new Set([
+                          ...learnedPreferences.preferredTopics,
+                          ...learnedPreferences.preferredKeywords,
+                        ]),
+                      )
+                        .slice(0, 12)
+                        .map((term) => (
+                          <span
+                            key={term}
+                            className={`${badgeBase} border-[#bfe3d2] bg-positive-soft text-positive`}
+                          >
+                            {term}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                ) : null}
+                {learnedPreferences.suppressedTopics.length > 0 ||
+                learnedPreferences.suppressedKeywords.length > 0 ? (
+                  <div>
+                    <p className="font-medium text-ink">
+                      Downranked from not-relevant feedback
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {Array.from(
+                        new Set([
+                          ...learnedPreferences.suppressedTopics,
+                          ...learnedPreferences.suppressedKeywords,
+                        ]),
+                      )
+                        .slice(0, 12)
+                        .map((term) => (
+                          <span
+                            key={term}
+                            className={`${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`}
+                          >
+                            {term}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="mt-4">
               <RetrainLearningButton />
             </div>

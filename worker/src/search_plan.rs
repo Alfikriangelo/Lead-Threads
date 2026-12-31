@@ -1480,12 +1480,239 @@ fn select_candidate_queries(
     result
 }
 
+const LEARNED_PLAN_MAX_TERMS: usize = 10;
+
+fn normalize_learned_plan_term(value: &str, max_length: usize) -> String {
+    let mapped: String = value
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch.is_whitespace() || ch == '-' {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let cleaned = clean_phrase(&mapped).to_lowercase();
+    cleaned
+        .chars()
+        .take(max_length)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn plan_signal_matches(text: &str, signal: &str) -> bool {
+    let needle = clean_phrase(signal).to_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let haystack = format!(" {} ", clean_phrase(&text.to_lowercase()));
+    haystack.contains(&format!(" {needle} "))
+}
+
+fn preference_string_array(preferences: Option<&Value>, key: &str) -> Vec<String> {
+    preferences
+        .and_then(|value| value.get(key))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn learned_queries_for_term(term: &str, intent: &str, language: &str) -> Vec<String> {
+    let (id, en): (Vec<String>, Vec<String>) = match intent {
+        "hiring" => (
+            vec![
+                format!("lowongan {term}"),
+                format!("loker {term}"),
+                format!("butuh {term}"),
+            ],
+            vec![
+                format!("hiring {term}"),
+                format!("{term} job"),
+                format!("looking for {term}"),
+            ],
+        ),
+        "offering_service" => (
+            vec![format!("jasa {term}"), format!("bikin {term}")],
+            vec![
+                format!("{term} services"),
+                format!("freelance {term}"),
+            ],
+        ),
+        "discussion" => (
+            vec![format!("diskusi {term}"), format!("rekomendasi {term}")],
+            vec![
+                format!("{term} discussion"),
+                format!("recommendations for {term}"),
+            ],
+        ),
+        _ => (
+            vec![format!("butuh {term}"), format!("cari {term}")],
+            vec![
+                format!("need {term}"),
+                format!("looking for {term}"),
+            ],
+        ),
+    };
+    if language == "id" {
+        id
+    } else if language == "en" {
+        en
+    } else {
+        let mut out = Vec::new();
+        for (index, query) in id.into_iter().enumerate() {
+            out.push(query);
+            if let Some(english) = en.get(index) {
+                out.push(english.clone());
+            }
+        }
+        out
+    }
+}
+
+/// Personalizes a search plan with deterministic signals learned from the
+/// user's Relevant / Not relevant feedback. Mirrors
+/// `applyLearnedPreferencesToPlan` in `lib/search-plan.ts`.
+pub fn apply_learned_preferences_to_plan(
+    mut plan: SearchPlan,
+    preferences: Option<&Value>,
+    max_queries: i64,
+    language: &str,
+) -> SearchPlan {
+    let Some(preferences) = preferences else {
+        return plan;
+    };
+    if !preferences.is_object() {
+        return plan;
+    }
+    let max_q = max_queries.max(1) as usize;
+    let mut suppressed_signals: Vec<String> = preference_string_array(Some(preferences), "suppressedKeywords")
+        .into_iter()
+        .chain(preference_string_array(Some(preferences), "suppressedTopics"))
+        .map(|term| normalize_learned_plan_term(&term, 80))
+        .filter(|term| !term.is_empty())
+        .collect();
+    suppressed_signals.sort();
+    suppressed_signals.dedup();
+
+    let mut seen_terms: HashSet<String> = HashSet::new();
+    let mut preferred_terms: Vec<String> = Vec::new();
+    for raw in preference_string_array(Some(preferences), "preferredTopics")
+        .into_iter()
+        .chain(preference_string_array(Some(preferences), "preferredKeywords"))
+    {
+        let term = normalize_learned_plan_term(&raw, 60);
+        if term.chars().count() < 2 || !seen_terms.insert(term.clone()) {
+            continue;
+        }
+        if suppressed_signals
+            .iter()
+            .any(|signal| plan_signal_matches(&term, signal) || plan_signal_matches(signal, &term))
+        {
+            continue;
+        }
+        preferred_terms.push(term);
+    }
+    if preferred_terms.is_empty() {
+        return plan;
+    }
+
+    let intent = if plan
+        .criteria
+        .intents
+        .iter()
+        .any(|intent| intent == "needs_service")
+    {
+        "needs_service".to_string()
+    } else {
+        plan.criteria
+            .intents
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "needs_service".to_string())
+    };
+    let mut generated: Vec<String> = Vec::new();
+    for term in preferred_terms.iter().take(LEARNED_PLAN_MAX_TERMS) {
+        generated.extend(learned_queries_for_term(term, &intent, language));
+    }
+    let generated = clean_queries(&generated, (max_q * 2).max(8), &[]);
+    let existing_queries: HashSet<String> = plan
+        .queries
+        .iter()
+        .map(|query| query.to_lowercase())
+        .collect();
+    let fresh_learned: Vec<String> = generated
+        .into_iter()
+        .filter(|query| !existing_queries.contains(&query.to_lowercase()))
+        .collect();
+    let slot_cap = (((max_q + 2) / 3).max(1)).min(5);
+    let limited_learned: Vec<String> = fresh_learned.into_iter().take(slot_cap).collect();
+    if !limited_learned.is_empty() && max_q >= 2 {
+        let head_count = if max_q >= 4 {
+            plan.queries.len().min(2)
+        } else {
+            plan.queries.len().min(1)
+        };
+        let mut next: Vec<String> = plan.queries[..head_count].to_vec();
+        next.extend(limited_learned);
+        let mut seen: HashSet<String> = next.iter().map(|query| query.to_lowercase()).collect();
+        for query in plan.queries.iter().skip(head_count) {
+            if next.len() >= max_q {
+                break;
+            }
+            if seen.insert(query.to_lowercase()) {
+                next.push(query.clone());
+            }
+        }
+        plan.queries = next.into_iter().take(max_q).collect();
+    }
+
+    // Keep an active include-keyword filter when adding learned terms: an empty
+    // filter means "any topic", so seeding it would narrow valid goal matches.
+    let mut include_keywords = plan.criteria.include_keywords.clone();
+    if !include_keywords.is_empty() {
+        let mut seen_include: HashSet<String> = include_keywords
+            .iter()
+            .map(|keyword| keyword.to_lowercase())
+            .collect();
+        let mut added_include_keywords = 0usize;
+        for term in &preferred_terms {
+            if added_include_keywords >= LEARNED_PLAN_MAX_TERMS {
+                break;
+            }
+            if seen_include.insert(term.to_lowercase()) {
+                include_keywords.push(term.clone());
+                added_include_keywords += 1;
+            }
+        }
+    }
+    plan.criteria.include_keywords = include_keywords;
+    plan
+}
+
 pub fn plan_search_with_rules(
     goal: &str,
     keywords: &[String],
     max_queries: i64,
     language: &str,
     rotation_seed: Option<i64>,
+) -> SearchPlan {
+    plan_search_with_rules_and_preferences(goal, keywords, max_queries, language, rotation_seed, None)
+}
+
+pub fn plan_search_with_rules_and_preferences(
+    goal: &str,
+    keywords: &[String],
+    max_queries: i64,
+    language: &str,
+    rotation_seed: Option<i64>,
+    preferences: Option<&Value>,
 ) -> SearchPlan {
     let max_q = max_queries.max(1) as usize;
     let cleaned_goal = clean_phrase(goal).chars().take(300).collect::<String>();
@@ -1787,7 +2014,7 @@ pub fn plan_search_with_rules(
         _ => format!("Authors who need a service related to {topic_label}."),
     };
 
-    SearchPlan {
+    let plan = SearchPlan {
         summary,
         queries,
         criteria: SearchPlanCriteria {
@@ -1797,7 +2024,8 @@ pub fn plan_search_with_rules(
             relevant_only: is_web_topic && intent == "needs_service",
         },
         source: "rules".to_string(),
-    }
+    };
+    apply_learned_preferences_to_plan(plan, preferences, max_queries, language)
 }
 
 fn infer_post_intent(item: &SearchResultItem) -> String {

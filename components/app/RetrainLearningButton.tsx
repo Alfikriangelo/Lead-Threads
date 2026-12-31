@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { apiRequest } from "@/lib/client";
 import type { UserLearningProfile } from "@/lib/domain";
+import { normalizeLearnedPreferences } from "@/lib/learning-preferences";
 import { IconAlert, IconCheck, IconRefresh } from "./icons";
 import {
   alertErrorClass,
@@ -25,6 +26,32 @@ type Notice = {
   tone: "success" | "warning";
   message: string;
 };
+
+function learnedSignalSummary(profile: UserLearningProfile | null): string {
+  if (!profile) return "";
+  const preferences = normalizeLearnedPreferences(profile.preferences);
+  const preferred = Array.from(
+    new Set([...preferences.preferredTopics, ...preferences.preferredKeywords]),
+  ).slice(0, 5);
+  const suppressed = Array.from(
+    new Set([
+      ...preferences.suppressedTopics,
+      ...preferences.suppressedKeywords,
+    ]),
+  ).slice(0, 4);
+  const causes = preferences.relevanceCauses.slice(0, 2);
+  const parts: string[] = [];
+  if (preferred.length > 0) {
+    parts.push(`Preferred: ${preferred.join(", ")}.`);
+  }
+  if (suppressed.length > 0) {
+    parts.push(`Avoiding: ${suppressed.join(", ")}.`);
+  }
+  if (causes.length > 0) {
+    parts.push(`Signals: ${causes.join(" | ")}.`);
+  }
+  return parts.length > 0 ? ` ${parts.join(" ")}` : "";
+}
 
 export default function RetrainLearningButton() {
   const router = useRouter();
@@ -51,8 +78,8 @@ export default function RetrainLearningButton() {
       setNotice({
         tone: "success",
         message: profile
-          ? `Profile retrained from ${data.feedbackCount} feedback items (${profile.relevantCount} relevant, ${profile.irrelevantCount} not relevant). New searches and analyses will use it right away.`
-          : `Profile retrained from ${data.feedbackCount} feedback items. New searches and analyses will use it right away.`,
+          ? `Profile retrained from ${data.feedbackCount} feedback items (${profile.relevantCount} relevant, ${profile.irrelevantCount} not relevant).${learnedSignalSummary(profile)} New searches, ranking, analyses, and auto leads will use it right away.`
+          : `Profile retrained from ${data.feedbackCount} feedback items. New searches, ranking, analyses, and auto leads will use it right away.`,
       });
     } else if (data.reason === "no_new_feedback") {
       setNotice({

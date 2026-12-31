@@ -1346,15 +1346,18 @@ fn engagement_count(engagement: &Value, camel: &str, snake: &str) -> i64 {
     }
 }
 
-const HEURISTIC_RANK_WINDOW: usize = 120;
-
-/// Ranks fresh candidates for the limited analysis anchor window. Cheap
-/// keyword + engagement scoring runs for every candidate; the heavier local
-/// heuristic prefilter is only evaluated for the top window.
-fn rank_posts_for_analysis(
-    posts: &[TaggedPost],
+/// Ranks one candidate post for analysis priority and scheduled selection.
+/// Mirrors `scoreCandidatePost` in `lib/services/search.ts`: deterministic
+/// buyer/non-buyer prefilter guards dominate, while query relevance, criteria
+/// keywords, engagement, and learned Relevant / Not relevant signals order
+/// candidates without overriding those guards.
+fn candidate_post_score(
+    post: &ConnectorPost,
+    keywords: &[String],
     plan: Option<&SearchPlan>,
-) -> Vec<usize> {
+    preferences: Option<&Value>,
+) -> f64 {
+    let content = post.content.to_lowercase();
     let include: Vec<String> = plan
         .map(|plan| {
             plan.criteria
@@ -1379,59 +1382,119 @@ fn rank_posts_for_analysis(
         .map(|plan| plan.criteria.intents.iter().cloned().collect())
         .unwrap_or_default();
 
-    let mut scored: Vec<(usize, i64)> = posts
+    let prefiltered = crate::heuristic::prefilter_non_relevant(
+        &post.content,
+        post.author_identifier.as_deref(),
+    );
+    let mut score: f64 = 0.0;
+    match prefiltered {
+        None => score += 60.0,
+        Some(analysis)
+            if !analysis.post_intent.is_empty()
+                && target_intents.contains(&analysis.post_intent) =>
+        {
+            score += 60.0;
+        }
+        Some(analysis)
+            if !analysis.post_intent.is_empty()
+                && !target_intents.is_empty()
+                && !target_intents.contains(&analysis.post_intent) =>
+        {
+            score -= 30.0;
+        }
+        _ => {}
+    }
+    if plan.is_some() {
+        score += crate::ckelepel::score_query_relevance(&post.content, keywords) * 15.0;
+    }
+    let mut include_matches = 0i64;
+    for keyword in &include {
+        if content.contains(keyword) {
+            include_matches += 1;
+        }
+    }
+    score += (include_matches * 10).min(40) as f64;
+    for keyword in &exclude {
+        if content.contains(keyword) {
+            score -= 30.0;
+        }
+    }
+    if let Some(engagement) = &post.engagement {
+        let likes = engagement_count(engagement, "likes", "like_count");
+        let replies = engagement_count(engagement, "replies", "reply_count");
+        let reposts = engagement_count(engagement, "reposts", "repost_count");
+        let raw = (likes + replies * 2 + reposts * 2) / 5;
+        score += raw.clamp(0, 10) as f64;
+    }
+    // Bounded to [-24, 24] in `score_learned_preference_text` so deterministic
+    // non-buyer guards and buyer intent still dominate candidate ordering.
+    score += learning::score_learned_preference_text(&post.content, preferences) as f64;
+    score
+}
+
+fn sort_scored_posts(scored: &mut Vec<(usize, f64)>) {
+    scored.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+}
+
+/// Ranks fresh candidates for the limited analysis anchor window.
+fn rank_posts_for_analysis(
+    posts: &[TaggedPost],
+    keywords: &[String],
+    plan: Option<&SearchPlan>,
+    preferences: Option<&Value>,
+) -> Vec<usize> {
+    let mut scored: Vec<(usize, f64)> = posts
         .iter()
         .enumerate()
         .map(|(index, tagged)| {
-            let content = tagged.post.content.to_lowercase();
-            let mut score: i64 = 0;
-            let mut include_matches = 0i64;
-            for keyword in &include {
-                if content.contains(keyword) {
-                    include_matches += 1;
-                }
-            }
-            score += (include_matches * 10).min(40);
-            for keyword in &exclude {
-                if content.contains(keyword) {
-                    score -= 30;
-                }
-            }
-            if let Some(engagement) = &tagged.post.engagement {
-                let likes = engagement_count(engagement, "likes", "like_count");
-                let replies = engagement_count(engagement, "replies", "reply_count");
-                let reposts = engagement_count(engagement, "reposts", "repost_count");
-                let raw = (likes + replies * 2 + reposts * 2) / 5;
-                score += raw.clamp(0, 10);
-            }
-            (index, score)
+            (
+                index,
+                candidate_post_score(&tagged.post, keywords, plan, preferences),
+            )
         })
         .collect();
-    scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-    let window = scored.len().min(HEURISTIC_RANK_WINDOW);
-    if window > 0 {
-        for (index, score) in scored[..window].iter_mut() {
-            let tagged = &posts[*index];
-            let prefiltered = crate::heuristic::prefilter_non_relevant(
-                &tagged.post.content,
-                tagged.post.author_identifier.as_deref(),
-            );
-            let heuristic_boost = match prefiltered {
-                None => 60,
-                Some(analysis)
-                    if !analysis.post_intent.is_empty()
-                        && target_intents.contains(&analysis.post_intent) =>
-                {
-                    60
-                }
-                _ => 0,
-            };
-            *score += heuristic_boost;
-        }
-        scored[..window].sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    }
+    sort_scored_posts(&mut scored);
     scored.into_iter().map(|(index, _)| index).collect()
+}
+
+/// Selects the best `limit` fresh candidates for a scheduled run before the
+/// strict schedule criteria filter runs, then restores newest-first ordering
+/// for display. Mirrors the scheduled branch in `lib/services/search.ts`.
+fn select_scheduled_posts(
+    posts: &[TaggedPost],
+    keywords: &[String],
+    plan: Option<&SearchPlan>,
+    preferences: Option<&Value>,
+    limit: i64,
+) -> Vec<TaggedPost> {
+    let max = limit.max(0) as usize;
+    let mut scored: Vec<(usize, f64, TaggedPost)> = posts
+        .iter()
+        .enumerate()
+        .map(|(index, tagged)| {
+            (
+                index,
+                candidate_post_score(&tagged.post, keywords, plan, preferences),
+                tagged.clone(),
+            )
+        })
+        .collect();
+    scored.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let mut selected: Vec<TaggedPost> = scored
+        .into_iter()
+        .take(max)
+        .map(|(_, _, tagged)| tagged)
+        .collect();
+    sort_tagged_posts_desc(&mut selected);
+    selected
 }
 
 // ---------------------------------------------------------------------------
@@ -1548,6 +1611,14 @@ async fn run_search(
         .clone()
         .unwrap_or_else(|| input.keywords.join(", "));
     let mut effective_keywords = input.keywords.clone();
+
+    // Load the learned profile before planning so new feedback affects the
+    // current search plan, candidate ranking, and analysis for this request.
+    let learning_profile = match db::get_learning_profile(&db, user_id).await {
+        Ok(profile) => profile,
+        Err(_) => None,
+    };
+    let learning_preferences = learning_profile.map(|profile| profile.preferences);
 
     // Owner-only home feed / communities cookie handling.
     let mut home_feed_cookie: Option<String> = None;
@@ -1825,6 +1896,7 @@ async fn run_search(
             max_queries,
             &input.language,
             options.rotation_seed,
+            learning_preferences.as_ref(),
             options.deadline_at,
         )
         .await;
@@ -2238,6 +2310,8 @@ async fn run_search(
         &capabilities,
         &mut parameters,
         plan.as_ref(),
+        &effective_keywords,
+        learning_preferences.as_ref(),
         fetched,
     )
     .await;
@@ -2277,6 +2351,8 @@ async fn postprocess_search(
     capabilities: &connectors::ConnectorCapabilities,
     parameters: &mut Value,
     plan: Option<&SearchPlan>,
+    keywords: &[String],
+    learning_preferences: Option<&Value>,
     fetched: FetchedConnector,
 ) -> SResult<SearchOutcome> {
     let FetchedConnector { result, combined } = fetched;
@@ -2327,21 +2403,28 @@ async fn postprocess_search(
         .collect();
     let skipped_seen_count = unique_source_posts.len() - fresh_source_posts.len();
 
-    let learning_profile = db::get_learning_profile(db, user_id).await?;
-    let preferences = learning_profile
-        .as_ref()
-        .map(|profile| &profile.preferences);
+    let preferences = learning_preferences;
     let (allowed_source_posts, suppressed_source_posts) = learning::partition_suppressed_posts(
         &fresh_source_posts,
         |post: &TaggedPost| post.post.content.as_str(),
         preferences,
     );
     let skipped_suppressed_count = suppressed_source_posts.len();
-    let source_posts: Vec<TaggedPost> = allowed_source_posts
-        .iter()
-        .take(input.limit.max(0) as usize)
-        .cloned()
-        .collect();
+    let source_posts: Vec<TaggedPost> = if options.scheduled && plan.is_some() {
+        select_scheduled_posts(
+            &allowed_source_posts,
+            keywords,
+            plan,
+            preferences,
+            input.limit,
+        )
+    } else {
+        allowed_source_posts
+            .iter()
+            .take(input.limit.max(0) as usize)
+            .cloned()
+            .collect()
+    };
 
     let next_cursor: Option<String>;
     let has_more: bool;
@@ -2453,7 +2536,7 @@ async fn postprocess_search(
     let retrieved_fallback = now_iso();
     let analysis_cap = get_ai_analysis_cap_per_search(env);
     let ranked_for_analysis = if input.analyze {
-        rank_posts_for_analysis(&source_posts, plan)
+        rank_posts_for_analysis(&source_posts, keywords, plan, preferences)
     } else {
         Vec::new()
     };

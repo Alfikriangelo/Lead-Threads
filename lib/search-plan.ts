@@ -3,6 +3,7 @@ import {
   isPlanCriteriaActive,
   isPostIntent,
   type LeadAnalysisRecord,
+  type LearnedPreferences,
   type PostIntent,
   type SearchPlan,
   type SearchPlanCriteria,
@@ -1148,6 +1149,161 @@ function selectCandidateQueries(
   return result;
 }
 
+const LEARNED_PLAN_MAX_TERMS = 10;
+
+function normalizeLearnedPlanTerm(value: unknown, maxLength = 60): string {
+  if (typeof value !== "string") return "";
+  return cleanPhrase(value)
+    .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase()
+    .slice(0, maxLength)
+    .trim();
+}
+
+function signalMatchesText(text: string, signal: string): boolean {
+  const needle = cleanPhrase(signal).toLowerCase();
+  if (!needle) return false;
+  const haystack = ` ${cleanPhrase(text).toLowerCase()} `;
+  return haystack.includes(` ${needle} `);
+}
+
+function learnedQueriesForTerm(
+  term: string,
+  intent: string,
+  language: SearchPostLanguage,
+): string[] {
+  const forms: { id: string[]; en: string[] } =
+    intent === "hiring"
+      ? {
+          id: [`lowongan ${term}`, `loker ${term}`, `butuh ${term}`],
+          en: [`hiring ${term}`, `${term} job`, `looking for ${term}`],
+        }
+      : intent === "offering_service"
+        ? {
+            id: [`jasa ${term}`, `bikin ${term}`],
+            en: [`${term} services`, `freelance ${term}`],
+          }
+        : intent === "discussion"
+          ? {
+              id: [`diskusi ${term}`, `rekomendasi ${term}`],
+              en: [`${term} discussion`, `recommendations for ${term}`],
+            }
+          : {
+              id: [`butuh ${term}`, `cari ${term}`],
+              en: [`need ${term}`, `looking for ${term}`],
+            };
+  if (language === "id") return forms.id;
+  if (language === "en") return forms.en;
+  return forms.id.flatMap((query, index) => [
+    query,
+    ...(forms.en[index] ? [forms.en[index]] : []),
+  ]);
+}
+
+/**
+ * Personalizes a search plan with deterministic signals learned from the
+ * user's Relevant / Not relevant feedback. Only adds buyer/intent-compatible
+ * learned queries and criteria terms, skips suppressed signals, and never
+ * removes the goal's base buyer/language/inventory safeguards.
+ */
+export function applyLearnedPreferencesToPlan(
+  plan: SearchPlan,
+  preferences: LearnedPreferences | null | undefined,
+  options: { maxQueries: number; language: SearchPostLanguage },
+): SearchPlan {
+  if (!preferences) return plan;
+  const maxQueries = Math.max(1, Math.floor(options.maxQueries));
+  const language = options.language;
+  const suppressedSignals = [
+    ...preferences.suppressedKeywords,
+    ...preferences.suppressedTopics,
+  ]
+    .map((term) => normalizeLearnedPlanTerm(term))
+    .filter(Boolean);
+  const seenTerms = new Set<string>();
+  const preferredTerms: string[] = [];
+  for (const raw of [...preferences.preferredTopics, ...preferences.preferredKeywords]) {
+    const term = normalizeLearnedPlanTerm(raw);
+    if (term.length < 2 || seenTerms.has(term)) continue;
+    if (
+      suppressedSignals.some(
+        (signal) =>
+          signalMatchesText(term, signal) || signalMatchesText(signal, term),
+      )
+    ) {
+      continue;
+    }
+    seenTerms.add(term);
+    preferredTerms.push(term);
+  }
+  if (preferredTerms.length === 0) return plan;
+
+  const intent = plan.criteria.intents.includes("needs_service")
+    ? "needs_service"
+    : plan.criteria.intents[0] ?? "needs_service";
+  const generated = cleanQueries(
+    preferredTerms
+      .slice(0, LEARNED_PLAN_MAX_TERMS)
+      .flatMap((term) => learnedQueriesForTerm(term, intent, language)),
+    Math.max(maxQueries * 2, 8),
+  );
+  const existingQueries = new Set(
+    plan.queries.map((query) => query.toLowerCase()),
+  );
+  const freshLearned = generated.filter(
+    (query) => !existingQueries.has(query.toLowerCase()),
+  );
+  const slotCap = Math.min(5, Math.max(1, Math.floor((maxQueries + 2) / 3)));
+  const limitedLearned = freshLearned.slice(0, slotCap);
+  let queries = [...plan.queries];
+  if (limitedLearned.length > 0 && maxQueries >= 2) {
+    const headCount =
+      maxQueries >= 4
+        ? Math.min(2, plan.queries.length)
+        : Math.min(1, plan.queries.length);
+    const next = [...plan.queries.slice(0, headCount), ...limitedLearned];
+    const seen = new Set(next.map((query) => query.toLowerCase()));
+    for (const query of plan.queries.slice(headCount)) {
+      if (next.length >= maxQueries) break;
+      const key = query.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      next.push(query);
+    }
+    queries = next.slice(0, maxQueries);
+  }
+
+  // Keep an active include-keyword filter when adding learned terms: an empty
+  // filter means "any topic", so seeding it with learned terms would narrow
+  // unrelated valid goal matches instead of personalizing them.
+  const includeKeywords = [...plan.criteria.includeKeywords];
+  if (includeKeywords.length > 0) {
+    const seenInclude = new Set(
+      includeKeywords.map((keyword) => keyword.toLowerCase()),
+    );
+    let addedIncludeKeywords = 0;
+    for (const term of preferredTerms) {
+      if (addedIncludeKeywords >= LEARNED_PLAN_MAX_TERMS) break;
+      const key = term.toLowerCase();
+      if (seenInclude.has(key)) continue;
+      seenInclude.add(key);
+      includeKeywords.push(term);
+      addedIncludeKeywords += 1;
+    }
+  }
+
+  return {
+    ...plan,
+    queries,
+    criteria: {
+      ...plan.criteria,
+      includeKeywords,
+    },
+  };
+}
+
 /**
  * Deterministic fallback planner used when the AI planner is unavailable or
  * returns an unusable plan. It still turns a natural-language goal into
@@ -1159,6 +1315,7 @@ export function planSearchWithRules(input: {
   maxQueries: number;
   language?: SearchPostLanguage;
   rotationSeed?: number;
+  preferences?: LearnedPreferences | null;
 }): SearchPlan {
   const maxQueries = Math.max(1, Math.floor(input.maxQueries));
   const language = input.language ?? "all";
@@ -1780,12 +1937,19 @@ export function planSearchWithRules(input: {
           ? `Discussion posts about ${topicLabel}.`
           : `Authors who need a service related to ${topicLabel}.`;
 
-  return {
-    summary,
-    queries,
-    criteria,
-    source: "rules",
-  };
+  return applyLearnedPreferencesToPlan(
+    {
+      summary,
+      queries,
+      criteria,
+      source: "rules",
+    },
+    input.preferences,
+    {
+      maxQueries,
+      language,
+    },
+  );
 }
 
 export type RawSearchPlan = {

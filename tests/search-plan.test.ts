@@ -13,6 +13,7 @@ import type {
 } from "@/lib/domain";
 import {
   DEFAULT_GENERIC_BUYER_QUERIES,
+  applyLearnedPreferencesToPlan,
   ensureGenericBuyerQueries,
   ensureInventoryBuyerQueries,
   ensureInventoryCriteria,
@@ -23,6 +24,7 @@ import {
   normalizeRawSearchPlan,
   planSearchWithRules,
 } from "@/lib/search-plan";
+import { emptyLearnedPreferences } from "@/lib/learning";
 import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 
 function makeAnalysis(
@@ -1349,6 +1351,118 @@ describe("AI planner with Groq fallback", () => {
     assert.equal(models.length, 2);
     assert.equal(models[1], "fallback-model");
     assert.equal(plan.source, "ai");
+  });
+
+  it("passes learned preferences to the planner prompt and personalizes the AI plan", async () => {
+    process.env.GROQ_API_KEY = "test-key";
+    const preferences = emptyLearnedPreferences();
+    preferences.preferredTopics = ["kasir"];
+    preferences.preferredKeywords = ["qris"];
+    preferences.suppressedTopics = ["promo"];
+    let prompt = "";
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      prompt = body.messages.map((message) => message.content).join("\n");
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "Buyers who need a website.",
+                  queries: [
+                    "butuh website",
+                    "need a website",
+                    "jasa website",
+                    "website developer",
+                  ],
+                  criteria: {
+                    intents: ["needs_service"],
+                    include_keywords: ["website"],
+                    exclude_keywords: [],
+                    relevant_only: false,
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    const plan = await planSearch(
+      {
+        goal: "saya ingin mencari customer yang butuh website",
+        maxQueries: 10,
+        preferences,
+      },
+      { groqDeps: { fetchImpl, rateLimiter: null, timeoutMs: 2000 } },
+    );
+    assert.equal(plan.source, "ai");
+    assert.match(prompt, /\[LEARNED_PREFERENCES_START\]/);
+    assert.match(prompt, /Preferred topics\/phrases: kasir/);
+    assert.match(prompt, /Preferred keywords: qris/);
+    assert.match(prompt, /Topics\/phrases to avoid emphasizing: promo/);
+    assert.ok(
+      plan.queries.some((query) => /kasir|qris/i.test(query)),
+      `expected learned query in plan: ${JSON.stringify(plan.queries)}`,
+    );
+    assert.ok(plan.criteria.includeKeywords.includes("kasir"));
+    assert.ok(plan.criteria.includeKeywords.includes("qris"));
+    assert.equal(plan.criteria.includeKeywords.includes("promo"), false);
+  });
+});
+
+describe("learned preference plan personalization", () => {
+  it("adds buyer-compatible learned queries and criteria terms in the goal language", () => {
+    const preferences = emptyLearnedPreferences();
+    preferences.preferredTopics = ["kasir", "promo jasa"];
+    preferences.preferredKeywords = ["qris"];
+    preferences.suppressedTopics = ["promo jasa"];
+    const plan = planSearchWithRules({
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 10,
+      language: "id",
+      preferences,
+    });
+    assert.ok(plan.queries.includes("butuh kasir"));
+    assert.ok(plan.queries.includes("cari kasir"));
+    assert.ok(plan.queries.includes("butuh qris"));
+    assert.ok(plan.queries.every(hasIndonesianQuery));
+    assert.ok(plan.criteria.includeKeywords.includes("kasir"));
+    assert.ok(plan.criteria.includeKeywords.includes("qris"));
+    assert.equal(
+      plan.criteria.includeKeywords.includes("promo jasa"),
+      false,
+      "suppressed learned terms must not be added",
+    );
+    assert.equal(
+      plan.queries.some((query) => /promo/i.test(query)),
+      false,
+    );
+    assert.ok(plan.queries.length <= 10);
+    assert.ok(plan.criteria.includeKeywords.includes("website"));
+  });
+
+  it("does not seed an empty include-keyword filter with learned terms", () => {
+    const base = planSearchWithRules({
+      goal: "saya ingin mencari customer yang butuh website",
+      maxQueries: 10,
+      language: "id",
+    });
+    const plan = applyLearnedPreferencesToPlan(
+      { ...base, criteria: { ...base.criteria, includeKeywords: [] } },
+      (() => {
+        const preferences = emptyLearnedPreferences();
+        preferences.preferredTopics = ["kasir"];
+        return preferences;
+      })(),
+      { maxQueries: 10, language: "id" },
+    );
+    assert.deepEqual(plan.criteria.includeKeywords, []);
+    assert.ok(plan.queries.some((query) => query.includes("kasir")));
   });
 });
 

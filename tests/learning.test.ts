@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildLearnedPreferences,
+  buildLearningPromptContext,
+  buildPlannerLearningContext,
   calibrateAnalysisWithLearning,
   compareLearningTexts,
   computeFeedbackFingerprint,
+  deterministicRelevanceCauses,
   emptyLearnedPreferences,
   findSimilarExample,
   isSuppressedByLearning,
   normalizeLearnedPreferences,
   partitionSuppressedPosts,
+  scoreLearnedPreferenceText,
 } from "@/lib/learning";
 import type {
   LeadAnalysisRecord,
@@ -366,6 +370,132 @@ describe("buildLearnedPreferences", () => {
     assert.equal(prefs.irrelevantCount, 0);
     assert.deepEqual(prefs.relevantExamples, []);
     assert.deepEqual(prefs.irrelevantExamples, []);
+    assert.deepEqual(prefs.relevanceCauses, []);
+  });
+
+  it("derives deterministic relevance causes from relevant feedback", () => {
+    const records: FeedbackExampleRecord[] = [
+      feedbackExample({
+        feedback: "relevant",
+        content:
+          "Butuh aplikasi kasir custom dengan QRIS dan stok untuk toko saya. Budget 5 juta.",
+        classification: "Website Development Needed",
+        topics: ["inventory app"],
+      }),
+    ];
+    const prefs = buildLearnedPreferences(records);
+    assert.ok(prefs.relevanceCauses.length > 0);
+    assert.ok(
+      prefs.relevanceCauses.some((cause) => /kasir|QRIS/i.test(cause)),
+      `expected cause from relevant post, got ${JSON.stringify(prefs.relevanceCauses)}`,
+    );
+    assert.deepEqual(
+      deterministicRelevanceCauses(prefs.relevantExamples, prefs.preferredKeywords),
+      prefs.relevanceCauses,
+    );
+  });
+
+  it("falls back to the first relevant excerpt when no cue matches", () => {
+    const example: LearnedPostExample = {
+      analysisId: "a1",
+      postId: "p1",
+      content: "Tampilan halaman profil usaha kami masih sederhana.",
+      classification: "Website Development Needed",
+      postIntent: "needs_service",
+      topics: [],
+      requirements: [],
+      score: 70,
+      feedbackAt: NOW,
+    };
+    const causes = deterministicRelevanceCauses([example], []);
+    assert.deepEqual(causes, [example.content]);
+  });
+});
+
+describe("learned preference prompt contexts and candidate scoring", () => {
+  it("includes relevance causes in the analysis calibration prompt", () => {
+    const preferences = emptyLearnedPreferences();
+    preferences.relevanceCauses = ["Butuh aplikasi kasir dengan QRIS"];
+    preferences.relevantExamples.push({
+      analysisId: "a1",
+      postId: "p1",
+      content: "Butuh aplikasi kasir untuk toko saya.",
+      classification: "Website Development Needed",
+      postIntent: "needs_service",
+      topics: ["inventory app"],
+      requirements: ["Kasir"],
+      score: 80,
+      feedbackAt: NOW,
+    });
+    const context = buildLearningPromptContext(preferences);
+    assert.ok(context);
+    assert.match(context, /\[FEEDBACK_EXAMPLES_START\]/);
+    assert.match(context, /Butuh aplikasi kasir dengan QRIS/);
+    assert.match(context, /Posts the user marked relevant:/);
+    assert.match(context, /\[FEEDBACK_EXAMPLES_END\]/);
+  });
+
+  it("builds a bounded, marker-wrapped planner preference context", () => {
+    const preferences = emptyLearnedPreferences();
+    preferences.preferredKeywords = ["kasir", "qris"];
+    preferences.preferredTopics = ["inventory app"];
+    preferences.suppressedKeywords = ["promo"];
+    preferences.suppressedTopics = ["jasa pembuatan"];
+    preferences.relevanceCauses = ["Butuh aplikasi kasir dengan QRIS"];
+    const context = buildPlannerLearningContext(preferences);
+    assert.ok(context);
+    assert.match(context, /\[LEARNED_PREFERENCES_START\]/);
+    assert.match(context, /Preferred keywords: kasir, qris/);
+    assert.match(context, /Preferred topics\/phrases: inventory app/);
+    assert.match(context, /Keywords to avoid emphasizing: promo/);
+    assert.match(context, /Topics\/phrases to avoid emphasizing: jasa pembuatan/);
+    assert.match(context, /Concrete signals from relevant feedback:/);
+    assert.match(context, /\[LEARNED_PREFERENCES_END\]/);
+    assert.equal(buildPlannerLearningContext(emptyLearnedPreferences()), null);
+  });
+
+  it("boosts preferred signals, demotes suppressed signals, and stays bounded", () => {
+    const preferences = emptyLearnedPreferences();
+    preferences.preferredKeywords = ["kasir"];
+    preferences.preferredTopics = ["inventory app"];
+    preferences.relevanceCauses = ["Butuh aplikasi kasir dengan QRIS"];
+    preferences.suppressedKeywords = ["promo"];
+    preferences.suppressedTopics = ["jasa pembuatan"];
+    const relevant = scoreLearnedPreferenceText(
+      "Butuh aplikasi kasir dengan QRIS untuk toko",
+      preferences,
+    );
+    const neutral = scoreLearnedPreferenceText(
+      "Butuh website untuk usaha katering",
+      preferences,
+    );
+    const suppressed = scoreLearnedPreferenceText(
+      "Promo jasa pembuatan website murah",
+      preferences,
+    );
+    assert.ok(relevant > neutral);
+    assert.ok(neutral > suppressed);
+    assert.ok(relevant <= 24 && suppressed >= -24);
+    assert.equal(scoreLearnedPreferenceText("anything", null), 0);
+  });
+
+  it("matches learned signals across punctuation boundaries", () => {
+    const preferences = emptyLearnedPreferences();
+    preferences.preferredTopics = ["aplikasi kasir"];
+    preferences.suppressedTopics = ["jasa pembuatan"];
+    const preferred = scoreLearnedPreferenceText(
+      "Butuh aplikasi kasir? Langsung hubungi saya!",
+      preferences,
+    );
+    const suppressed = scoreLearnedPreferenceText(
+      "Promo! Jasa pembuatan website murah.",
+      preferences,
+    );
+    assert.ok(preferred >= 5, `expected preferred signal hit, got ${preferred}`);
+    assert.ok(
+      suppressed <= -4,
+      `expected suppressed signal hit, got ${suppressed}`,
+    );
   });
 });
 
@@ -585,6 +715,13 @@ describe("normalizeLearnedPreferences / emptyLearnedPreferences", () => {
       ],
       preferredKeywords: ["website", "website", "", "a"],
       preferredCategories: ["Website Development Needed", "Invalid Category"],
+      relevanceCauses: [
+        "  Butuh aplikasi kasir  ",
+        "butuh APLIKASI kasir",
+        "",
+        "x".repeat(300),
+        ...Array.from({ length: 12 }, (_, index) => `cause ${index}`),
+      ],
     };
     const prefs = normalizeLearnedPreferences(raw);
     assert.equal(prefs.relevantCount, 0);
@@ -597,5 +734,20 @@ describe("normalizeLearnedPreferences / emptyLearnedPreferences", () => {
     assert.equal(prefs.preferredKeywords[0], "website");
     assert.equal(prefs.preferredKeywords[1], "a");
     assert.deepEqual(prefs.preferredCategories, ["Website Development Needed"]);
+    assert.equal(prefs.relevanceCauses[0], "Butuh aplikasi kasir");
+    assert.equal(prefs.relevanceCauses.length, 8);
+    assert.ok(
+      prefs.relevanceCauses.every((cause) => cause.length <= 200),
+      "causes are bounded",
+    );
+  });
+
+  it("normalizes old profiles without relevanceCauses to an empty list", () => {
+    const prefs = normalizeLearnedPreferences({
+      version: 1,
+      relevantCount: 2,
+      preferredKeywords: ["website"],
+    });
+    assert.deepEqual(prefs.relevanceCauses, []);
   });
 });

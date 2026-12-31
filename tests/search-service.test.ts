@@ -13,6 +13,7 @@ import {
   type ConnectorStatus,
 } from "@/lib/connectors/types";
 import { resetAiRequestLimiter } from "@/lib/ai/limiter";
+import { emptyLearnedPreferences } from "@/lib/learning";
 import { detectPostLanguage } from "@/lib/post-language";
 import { hasIndonesianQuery, matchesSearchItemCriteria } from "@/lib/search-plan";
 import {
@@ -170,6 +171,27 @@ class FixedPostsConnector extends AuthorizedDataConnector {
       hasMore: this.posts.length > input.limit,
     };
   }
+}
+
+async function saveLearningProfile(
+  store: DemoStore,
+  userId: string,
+  mutate: (
+    preferences: ReturnType<typeof emptyLearnedPreferences>,
+  ) => void,
+): Promise<void> {
+  const preferences = emptyLearnedPreferences();
+  mutate(preferences);
+  await store.saveUserLearningProfile({
+    userId,
+    feedbackFingerprint: `test-${userId}`,
+    feedbackCount: preferences.relevantCount + preferences.irrelevantCount,
+    relevantCount: preferences.relevantCount,
+    irrelevantCount: preferences.irrelevantCount,
+    lastLearnedAt: "2026-12-25T10:00:00.000Z",
+    updatedAt: "2026-12-25T10:00:00.000Z",
+    preferences,
+  });
 }
 
 function fixedPosts(): ConnectorPost[] {
@@ -446,6 +468,111 @@ describe("search orchestration", () => {
       );
       assert.deepEqual([...seenAfter].sort(), ["fixed-buyer", "fixed-job"]);
     });
+  });
+
+  it("personalizes the next search plan and candidate priority from learned feedback", async () => {
+    await withAiEnv({ cap: "1" }, async () => {
+      const store = new DemoStore();
+      const userId = "goal-learned-priority-user";
+      await saveLearningProfile(store, userId, (preferences) => {
+        preferences.relevantCount = 1;
+        preferences.preferredTopics = ["kasir"];
+        preferences.preferredKeywords = ["qris"];
+        preferences.relevanceCauses = ["Butuh website kasir dengan QRIS"];
+      });
+      const base = Date.parse("2026-12-25T09:00:00.000Z");
+      const connector = new FixedPostsConnector([
+        {
+          externalPostId: "plain-buyer",
+          authorIdentifier: "plain_owner",
+          content: "Butuh jasa pembuatan website untuk toko kue saya.",
+          permalink: null,
+          publishedAt: new Date(base).toISOString(),
+          retrievedAt: "2026-12-25T09:30:00.000Z",
+        },
+        {
+          externalPostId: "learned-buyer",
+          authorIdentifier: "kasir_owner",
+          content: "Butuh website kasir custom dengan QRIS untuk toko saya.",
+          permalink: null,
+          publishedAt: new Date(base - 60_000).toISOString(),
+          retrievedAt: "2026-12-25T09:30:00.000Z",
+        },
+      ]);
+      const outcome = await runSearch(
+        userId,
+        searchSchema.parse({
+          goal: "saya ingin mencari customer yang butuh website",
+          source: "demo",
+          limit: 2,
+        }),
+        { store, connector },
+      );
+      const plan = outcome.history.parameters.plan;
+      assert.ok(plan);
+      assert.ok(
+        plan.queries.some((query) => /kasir|qris/i.test(query)),
+        `expected learned query in plan: ${JSON.stringify(plan.queries)}`,
+      );
+      assert.ok(plan.criteria.includeKeywords.includes("kasir"));
+      assert.ok(plan.criteria.includeKeywords.includes("qris"));
+      const byId = new Map(
+        outcome.items.map((item) => [item.post.externalPostId, item]),
+      );
+      assert.equal(byId.get("learned-buyer")?.analysisDeferred, false);
+      assert.equal(byId.get("plain-buyer")?.analysisDeferred, true);
+    });
+  });
+
+  it("ranks scheduled candidates with learned preferences before applying the limit", async () => {
+    const store = new DemoStore();
+    const userId = "goal-learned-scheduled-user";
+    await saveLearningProfile(store, userId, (preferences) => {
+      preferences.relevantCount = 1;
+      preferences.preferredTopics = ["kasir"];
+      preferences.preferredKeywords = ["qris"];
+    });
+    const base = Date.parse("2026-12-25T09:00:00.000Z");
+    const connector = new FixedPostsConnector([
+      {
+        externalPostId: "plain-buyer",
+        authorIdentifier: "plain_owner",
+        content: "Butuh jasa pembuatan website untuk toko kue saya.",
+        permalink: null,
+        publishedAt: new Date(base).toISOString(),
+        retrievedAt: "2026-12-25T09:30:00.000Z",
+      },
+      {
+        externalPostId: "learned-buyer",
+        authorIdentifier: "kasir_owner",
+        content: "Butuh website kasir custom dengan QRIS untuk toko saya.",
+        permalink: null,
+        publishedAt: new Date(base - 60_000).toISOString(),
+        retrievedAt: "2026-12-25T09:30:00.000Z",
+      },
+    ]);
+    const outcome = await runSearch(
+      userId,
+      searchSchema.parse({
+        goal: "saya ingin mencari customer yang butuh website",
+        source: "demo",
+        limit: 1,
+      }),
+      { store, connector, scheduled: true },
+    );
+    assert.deepEqual(
+      outcome.items.map((item) => item.post.externalPostId),
+      ["learned-buyer"],
+    );
+    const summary = await runSearchAnalysis(userId, outcome.history.id, {
+      store,
+    });
+    assert.ok(summary);
+    assert.deepEqual(
+      summary.items.map((item) => item.post.externalPostId),
+      ["learned-buyer"],
+    );
+    assert.equal(summary.items[0]?.analysisStatus, "completed");
   });
 
   it("applies the selected post language to planning and results", async () => {

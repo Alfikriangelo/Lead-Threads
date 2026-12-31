@@ -62,7 +62,14 @@ export async function learnUserPreferences(
   }
 
   const fingerprint = computeFeedbackFingerprint(records);
-  if (existing && existing.feedbackFingerprint === fingerprint) {
+  const hasRelevanceCauses =
+    existing?.preferences.relevantCount === 0 ||
+    (existing?.preferences.relevanceCauses.length ?? 0) > 0;
+  if (
+    existing &&
+    existing.feedbackFingerprint === fingerprint &&
+    hasRelevanceCauses
+  ) {
     return {
       userId,
       learned: false,

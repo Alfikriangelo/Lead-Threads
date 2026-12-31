@@ -250,6 +250,8 @@ export type LearnedPreferences = {
   preferredTopics: string[];
   suppressedTopics: string[];
   preferredCategories: LeadCategory[];
+  /** Short excerpts/features from relevant feedback that likely made them relevant. */
+  relevanceCauses: string[];
 };
 
 /** Latest learned state for one user, with a feedback fingerprint for gating. */
