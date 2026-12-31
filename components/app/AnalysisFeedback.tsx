@@ -42,7 +42,7 @@ export default function AnalysisFeedback({
     router.refresh();
   }
 
-  const chip = `${buttonBase} h-8 gap-1.5 border px-3 text-xs`;
+  const chip = `${buttonBase} min-h-11 gap-1.5 border px-3 text-xs sm:min-h-9`;
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">

@@ -25,9 +25,11 @@ import {
   IconCheck,
   IconExternal,
   IconMap,
+  IconPhone,
   IconSearch,
   IconTrash,
 } from "./icons";
+import DataTable from "./DataTable";
 import LocalLeadsMap from "./LocalLeadsMap";
 import {
   alertErrorClass,
@@ -45,6 +47,10 @@ import {
   labelClass,
   sectionTitleClass,
   selectClass,
+  tableCellClass,
+  tableHeadCellClass,
+  tableHeadClass,
+  tableRowClass,
 } from "./ui";
 
 type LocalLeadSearchResponse = {
@@ -629,18 +635,82 @@ export default function LocalLeadsExplorer({
     setResultFilters({ ...INITIAL_RESULT_FILTERS });
   }
 
-  function renderResultActions(lead: LocalBusinessLeadRecord) {
+  const iconActionClass =
+    "inline-flex h-10 w-10 items-center justify-center rounded-full border border-line-strong bg-surface text-body transition-colors hover:border-accent hover:bg-accent-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-60";
+
+  function renderResultActions(
+    lead: LocalBusinessLeadRecord,
+    dense = false,
+  ) {
     const phoneHref = lead.phone
       ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
       : null;
+    if (dense) {
+      return (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => void onToggleContacted(lead)}
+            disabled={contactPendingId === lead.id || deletingId === lead.id}
+            aria-pressed={lead.contacted}
+            className={`${buttonSmall} h-10 w-full px-2 text-[11px] ${
+              lead.contacted
+                ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
+                : ""
+            }`}
+          >
+            <IconCheck className="h-3.5 w-3.5" />
+            {contactPendingId === lead.id
+              ? "Saving..."
+              : lead.contacted
+                ? "Contacted"
+                : "Not contacted"}
+          </button>
+          <div className="flex items-center gap-1.5">
+            {lead.googleMapsUrl ? (
+              <a
+                href={lead.googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={iconActionClass}
+                aria-label={`Open ${lead.name} in Google Maps`}
+                title="Open in Google Maps"
+              >
+                <IconMap className="h-4 w-4" />
+              </a>
+            ) : null}
+            {phoneHref ? (
+              <a
+                href={phoneHref}
+                className={iconActionClass}
+                aria-label={`Call ${lead.name}`}
+                title={lead.phone ?? "Call"}
+              >
+                <IconPhone className="h-4 w-4" />
+              </a>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void onDelete(lead)}
+              disabled={deletingId === lead.id}
+              className={`${iconActionClass} text-danger hover:border-danger hover:bg-danger-soft hover:text-danger`}
+              aria-label={`Remove ${lead.name} from saved local leads`}
+              title="Remove from saved local leads"
+            >
+              <IconTrash className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
-      <div className="grid grid-cols-2 gap-2 xl:flex xl:flex-wrap xl:gap-1.5">
+      <div className="grid grid-cols-2 gap-2">
         {lead.googleMapsUrl ? (
           <a
             href={lead.googleMapsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className={`${buttonSmall} min-h-11 px-3 text-xs xl:h-10 xl:min-h-10`}
+            className={`${buttonSmall} min-h-11 px-3 text-xs`}
           >
             Maps
             <IconExternal className="h-3.5 w-3.5" />
@@ -649,7 +719,7 @@ export default function LocalLeadsExplorer({
         {phoneHref ? (
           <a
             href={phoneHref}
-            className={`${buttonSmall} min-h-11 px-3 text-xs xl:h-10 xl:min-h-10`}
+            className={`${buttonSmall} min-h-11 px-3 text-xs`}
           >
             Call
           </a>
@@ -657,11 +727,9 @@ export default function LocalLeadsExplorer({
         <button
           type="button"
           onClick={() => void onToggleContacted(lead)}
-          disabled={
-            contactPendingId === lead.id || deletingId === lead.id
-          }
+          disabled={contactPendingId === lead.id || deletingId === lead.id}
           aria-pressed={lead.contacted}
-          className={`${buttonSmall} min-h-11 px-3 text-xs xl:h-10 xl:min-h-10 ${
+          className={`${buttonSmall} min-h-11 px-3 text-xs ${
             lead.contacted
               ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
               : ""
@@ -678,7 +746,7 @@ export default function LocalLeadsExplorer({
           type="button"
           onClick={() => void onDelete(lead)}
           disabled={deletingId === lead.id}
-          className={`${buttonSmall} min-h-11 px-3 text-xs text-danger hover:border-danger hover:bg-danger-soft xl:h-10 xl:min-h-10`}
+          className={`${buttonSmall} min-h-11 px-3 text-xs text-danger hover:border-danger hover:bg-danger-soft`}
         >
           <IconTrash className="h-3.5 w-3.5" />
           {deletingId === lead.id ? "Removing..." : "Remove"}
@@ -1280,34 +1348,37 @@ export default function LocalLeadsExplorer({
                   })}
                 </ul>
 
-                <div
-                  className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 xl:block"
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Current search results table, scroll horizontally if needed"
-                  aria-busy={resultsPending}
+                <DataTable
+                  label="Current search results table"
+                  busy={resultsPending}
                 >
-                  <table className="w-full min-w-[1040px] border-collapse text-left text-sm">
-                    <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
-                      <tr>
-                        <th scope="col" className="px-4 py-3 font-semibold">
-                          Business
-                        </th>
-                        <th scope="col" className="px-4 py-3 font-semibold">
-                          Website
-                        </th>
-                        <th scope="col" className="px-4 py-3 font-semibold">
-                          Contact
-                        </th>
-                        <th scope="col" className="px-4 py-3 font-semibold">
-                          Location
-                        </th>
-                        <th scope="col" className="px-4 py-3 font-semibold">
-                          Actions
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
+                  <colgroup>
+                    <col className="w-[25%]" />
+                    <col className="w-[15%]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[22%]" />
+                    <col className="w-[20%]" />
+                  </colgroup>
+                  <thead className={tableHeadClass}>
+                    <tr>
+                      <th scope="col" className={tableHeadCellClass}>
+                        Business
+                      </th>
+                      <th scope="col" className={tableHeadCellClass}>
+                        Website
+                      </th>
+                      <th scope="col" className={tableHeadCellClass}>
+                        Contact
+                      </th>
+                      <th scope="col" className={tableHeadCellClass}>
+                        Location
+                      </th>
+                      <th scope="col" className={tableHeadCellClass}>
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
                       {resultItems.map((lead) => {
                         const selected = lead.id === selectedId;
                         const hasCoordinates =
@@ -1321,11 +1392,11 @@ export default function LocalLeadsExplorer({
                         return (
                           <tr
                             key={lead.id}
-                            className={
+                            className={`${tableRowClass} ${
                               selected ? "bg-accent-soft/50" : "bg-surface"
-                            }
+                            }`}
                           >
-                            <td className="px-4 py-4 align-top">
+                            <td className={tableCellClass}>
                               <div className="flex items-start gap-2.5">
                                 <span
                                   aria-hidden="true"
@@ -1335,7 +1406,7 @@ export default function LocalLeadsExplorer({
                                 >
                                   {leadInitials(lead.name)}
                                 </span>
-                                <div className="min-w-0 max-w-[240px]">
+                                <div className="min-w-0">
                                   <button
                                     type="button"
                                     onClick={() => setSelectedId(lead.id)}
@@ -1366,7 +1437,7 @@ export default function LocalLeadsExplorer({
                                 </div>
                               </div>
                             </td>
-                            <td className="px-4 py-4 align-top">
+                            <td className={tableCellClass}>
                               <WebsiteStatusBadge status={lead.websiteStatus} />
                               {lead.websiteUrl ? (
                                 <a
@@ -1383,7 +1454,7 @@ export default function LocalLeadsExplorer({
                                 </p>
                               )}
                             </td>
-                            <td className="px-4 py-4 align-top">
+                            <td className={tableCellClass}>
                               <div className="flex flex-wrap gap-1.5">
                                 <span
                                   className={`${badgeBase} ${
@@ -1429,7 +1500,7 @@ export default function LocalLeadsExplorer({
                                 {LOCAL_LEAD_SOURCE_LABELS[lead.source]}
                               </p>
                             </td>
-                            <td className="max-w-[290px] px-4 py-4 align-top">
+                            <td className={tableCellClass}>
                               {lead.address ? (
                                 <p className="break-words text-xs leading-relaxed text-body">
                                   {lead.address}
@@ -1451,15 +1522,14 @@ export default function LocalLeadsExplorer({
                                   : "Unknown status"}
                               </p>
                             </td>
-                            <td className="px-4 py-4 align-top">
-                              {renderResultActions(lead)}
+                            <td className={tableCellClass}>
+                              {renderResultActions(lead, true)}
                             </td>
                           </tr>
                         );
                       })}
                     </tbody>
-                  </table>
-                </div>
+                </DataTable>
 
                 <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-xs text-muted">

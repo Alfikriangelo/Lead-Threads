@@ -15,6 +15,7 @@ import {
 import { formatDateTime } from "@/lib/format";
 import type { LocalLeadPageResult } from "@/lib/store/types";
 import type { LocalLeadListQueryInput } from "@/lib/validation";
+import DataTable from "./DataTable";
 import {
   IconAlert,
   IconArrowLeft,
@@ -22,6 +23,7 @@ import {
   IconCheck,
   IconExternal,
   IconMap,
+  IconPhone,
   IconSearch,
   IconTrash,
 } from "./icons";
@@ -36,6 +38,10 @@ import {
   emptyStateClass,
   inputClass,
   sectionTitleClass,
+  tableCellClass,
+  tableHeadCellClass,
+  tableHeadClass,
+  tableRowClass,
 } from "./ui";
 
 type SavedListFilter = "all" | LocalWebsiteStatus;
@@ -218,6 +224,122 @@ export default function SavedLocalLeadsTable({
 
   const statusCounts = pageResult.statusCounts;
   const contactCounts = pageResult.contactCounts;
+  const iconActionClass =
+    "inline-flex h-10 w-10 items-center justify-center rounded-full border border-line-strong bg-surface text-body transition-colors hover:border-accent hover:bg-accent-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-60";
+
+  function renderLeadActions(lead: LocalBusinessLeadRecord, dense = false) {
+    const phoneHref = lead.phone
+      ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
+      : null;
+    if (dense) {
+      return (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => void onToggleContacted(lead)}
+            disabled={contactPendingId === lead.id || deletingId === lead.id}
+            aria-pressed={lead.contacted}
+            className={`${buttonSmall} h-10 w-full px-2 text-[11px] ${
+              lead.contacted
+                ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
+                : ""
+            }`}
+          >
+            <IconCheck className="h-3.5 w-3.5" />
+            {contactPendingId === lead.id
+              ? "Saving..."
+              : lead.contacted
+                ? "Contacted"
+                : "Not contacted"}
+          </button>
+          <div className="flex items-center gap-1.5">
+            {lead.googleMapsUrl ? (
+              <a
+                href={lead.googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={iconActionClass}
+                aria-label={`Open ${lead.name} in Google Maps`}
+                title="Open in Google Maps"
+              >
+                <IconMap className="h-4 w-4" />
+              </a>
+            ) : null}
+            {phoneHref ? (
+              <a
+                href={phoneHref}
+                className={iconActionClass}
+                aria-label={`Call ${lead.name}`}
+                title={lead.phone ?? "Call"}
+              >
+                <IconPhone className="h-4 w-4" />
+              </a>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void onDelete(lead)}
+              disabled={deletingId === lead.id}
+              className={`${iconActionClass} text-danger hover:border-danger hover:bg-danger-soft hover:text-danger`}
+              aria-label={`Remove ${lead.name} from saved local leads`}
+              title="Remove from saved local leads"
+            >
+              <IconTrash className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="grid grid-cols-2 gap-2">
+        {lead.googleMapsUrl ? (
+          <a
+            href={lead.googleMapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${buttonSmall} min-h-11 px-3 text-xs`}
+          >
+            Maps
+            <IconExternal className="h-3.5 w-3.5" />
+          </a>
+        ) : null}
+        {phoneHref ? (
+          <a
+            href={phoneHref}
+            className={`${buttonSmall} min-h-11 px-3 text-xs`}
+          >
+            Call
+          </a>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => void onToggleContacted(lead)}
+          disabled={contactPendingId === lead.id || deletingId === lead.id}
+          aria-pressed={lead.contacted}
+          className={`${buttonSmall} min-h-11 px-3 text-xs ${
+            lead.contacted
+              ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
+              : ""
+          }`}
+        >
+          <IconCheck className="h-3.5 w-3.5" />
+          {contactPendingId === lead.id
+            ? "Saving..."
+            : lead.contacted
+              ? "Not contacted"
+              : "Contacted"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void onDelete(lead)}
+          disabled={deletingId === lead.id}
+          className={`${buttonSmall} min-h-11 px-3 text-xs text-danger hover:border-danger hover:bg-danger-soft`}
+        >
+          <IconTrash className="h-3.5 w-3.5" />
+          {deletingId === lead.id ? "Removing..." : "Remove"}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <section
@@ -542,89 +664,42 @@ export default function SavedLocalLeadsTable({
                     </div>
                   </dl>
 
-                  <div className="mt-3.5 grid grid-cols-2 gap-2">
-                    {lead.googleMapsUrl ? (
-                      <a
-                        href={lead.googleMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`${buttonSmall} min-h-11 px-3 text-xs`}
-                      >
-                        Maps
-                        <IconExternal className="h-3.5 w-3.5" />
-                      </a>
-                    ) : null}
-                    {phoneHref ? (
-                      <a
-                        href={phoneHref}
-                        className={`${buttonSmall} min-h-11 px-3 text-xs`}
-                      >
-                        Call
-                      </a>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => void onToggleContacted(lead)}
-                      disabled={
-                        contactPendingId === lead.id ||
-                        deletingId === lead.id
-                      }
-                      aria-pressed={lead.contacted}
-                      className={`${buttonSmall} min-h-11 px-3 text-xs ${
-                        lead.contacted
-                          ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
-                          : ""
-                      }`}
-                    >
-                      <IconCheck className="h-3.5 w-3.5" />
-                      {contactPendingId === lead.id
-                        ? "Saving..."
-                        : lead.contacted
-                          ? "Not contacted"
-                          : "Contacted"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void onDelete(lead)}
-                      disabled={deletingId === lead.id}
-                      className={`${buttonSmall} min-h-11 px-3 text-xs text-danger hover:border-danger hover:bg-danger-soft`}
-                    >
-                      <IconTrash className="h-3.5 w-3.5" />
-                      {deletingId === lead.id ? "Removing..." : "Remove"}
-                    </button>
+                  <div className="mt-3.5">
+                    {renderLeadActions(lead)}
                   </div>
                 </li>
               );
             })}
           </ul>
 
-          <div
-            className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 xl:block"
-            tabIndex={0}
-            role="region"
-            aria-label="Saved local leads table, scroll horizontally if needed"
-          >
-            <table className="w-full min-w-[920px] border-collapse text-left text-sm">
-              <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
-                <tr>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Business
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Website
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Contact
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Location
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
+          <DataTable label="Saved local leads table">
+            <colgroup>
+              <col className="w-[25%]" />
+              <col className="w-[15%]" />
+              <col className="w-[18%]" />
+              <col className="w-[22%]" />
+              <col className="w-[20%]" />
+            </colgroup>
+            <thead className={tableHeadClass}>
+              <tr>
+                <th scope="col" className={tableHeadCellClass}>
+                  Business
+                </th>
+                <th scope="col" className={tableHeadCellClass}>
+                  Website
+                </th>
+                <th scope="col" className={tableHeadCellClass}>
+                  Contact
+                </th>
+                <th scope="col" className={tableHeadCellClass}>
+                  Location
+                </th>
+                <th scope="col" className={tableHeadCellClass}>
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
                 {leads.map((lead) => {
                   const hasCoordinates =
                     lead.latitude !== null && lead.longitude !== null;
@@ -635,8 +710,8 @@ export default function SavedLocalLeadsTable({
                     ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
                     : null;
                   return (
-                    <tr key={lead.id} className="bg-surface align-top">
-                      <td className="px-4 py-4 align-top">
+                    <tr key={lead.id} className={tableRowClass}>
+                      <td className={tableCellClass}>
                         <div className="flex items-start gap-2.5">
                           <span
                             aria-hidden="true"
@@ -671,7 +746,7 @@ export default function SavedLocalLeadsTable({
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-4 align-top">
+                      <td className={tableCellClass}>
                         <WebsiteStatusBadge status={lead.websiteStatus} />
                         {lead.websiteUrl ? (
                           <a
@@ -688,7 +763,7 @@ export default function SavedLocalLeadsTable({
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-4 align-top">
+                      <td className={tableCellClass}>
                         <div className="flex flex-wrap gap-1.5">
                           <span
                             className={`${badgeBase} ${
@@ -735,7 +810,7 @@ export default function SavedLocalLeadsTable({
                           {" · "}Updated {formatDateTime(lead.updatedAt)}
                         </p>
                       </td>
-                      <td className="max-w-[280px] px-4 py-4 align-top">
+                      <td className={tableCellClass}>
                         {lead.address ? (
                           <p className="break-words text-xs leading-relaxed text-body">
                             {lead.address}
@@ -755,65 +830,14 @@ export default function SavedLocalLeadsTable({
                             : "Unknown status"}
                         </p>
                       </td>
-                      <td className="px-4 py-4 align-top">
-                        <div className="flex flex-wrap gap-1.5">
-                          {lead.googleMapsUrl ? (
-                            <a
-                              href={lead.googleMapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={`${buttonSmall} h-10 px-2.5 text-xs`}
-                            >
-                              Maps
-                              <IconExternal className="h-3 w-3" />
-                            </a>
-                          ) : null}
-                          {phoneHref ? (
-                            <a
-                              href={phoneHref}
-                              className={`${buttonSmall} h-10 px-2.5 text-xs`}
-                            >
-                              Call
-                            </a>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => void onToggleContacted(lead)}
-                            disabled={
-                              contactPendingId === lead.id ||
-                              deletingId === lead.id
-                            }
-                            aria-pressed={lead.contacted}
-                            className={`${buttonSmall} h-10 px-2.5 text-xs ${
-                              lead.contacted
-                                ? "border-positive bg-positive-soft text-positive hover:border-positive hover:bg-positive-soft"
-                                : ""
-                            }`}
-                          >
-                            <IconCheck className="h-3 w-3" />
-                            {contactPendingId === lead.id
-                              ? "Saving..."
-                              : lead.contacted
-                                ? "Not contacted"
-                                : "Contacted"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onDelete(lead)}
-                            disabled={deletingId === lead.id}
-                            className={`${buttonSmall} h-10 px-2.5 text-xs text-danger hover:border-danger hover:bg-danger-soft`}
-                          >
-                            <IconTrash className="h-3 w-3" />
-                            {deletingId === lead.id ? "Removing..." : "Remove"}
-                          </button>
-                        </div>
+                      <td className={tableCellClass}>
+                        {renderLeadActions(lead, true)}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
 
           <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted">

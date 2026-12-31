@@ -21,6 +21,7 @@ import {
   SourceBadge,
   TestDataBadge,
 } from "./Badges";
+import DataTable from "./DataTable";
 import SearchResultCard from "./SearchResultCard";
 import {
   IconAlert,
@@ -38,6 +39,8 @@ import {
   emptyStateClass,
   hintClass,
   sectionTitleClass,
+  tableHeadCellClass,
+  tableHeadClass,
 } from "./ui";
 
 const filterChipBase =
@@ -785,7 +788,7 @@ export default function SearchResultsSection({
       ) : (
         <>
           <ul
-            className="mt-4 grid gap-3 lg:hidden"
+            className="mt-4 grid gap-3 xl:hidden"
             aria-label="Search results"
             aria-busy={loadingResults}
           >
@@ -799,40 +802,37 @@ export default function SearchResultsSection({
               />
             ))}
           </ul>
-          <div
-            className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 lg:block"
-            tabIndex={0}
-            role="region"
-            aria-label="Search results table, scroll horizontally if needed"
-            aria-busy={loadingResults}
-          >
-            <table className="w-full min-w-[960px] border-collapse text-left text-sm">
-              <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
-                <tr>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Post
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    AI analysis
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Lead
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {items.map((item) => (
-                  <SearchResultCard
-                    key={`${history.id}-${item.post.id}`}
-                    item={item}
-                    analyze={analyze}
-                    aiAnalysisCap={aiAnalysisCap}
-                    variant="row"
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable label="Search results table" busy={loadingResults}>
+            <colgroup>
+              <col className="w-[32%]" />
+              <col className="w-[47%]" />
+              <col className="w-[21%]" />
+            </colgroup>
+            <thead className={tableHeadClass}>
+              <tr>
+                <th scope="col" className={tableHeadCellClass}>
+                  Post
+                </th>
+                <th scope="col" className={tableHeadCellClass}>
+                  AI analysis
+                </th>
+                <th scope="col" className={tableHeadCellClass}>
+                  Lead
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {items.map((item) => (
+                <SearchResultCard
+                  key={`${history.id}-${item.post.id}`}
+                  item={item}
+                  analyze={analyze}
+                  aiAnalysisCap={aiAnalysisCap}
+                  variant="row"
+                />
+              ))}
+            </tbody>
+          </DataTable>
 
           {totalPages > 1 ? (
             <nav

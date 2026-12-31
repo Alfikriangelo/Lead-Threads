@@ -58,5 +58,21 @@ export const alertWarningClass =
 export const emptyStateClass =
   "flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line-strong bg-surface/70 px-6 py-10 text-center";
 
+/* Shared data-table recipe: one density, one divider, one hover target. */
+export const tableWrapClass =
+  "mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 xl:block";
+
+export const tableClass =
+  "w-full table-fixed border-collapse text-left text-sm";
+
+export const tableHeadClass = "border-b border-line bg-paper/70";
+
+export const tableHeadCellClass =
+  "px-4 py-2.5 text-left text-[0.6875rem] font-semibold uppercase tracking-[0.1em] text-muted";
+
+export const tableRowClass = "align-top transition-colors hover:bg-paper/50";
+
+export const tableCellClass = "px-4 py-4 align-top";
+
 export const avatarClass =
   "flex shrink-0 items-center justify-center rounded-full bg-accent-soft font-semibold uppercase text-accent-dark";

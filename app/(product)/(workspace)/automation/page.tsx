@@ -6,6 +6,7 @@ import {
   StatusBadge,
 } from "@/components/app/Badges";
 import AutomationJobRetryButton from "@/components/app/AutomationJobRetryButton";
+import DataTable from "@/components/app/DataTable";
 import RunScheduleButton from "@/components/app/RunScheduleButton";
 import {
   isRetryableAutomationJob,
@@ -36,6 +37,10 @@ import {
   eyebrowClass,
   pageTitleClass,
   sectionTitleClass,
+  tableCellClass,
+  tableHeadCellClass,
+  tableHeadClass,
+  tableRowClass,
 } from "@/components/app/ui";
 import { requireUser } from "@/lib/auth";
 import {
@@ -222,10 +227,10 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
   const hourly = insight.sendSource === "hourly_automation";
 
   return (
-    <tr className="align-top">
-      <td className="px-4 py-4 align-top">
-        <div className="min-w-0 max-w-[420px] space-y-2.5 xl:min-w-[220px]">
-          <div className="flex flex-wrap items-center gap-2">
+    <tr className={tableRowClass}>
+      <td className={tableCellClass}>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="break-words text-sm font-semibold text-ink">
               {authorLabel}
             </span>
@@ -238,50 +243,50 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
             >
               {sentLabel}
             </span>
-            <PriorityBadge priority={insight.analysis.priority} />
-            <StatusBadge status={insight.leadStatus} />
           </div>
-          <p className="whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-ink">
+          <p className="whitespace-pre-line break-words text-[0.8125rem] leading-relaxed text-body">
             {truncate(insight.post.content, 320)}
           </p>
-          <p className="text-xs leading-relaxed text-muted">
-            {insight.analysis.classification}
-            {insight.post.publishedAt
-              ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
-              : ""}
-          </p>
-        </div>
-      </td>
-      <td className="px-4 py-4 align-top">
-        <div className="min-w-0 max-w-[420px] space-y-2 xl:min-w-[220px]">
-          <p className="whitespace-pre-line break-words rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5 text-[0.8125rem] leading-relaxed text-ink">
-            {insight.replyContent}
-          </p>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-            <span>
-              Sent{" "}
-              <time dateTime={insight.sentAt}>
-                {formatDateTime(insight.sentAt)}
-              </time>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+            <PriorityBadge priority={insight.analysis.priority} />
+            <StatusBadge status={insight.leadStatus} />
+            <span className="break-words">
+              {insight.analysis.classification}
+              {insight.post.publishedAt
+                ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
+                : ""}
             </span>
-            <span aria-hidden="true">·</span>
-            <span>Lead score {insight.analysis.score}/100</span>
-            {insight.remoteReplyId ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="break-all">
-                  Threads reply ID {insight.remoteReplyId}
-                </span>
-              </>
-            ) : null}
-          </p>
+          </div>
         </div>
       </td>
-      <td className="px-4 py-4 align-top">
-        <div className="flex min-w-[110px] flex-col gap-2">
+      <td className={tableCellClass}>
+        <p className="whitespace-pre-line break-words border-l-2 border-accent-line pl-3 text-[0.8125rem] leading-relaxed text-ink">
+          {insight.replyContent}
+        </p>
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-3 text-xs tabular-nums text-muted">
+          <span>
+            Sent{" "}
+            <time dateTime={insight.sentAt}>
+              {formatDateTime(insight.sentAt)}
+            </time>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>Score {insight.analysis.score}/100</span>
+          {insight.remoteReplyId ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="break-all">
+                Reply ID {insight.remoteReplyId}
+              </span>
+            </>
+          ) : null}
+        </p>
+      </td>
+      <td className={tableCellClass}>
+        <div className="flex flex-col items-start gap-1">
           <Link
             href={`/leads/${insight.leadId}`}
-            className={`${buttonSmall} h-10 px-3 text-xs xl:h-8`}
+            className={`${buttonSmall} h-10 px-3 text-xs`}
             aria-label={`Open lead from ${authorLabel} sent ${formatDateTime(insight.sentAt)}`}
           >
             Open lead
@@ -292,7 +297,7 @@ function SentPostInsight({ insight }: { insight: AutomationSentReply }) {
               href={insight.post.permalink}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline xl:min-h-8"
+              className="inline-flex min-h-10 items-center gap-1.5 px-2 text-xs font-medium text-body underline-offset-4 hover:text-accent hover:underline"
             >
               Open post
               <IconExternal className="h-3.5 w-3.5" />
@@ -338,7 +343,7 @@ function SentPostCard({ insight }: { insight: AutomationSentReply }) {
           ? ` · Published ${formatDateTime(insight.post.publishedAt)}`
           : ""}
       </p>
-      <p className="mt-3 whitespace-pre-line break-words rounded-[14px] border border-accent-line bg-accent-soft/60 p-3.5 text-[0.8125rem] leading-relaxed text-ink">
+      <p className="mt-3 whitespace-pre-line break-words border-l-2 border-accent-line pl-3 text-[0.8125rem] leading-relaxed text-ink">
         {insight.replyContent}
       </p>
       <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
@@ -413,6 +418,12 @@ function formatDuration(startedAt: string, finishedAt: string): string {
   return `${minutes}m ${seconds}s`;
 }
 
+function clockLabel(value: string): string {
+  const formatted = formatDateTime(value);
+  const parts = formatted.split(", ");
+  return parts.length >= 3 ? parts.slice(2).join(", ") : formatted;
+}
+
 function RunMetrics({
   run,
   view,
@@ -421,16 +432,25 @@ function RunMetrics({
   view: AutomationRunView;
 }) {
   return (
-    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-body">
-      <span>{run.fetchedCount} fetched</span>
+    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-body">
+      <span>
+        <span className="font-semibold text-ink">{run.fetchedCount}</span>{" "}
+        fetched
+      </span>
       <span aria-hidden="true" className="text-muted">
         ·
       </span>
-      <span>{run.leadsSavedCount} leads saved</span>
+      <span>
+        <span className="font-semibold text-ink">{run.leadsSavedCount}</span>{" "}
+        leads saved
+      </span>
       <span aria-hidden="true" className="text-muted">
         ·
       </span>
-      <span>{run.repliedCount} auto-sent</span>
+      <span>
+        <span className="font-semibold text-ink">{run.repliedCount}</span>{" "}
+        auto-sent
+      </span>
       {view.analysisProgressText ? (
         <>
           <span aria-hidden="true" className="text-muted">
@@ -1637,35 +1657,38 @@ export default async function AutomationPage({
               </p>
             ) : null}
             <ul
-              className="mt-4 grid gap-3 lg:hidden"
+              className="mt-4 grid gap-3 xl:hidden"
               aria-label="Auto-sent post insights"
             >
               {sentReplies.map((insight) => (
                 <SentPostCard key={insight.replyId} insight={insight} />
               ))}
             </ul>
-            <div className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 lg:block">
-              <table className="w-full min-w-[760px] border-collapse text-left text-sm">
-                <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
-                  <tr>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Post
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Reply sent
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {sentReplies.map((insight) => (
-                    <SentPostInsight key={insight.replyId} insight={insight} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable label="Auto-sent post insights table">
+              <colgroup>
+                <col className="w-[37%]" />
+                <col className="w-[47%]" />
+                <col className="w-[16%]" />
+              </colgroup>
+              <thead className={tableHeadClass}>
+                <tr>
+                  <th scope="col" className={tableHeadCellClass}>
+                    Post
+                  </th>
+                  <th scope="col" className={tableHeadCellClass}>
+                    Reply sent
+                  </th>
+                  <th scope="col" className={tableHeadCellClass}>
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {sentReplies.map((insight) => (
+                  <SentPostInsight key={insight.replyId} insight={insight} />
+                ))}
+              </tbody>
+            </DataTable>
           </>
         )}
 
@@ -1762,7 +1785,7 @@ export default async function AutomationPage({
         ) : (
           <>
             <ul
-              className="mt-4 grid gap-3 lg:hidden"
+              className="mt-4 grid gap-3 xl:hidden"
               aria-label="Automation run history"
             >
               {runs.map((run) => {
@@ -1837,100 +1860,95 @@ export default async function AutomationPage({
                 );
               })}
             </ul>
-            <div className="mt-4 hidden overflow-x-auto rounded-card border border-line bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 lg:block">
-              <table className="w-full min-w-[760px] border-collapse text-left text-sm">
-                <thead className="bg-paper/70 text-[0.6875rem] uppercase tracking-[0.1em] text-muted">
-                  <tr>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Run
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Timing
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Results
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {runs.map((run) => {
-                    const view = runView(run);
-                    return (
-                      <tr key={run.id} className="align-top">
-                        <td className="px-4 py-4 align-top">
-                          <div className="min-w-0 max-w-[320px] space-y-2 xl:min-w-[180px]">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="break-words text-sm font-medium text-ink">
-                                {scheduleLabel(run)}
-                              </span>
-                              <span
-                                className={`${badgeBase} border-line bg-paper text-muted`}
-                              >
-                                {run.trigger === "manual"
-                                  ? "Manual run"
-                                  : "Hourly run"}
-                              </span>
-                              <ScheduleRunStatusBadge status={view.status} />
-                            </div>
-                            {run.goal.trim() && run.keywords.length > 0 ? (
-                              <p className="break-words text-xs text-muted">
-                                Keywords: {run.keywords.join(", ")}
-                              </p>
-                            ) : null}
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 align-top">
-                          <div className="min-w-0 space-y-1 text-xs text-muted xl:min-w-[150px]">
-                            <p>
-                              Started{" "}
-                              <time dateTime={run.startedAt}>
-                                {formatDateTime(run.startedAt)}
-                              </time>
-                            </p>
-                            <p>
-                              Finished{" "}
-                              <time dateTime={run.finishedAt}>
-                                {formatDateTime(run.finishedAt)}
-                              </time>
-                            </p>
-                            <p>
-                              Duration{" "}
-                              {formatDuration(run.startedAt, run.finishedAt)}
-                            </p>
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 align-top">
-                          <div className="min-w-0 max-w-[420px] xl:min-w-[220px]">
-                            <RunMetrics run={run} view={view} />
-                            {view.errorMessage ? (
-                              <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
-                                {view.errorMessage}
-                              </p>
-                            ) : null}
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 align-top">
-                          {run.searchHistoryId ? (
-                            <Link
-                              href={`/history/${run.searchHistoryId}`}
-                              className={`${buttonSmall} h-10 px-3 text-xs xl:h-8`}
-                              aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
+            <DataTable label="Automation run history table">
+              <colgroup>
+                <col className="w-[38%]" />
+                <col className="w-[22%]" />
+                <col className="w-[25%]" />
+                <col className="w-[15%]" />
+              </colgroup>
+              <thead className={tableHeadClass}>
+                <tr>
+                  <th scope="col" className={tableHeadCellClass}>
+                    Run
+                  </th>
+                  <th scope="col" className={tableHeadCellClass}>
+                    Timing
+                  </th>
+                  <th scope="col" className={tableHeadCellClass}>
+                    Results
+                  </th>
+                  <th scope="col" className={tableHeadCellClass}>
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {runs.map((run) => {
+                  const view = runView(run);
+                  return (
+                    <tr key={run.id} className={tableRowClass}>
+                      <td className={tableCellClass}>
+                        <div className="space-y-2">
+                          <p className="break-words text-sm font-semibold leading-snug text-ink">
+                            {scheduleLabel(run)}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`${badgeBase} border-line bg-paper text-body`}
                             >
-                              View results
-                            </Link>
-                          ) : (
-                            <span className="text-xs text-muted">No history</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                              {run.trigger === "manual"
+                                ? "Manual run"
+                                : "Hourly run"}
+                            </span>
+                            <ScheduleRunStatusBadge status={view.status} />
+                          </div>
+                          {run.goal.trim() && run.keywords.length > 0 ? (
+                            <p className="break-words text-xs leading-relaxed text-muted">
+                              Keywords: {run.keywords.join(", ")}
+                            </p>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className={`${tableCellClass} text-xs tabular-nums`}>
+                        <p className="font-medium text-ink">
+                          <time dateTime={run.startedAt}>
+                            {formatDateTime(run.startedAt)}
+                          </time>
+                        </p>
+                        <p className="mt-1 text-muted">
+                          <span className="font-medium text-body">
+                            {formatDuration(run.startedAt, run.finishedAt)}
+                          </span>{" "}
+                          · finished {clockLabel(run.finishedAt)}
+                        </p>
+                      </td>
+                      <td className={tableCellClass}>
+                        <RunMetrics run={run} view={view} />
+                        {view.errorMessage ? (
+                          <p className="mt-1.5 break-words text-xs leading-relaxed text-warning">
+                            {view.errorMessage}
+                          </p>
+                        ) : null}
+                      </td>
+                      <td className={tableCellClass}>
+                        {run.searchHistoryId ? (
+                          <Link
+                            href={`/history/${run.searchHistoryId}`}
+                            className={`${buttonSmall} h-10 px-3 text-xs`}
+                            aria-label={`View search results from ${formatDateTime(run.startedAt)}`}
+                          >
+                            View results
+                          </Link>
+                        ) : (
+                          <span className="text-xs text-muted">No history</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </DataTable>
           </>
         )}
 
