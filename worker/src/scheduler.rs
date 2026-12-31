@@ -239,6 +239,7 @@ async fn alert_for_queue_health(
     user_id: &str,
     now_value: f64,
 ) {
+    crate::automation_reply::reconcile_recurring_reply_error_alert(db, user_id, now_value).await;
     // Older permanent reply-target failures were dead-lettered. Retrying
     // cannot fix them, so complete them quietly and clear stale alerts.
     if let Ok(jobs) = db::list_automation_jobs(db, user_id, 200).await {

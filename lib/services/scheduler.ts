@@ -26,6 +26,7 @@ import {
   isSendableLeadStatus,
   loadScheduledAutomationSendState,
   matchesScheduleGoalStrictly,
+  reconcileRecurringReplyErrorAlert,
   recordAutomationOutcome,
   sendAutomatedReplyForScheduledItem,
   type AutomationSendState,
@@ -217,6 +218,7 @@ async function alertForQueueHealth(input: {
 }): Promise<void> {
   const { store, userId, now } = input;
   try {
+    await reconcileRecurringReplyErrorAlert(store, userId, now.getTime());
     const jobs = await store.listAutomationJobs(userId, { limit: 200 });
     let changed = false;
     for (const job of jobs) {

@@ -1777,6 +1777,52 @@ describe("hourly search scheduler", () => {
     );
   });
 
+  it("resolves a stale recurring reply-error alert once the error window has passed", async () => {
+    const store = new DemoStore();
+    const userId = `sched-stale-recurring-${crypto.randomUUID()}`;
+    const schedule = await store.saveSearchSchedule(
+      scheduleFor(userId, { autoReply: false }),
+    );
+    await store.recordAutomationAlert({
+      userId,
+      alertKey: "auto_reply_recurring_error",
+      severity: "warning",
+      title: "Auto-reply failures are recurring",
+      message: "3 replies failed in the last hour. Latest: The requested resource does not exist",
+      metadata: { count: 3 },
+    });
+    for (let index = 0; index < 3; index += 1) {
+      await store.recordAutomationEvent({
+        userId,
+        kind: "auto_reply_error",
+        level: "error",
+        message: "The requested resource does not exist",
+        metadata: { permanent: false },
+      });
+    }
+
+    const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    await runScheduledAnalysisQueue({
+      store,
+      schedules: [schedule],
+      now: () => later,
+      budgetMs: 30_000,
+    });
+
+    const active = await store.listAutomationAlerts(userId);
+    assert.equal(
+      active.some((alert) => alert.alertKey === "auto_reply_recurring_error"),
+      false,
+    );
+    const all = await store.listAutomationAlerts(userId, {
+      includeResolved: true,
+    });
+    assert.ok(
+      all.find((alert) => alert.alertKey === "auto_reply_recurring_error")
+        ?.resolvedAt,
+    );
+  });
+
   it("clears stale dead-lettered reply jobs whose Threads target is permanently unavailable", async () => {
     const store = new DemoStore();
     const userId = `sched-dead-permanent-${crypto.randomUUID()}`;

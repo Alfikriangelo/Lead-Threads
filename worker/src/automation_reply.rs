@@ -225,8 +225,12 @@ pub fn matches_schedule_goal_strictly(history: &SearchHistoryRecord, item: &Sear
     }
 }
 
-async fn count_recent_auto_reply_errors(db: &D1Database, user_id: &str) -> i64 {
-    let events = match db::list_automation_events(
+async fn read_recent_auto_reply_errors(
+    db: &D1Database,
+    user_id: &str,
+    now_value: f64,
+) -> Option<i64> {
+    let events = db::list_automation_events(
         db,
         user_id,
         50,
@@ -235,22 +239,44 @@ async fn count_recent_auto_reply_errors(db: &D1Database, user_id: &str) -> i64 {
         Some("auto_reply_error"),
     )
     .await
-    {
-        Ok(events) => events,
-        Err(_) => return 0,
+    .ok()?;
+    let cutoff = now_value - RECURRING_REPLY_ERROR_WINDOW_MS;
+    Some(
+        events
+            .iter()
+            .filter(|event| {
+                if event.metadata.get("permanent").and_then(Value::as_bool) == Some(true) {
+                    return false;
+                }
+                crate::http_client::parse_time_ms(&event.created_at)
+                    .map(|created| created >= cutoff)
+                    .unwrap_or(false)
+            })
+            .count() as i64,
+    )
+}
+
+async fn count_recent_auto_reply_errors(db: &D1Database, user_id: &str) -> i64 {
+    read_recent_auto_reply_errors(db, user_id, now_ms())
+        .await
+        .unwrap_or(0)
+}
+
+/// Resolves the recurring auto-reply alert once fewer than the threshold of
+/// non-permanent errors remain inside the rolling hour window. Runs on every
+/// scheduler tick so an old alert cannot stay active merely because no new
+/// reply was sent.
+pub async fn reconcile_recurring_reply_error_alert(
+    db: &D1Database,
+    user_id: &str,
+    now_value: f64,
+) {
+    let Some(count) = read_recent_auto_reply_errors(db, user_id, now_value).await else {
+        return;
     };
-    let cutoff = now_ms() - RECURRING_REPLY_ERROR_WINDOW_MS;
-    events
-        .iter()
-        .filter(|event| {
-            if event.metadata.get("permanent").and_then(Value::as_bool) == Some(true) {
-                return false;
-            }
-            crate::http_client::parse_time_ms(&event.created_at)
-                .map(|created| created >= cutoff)
-                .unwrap_or(false)
-        })
-        .count() as i64
+    if count < RECURRING_REPLY_ERROR_THRESHOLD {
+        resolve_alert_safe(db, user_id, "auto_reply_recurring_error").await;
+    }
 }
 
 async fn maybe_raise_recurring_reply_error_alert(
@@ -732,7 +758,7 @@ pub async fn send_automated_reply_for_scheduled_item(
         Some(&metadata),
     )
     .await;
-    if count_recent_auto_reply_errors(db, user_id).await == 0 {
+    if count_recent_auto_reply_errors(db, user_id).await < RECURRING_REPLY_ERROR_THRESHOLD {
         resolve_alert_safe(db, user_id, "auto_reply_recurring_error").await;
     }
     Ok(AutomatedReplyOutcome::Sent)

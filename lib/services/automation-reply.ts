@@ -42,24 +42,61 @@ const GLOBAL_REPLY_ERROR_CODES = new Set<ConnectorError["code"]>([
 const RECURRING_REPLY_ERROR_WINDOW_MS = 60 * 60_000;
 const RECURRING_REPLY_ERROR_THRESHOLD = 3;
 
+function countEventsInRecurringWindow(
+  events: Awaited<ReturnType<DataStore["listAutomationEvents"]>>,
+  nowMs: number,
+): number {
+  const cutoff = nowMs - RECURRING_REPLY_ERROR_WINDOW_MS;
+  return events.filter((event) => {
+    if (event.metadata?.permanent === true) return false;
+    const createdMs = Date.parse(event.createdAt);
+    return Number.isFinite(createdMs) && createdMs >= cutoff;
+  }).length;
+}
+
 async function countRecentAutoReplyErrors(
   store: DataStore,
   userId: string,
+  nowMs: number = Date.now(),
 ): Promise<number> {
   try {
     const events = await store.listAutomationEvents(userId, {
       kind: "auto_reply_error",
       limit: 50,
     });
-    const cutoff = Date.now() - RECURRING_REPLY_ERROR_WINDOW_MS;
-    return events.filter((event) => {
-      if (event.metadata?.permanent === true) return false;
-      const createdMs = Date.parse(event.createdAt);
-      return Number.isFinite(createdMs) && createdMs >= cutoff;
-    }).length;
+    return countEventsInRecurringWindow(events, nowMs);
   } catch {
     return 0;
   }
+}
+
+/**
+ * Resolves the recurring auto-reply alert once fewer than the threshold of
+ * non-permanent errors remain inside the rolling hour window. Runs on every
+ * scheduler tick so an old alert cannot stay active merely because no new
+ * reply was sent.
+ */
+export async function reconcileRecurringReplyErrorAlert(
+  store: DataStore,
+  userId: string,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  let events;
+  try {
+    events = await store.listAutomationEvents(userId, {
+      kind: "auto_reply_error",
+      limit: 50,
+    });
+  } catch {
+    return;
+  }
+  if (
+    countEventsInRecurringWindow(events, nowMs) >=
+    RECURRING_REPLY_ERROR_THRESHOLD
+  ) {
+    return;
+  }
+  await resolveAutomationAlertSafe(store, userId, "auto_reply_recurring_error");
 }
 
 async function maybeRaiseRecurringReplyErrorAlert(
@@ -486,7 +523,10 @@ export async function sendAutomatedReplyForScheduledItem(input: {
         score: detail.analysis.score,
       },
     });
-    if ((await countRecentAutoReplyErrors(store, userId)) === 0) {
+    if (
+      (await countRecentAutoReplyErrors(store, userId)) <
+      RECURRING_REPLY_ERROR_THRESHOLD
+    ) {
       await resolveAutomationAlertSafe(
         store,
         userId,
