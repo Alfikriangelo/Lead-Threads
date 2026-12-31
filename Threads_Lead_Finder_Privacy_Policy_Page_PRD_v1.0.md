@@ -111,7 +111,7 @@ provider, document: - Provider name. - Purpose. - Categories of
 information sent. - Whether the provider may retain or use submitted
 data under its own terms. - Link to the provider's privacy policy and
 relevant data-processing terms, where applicable.
-
+pa maks
 Potential providers to verify before publication: - **Meta Platforms /
 Threads API:** authentication and API access. - **Groq:** AI
 classification or text analysis, if post text is sent to Groq. -
