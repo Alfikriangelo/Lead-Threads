@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/client";
 import {
   LOCAL_LEAD_CONFIDENCE_LABELS,
@@ -25,11 +25,15 @@ import {
   IconCheck,
   IconExternal,
   IconMap,
-  IconPhone,
   IconSearch,
+  IconSend,
   IconTrash,
 } from "./icons";
 import DataTable from "./DataTable";
+import {
+  LocalLeadOutreachCard,
+  LocalLeadWhatsAppLink,
+} from "./LocalLeadOutreach";
 import LocalLeadsMap from "./LocalLeadsMap";
 import {
   alertErrorClass,
@@ -642,9 +646,6 @@ export default function LocalLeadsExplorer({
     lead: LocalBusinessLeadRecord,
     dense = false,
   ) {
-    const phoneHref = lead.phone
-      ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-      : null;
     if (dense) {
       return (
         <div className="flex flex-col gap-1.5">
@@ -679,15 +680,15 @@ export default function LocalLeadsExplorer({
                 <IconMap className="h-4 w-4" />
               </a>
             ) : null}
-            {phoneHref ? (
-              <a
-                href={phoneHref}
+            {lead.phone ? (
+              <LocalLeadWhatsAppLink
+                lead={lead}
                 className={iconActionClass}
-                aria-label={`Call ${lead.name}`}
-                title={lead.phone ?? "Call"}
+                aria-label={`Chat with ${lead.name} on WhatsApp`}
+                title={`WhatsApp ${lead.phone}`}
               >
-                <IconPhone className="h-4 w-4" />
-              </a>
+                <IconSend className="h-4 w-4" />
+              </LocalLeadWhatsAppLink>
             ) : null}
             <button
               type="button"
@@ -716,13 +717,14 @@ export default function LocalLeadsExplorer({
             <IconExternal className="h-3.5 w-3.5" />
           </a>
         ) : null}
-        {phoneHref ? (
-          <a
-            href={phoneHref}
+        {lead.phone ? (
+          <LocalLeadWhatsAppLink
+            lead={lead}
             className={`${buttonSmall} min-h-11 px-3 text-xs`}
           >
-            Call
-          </a>
+            <IconSend className="h-3.5 w-3.5" />
+            WhatsApp
+          </LocalLeadWhatsAppLink>
         ) : null}
         <button
           type="button"
@@ -1194,9 +1196,6 @@ export default function LocalLeadsExplorer({
                     const closed =
                       lead.businessStatus !== null &&
                       lead.businessStatus !== "OPERATIONAL";
-                    const phoneHref = lead.phone
-                      ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-                      : null;
                     return (
                       <li
                         key={lead.id}
@@ -1293,13 +1292,13 @@ export default function LocalLeadsExplorer({
                           <div className="min-w-0">
                             <dt className="font-medium text-muted">Phone</dt>
                             <dd className="mt-0.5 break-words text-body">
-                              {lead.phone && phoneHref ? (
-                                <a
-                                  href={phoneHref}
+                              {lead.phone ? (
+                                <LocalLeadWhatsAppLink
+                                  lead={lead}
                                   className="text-accent underline-offset-2 hover:underline"
                                 >
                                   {lead.phone}
-                                </a>
+                                </LocalLeadWhatsAppLink>
                               ) : (
                                 "No public phone"
                               )}
@@ -1325,6 +1324,8 @@ export default function LocalLeadsExplorer({
                             </dd>
                           </div>
                         </dl>
+
+                        <LocalLeadOutreachCard lead={lead} className="mt-3" />
 
                         <div className="mt-3.5">
                           {renderResultActions(lead)}
@@ -1372,16 +1373,13 @@ export default function LocalLeadsExplorer({
                         const closed =
                           lead.businessStatus !== null &&
                           lead.businessStatus !== "OPERATIONAL";
-                        const phoneHref = lead.phone
-                          ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-                          : null;
                         return (
-                          <tr
-                            key={lead.id}
-                            className={`${tableRowClass} ${
-                              selected ? "bg-accent-soft/50" : "bg-surface"
-                            }`}
-                          >
+                          <Fragment key={lead.id}>
+                            <tr
+                              className={`${tableRowClass} ${
+                                selected ? "bg-accent-soft/50" : "bg-surface"
+                              }`}
+                            >
                             <td className={tableCellClass}>
                               <div className="flex items-start gap-2.5">
                                 <span
@@ -1468,13 +1466,13 @@ export default function LocalLeadsExplorer({
                                 ) : null}
                               </div>
                               <p className="mt-2 break-words text-xs">
-                                {lead.phone && phoneHref ? (
-                                  <a
-                                    href={phoneHref}
+                                {lead.phone ? (
+                                  <LocalLeadWhatsAppLink
+                                    lead={lead}
                                     className="text-accent underline-offset-2 hover:underline"
                                   >
                                     {lead.phone}
-                                  </a>
+                                  </LocalLeadWhatsAppLink>
                                 ) : (
                                   <span className="text-muted">
                                     No public phone
@@ -1512,6 +1510,12 @@ export default function LocalLeadsExplorer({
                               {renderResultActions(lead, true)}
                             </td>
                           </tr>
+                          <tr>
+                            <td colSpan={5} className="px-4 pb-4 pt-0">
+                              <LocalLeadOutreachCard lead={lead} />
+                            </td>
+                          </tr>
+                          </Fragment>
                         );
                       })}
                     </tbody>

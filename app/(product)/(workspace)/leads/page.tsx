@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Fragment } from "react";
 import {
   CategoryBadge,
   PriorityBadge,
@@ -8,6 +9,10 @@ import {
   TestDataBadge,
 } from "@/components/app/Badges";
 import DataTable from "@/components/app/DataTable";
+import {
+  LocalLeadOutreachCard,
+  LocalLeadWhatsAppLink,
+} from "@/components/app/LocalLeadOutreach";
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -232,9 +237,6 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                 <>
                   <ul className="grid gap-3 xl:hidden" aria-label="Local business leads">
                     {contactedLocalLeads.map((lead) => {
-                      const phoneHref = lead.phone
-                        ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-                        : null;
                       return (
                         <li key={`local-${lead.id}`} className={`${cardClass} p-4`}>
                           <div className="flex items-start justify-between gap-3">
@@ -262,13 +264,13 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                             </p>
                           ) : null}
                           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                            {lead.phone && phoneHref ? (
-                              <a
-                                href={phoneHref}
+                            {lead.phone ? (
+                              <LocalLeadWhatsAppLink
+                                lead={lead}
                                 className="font-medium text-accent hover:underline"
                               >
                                 {lead.phone}
-                              </a>
+                              </LocalLeadWhatsAppLink>
                             ) : (
                               <span className="text-muted">No phone</span>
                             )}
@@ -287,6 +289,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                               Contacted {formatDate(lead.contactedAt)}
                             </span>
                           </div>
+                          <LocalLeadOutreachCard lead={lead} className="mt-3" />
                         </li>
                       );
                     })}
@@ -321,11 +324,9 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                     </thead>
                     <tbody className="divide-y divide-line">
                       {contactedLocalLeads.map((lead) => {
-                        const phoneHref = lead.phone
-                          ? `tel:${lead.phone.replace(/[^\d+]/g, "")}`
-                          : null;
                         return (
-                          <tr key={`local-${lead.id}`} className={tableRowClass}>
+                          <Fragment key={`local-${lead.id}`}>
+                          <tr className={tableRowClass}>
                             <td className={tableCellClass}>
                               <p className="break-words text-sm font-semibold text-ink">
                                 {lead.name}
@@ -356,13 +357,13 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                               </span>
                             </td>
                             <td className={`${tableCellClass} text-xs`}>
-                              {lead.phone && phoneHref ? (
-                                <a
-                                  href={phoneHref}
+                              {lead.phone ? (
+                                <LocalLeadWhatsAppLink
+                                  lead={lead}
                                   className="font-medium text-accent hover:underline"
                                 >
                                   {lead.phone}
-                                </a>
+                                </LocalLeadWhatsAppLink>
                               ) : (
                                 <span className="text-muted">—</span>
                               )}
@@ -379,6 +380,12 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
                               </Link>
                             </td>
                           </tr>
+                          <tr>
+                            <td colSpan={5} className="px-4 pb-4 pt-0">
+                              <LocalLeadOutreachCard lead={lead} />
+                            </td>
+                          </tr>
+                          </Fragment>
                         );
                       })}
                     </tbody>
