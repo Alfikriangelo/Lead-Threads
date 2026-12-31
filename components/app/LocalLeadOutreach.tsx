@@ -11,11 +11,8 @@ import {
 import { apiRequest } from "@/lib/client";
 import { copyText } from "@/lib/clipboard";
 import type { LocalBusinessLeadRecord } from "@/lib/domain";
-import {
-  buildLocalLeadOutreachMessage,
-  buildLocalLeadWhatsAppUrl,
-} from "@/lib/local-lead-outreach";
-import { IconCheck, IconCopy, IconSend } from "./icons";
+import { buildLocalLeadWhatsAppUrl } from "@/lib/local-lead-outreach";
+import { IconCheck, IconCopy, IconSend, IconSparkles } from "./icons";
 
 type LeadOutreachStatus = "idle" | "loading" | "ready" | "error";
 
@@ -129,12 +126,9 @@ function useLeadOutreachState(leadId: string): LeadOutreachState {
 
 function useLeadOutreachMessage(lead: LocalBusinessLeadRecord) {
   const state = useLeadOutreachState(lead.id);
-  // Before the AI message loads, use the deterministic neutral-greeting
-  // template so SSR and hydration always match.
-  const message =
-    state.message ??
-    buildLocalLeadOutreachMessage(lead, { greeting: null });
-  return { message, state };
+  // No suggestion is generated or attached until the user explicitly asks for
+  // it; links open wa.me without prefilled text until then.
+  return { message: state.message, state };
 }
 
 type LocalLeadWhatsAppLinkProps = Omit<
@@ -151,7 +145,7 @@ export function LocalLeadWhatsAppLink({
   ...anchorProps
 }: LocalLeadWhatsAppLinkProps) {
   const { message } = useLeadOutreachMessage(lead);
-  const href = buildLocalLeadWhatsAppUrl(lead, { message });
+  const href = buildLocalLeadWhatsAppUrl(lead, { message: message ?? null });
   if (!href) {
     return <span className={anchorProps.className}>{children}</span>;
   }
@@ -184,6 +178,7 @@ export function LocalLeadOutreachCard({
   }, [copied]);
 
   async function onCopy() {
+    if (!message) return;
     const ok = await copyText(message);
     setCopied(ok ? "ok" : "error");
   }
@@ -191,16 +186,25 @@ export function LocalLeadOutreachCard({
   return (
     <details
       className={`rounded-control border border-line bg-paper/60 px-3 py-2 text-xs ${className}`}
-      onToggle={(event) => {
-        if (event.currentTarget.open) {
-          void loadLeadOutreachMessage(lead);
-        }
-      }}
     >
       <summary className="cursor-pointer select-none font-medium text-ink marker:text-muted">
         Rekomendasi pesan WhatsApp
       </summary>
-      {state.status === "loading" ? (
+      {state.status === "idle" ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadLeadOutreachMessage(lead)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-control border border-line-strong bg-surface px-3 text-[11px] font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft"
+          >
+            <IconSparkles className="h-3.5 w-3.5" />
+            Buat rekomendasi pesan
+          </button>
+          <span className="text-[11px] leading-relaxed text-muted">
+            Dibuat AI dari data Google Maps saat diminta.
+          </span>
+        </div>
+      ) : state.status === "loading" ? (
         <p className="mt-2 text-[11px] leading-relaxed text-muted">
           Menyusun pesan AI dari data Google Maps…
         </p>
@@ -209,7 +213,7 @@ export function LocalLeadOutreachCard({
           role="alert"
           className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-relaxed text-danger"
         >
-          Gagal membuat pesan AI, menampilkan template.
+          Gagal membuat pesan AI.
           <button
             type="button"
             onClick={() => void loadLeadOutreachMessage(lead)}
@@ -218,41 +222,45 @@ export function LocalLeadOutreachCard({
             Coba lagi
           </button>
         </p>
-      ) : state.status === "ready" && state.source === "ai" ? (
-        <p className="mt-2 text-[11px] leading-relaxed text-muted">
-          Dibuat AI dari data Google Maps
-        </p>
+      ) : message ? (
+        <>
+          {state.source === "ai" ? (
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
+              Dibuat AI dari data Google Maps
+            </p>
+          ) : null}
+          <p className="mt-2 whitespace-pre-line leading-relaxed text-body">
+            {message}
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {lead.phone ? (
+              <LocalLeadWhatsAppLink
+                lead={lead}
+                className="inline-flex h-8 items-center gap-1.5 rounded-control border border-line-strong bg-surface px-3 text-[11px] font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft"
+              >
+                <IconSend className="h-3.5 w-3.5" />
+                Buka WhatsApp
+              </LocalLeadWhatsAppLink>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void onCopy()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-control border border-line-strong bg-surface px-3 text-[11px] font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft"
+            >
+              {copied === "ok" ? (
+                <IconCheck className="h-3.5 w-3.5 text-positive" />
+              ) : (
+                <IconCopy className="h-3.5 w-3.5" />
+              )}
+              {copied === "ok"
+                ? "Pesan tersalin"
+                : copied === "error"
+                  ? "Gagal menyalin"
+                  : "Salin pesan"}
+            </button>
+          </div>
+        </>
       ) : null}
-      <p className="mt-2 whitespace-pre-line leading-relaxed text-body">
-        {message}
-      </p>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-        {lead.phone ? (
-          <LocalLeadWhatsAppLink
-            lead={lead}
-            className="inline-flex h-8 items-center gap-1.5 rounded-control border border-line-strong bg-surface px-3 text-[11px] font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft"
-          >
-            <IconSend className="h-3.5 w-3.5" />
-            Buka WhatsApp
-          </LocalLeadWhatsAppLink>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => void onCopy()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-control border border-line-strong bg-surface px-3 text-[11px] font-medium text-ink transition-colors hover:border-accent hover:bg-accent-soft"
-        >
-          {copied === "ok" ? (
-            <IconCheck className="h-3.5 w-3.5 text-positive" />
-          ) : (
-            <IconCopy className="h-3.5 w-3.5" />
-          )}
-          {copied === "ok"
-            ? "Pesan tersalin"
-            : copied === "error"
-              ? "Gagal menyalin"
-              : "Salin pesan"}
-        </button>
-      </div>
     </details>
   );
 }

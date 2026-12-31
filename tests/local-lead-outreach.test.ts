@@ -86,6 +86,12 @@ describe("local lead WhatsApp outreach helpers", () => {
     );
   });
 
+  it("leaves the WhatsApp link without prefilled text before a suggestion exists", () => {
+    const href = buildLocalLeadWhatsAppUrl(lead(), { message: null });
+    assert.equal(href, "https://wa.me/6281234567890");
+    assert.equal(href?.includes("?text="), false);
+  });
+
   it("personalizes the makeup artist outreach message and WhatsApp link", () => {
     const message = buildLocalLeadOutreachMessage(lead(), {
       now: new Date("2026-12-31T05:00:00Z"),

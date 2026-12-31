@@ -293,15 +293,19 @@ export function buildLocalLeadOutreachMessage(
 
 export function buildLocalLeadWhatsAppUrl(
   lead: Pick<LocalBusinessLeadRecord, "name" | "category" | "address" | "phone" | "websiteStatus">,
-  options: LocalLeadOutreachMessageOptions & { message?: string } = {},
+  options: LocalLeadOutreachMessageOptions & {
+    /** Pass null to open WhatsApp without prefilled text; omit for the template. */
+    message?: string | null;
+  } = {},
 ): string | null {
   const message =
-    options.message ??
-    buildLocalLeadOutreachMessage(lead, {
-      now: options.now,
-      greeting: options.greeting,
-    });
-  return buildWhatsAppUrl(lead.phone, message);
+    options.message === undefined
+      ? buildLocalLeadOutreachMessage(lead, {
+          now: options.now,
+          greeting: options.greeting,
+        })
+      : options.message;
+  return buildWhatsAppUrl(lead.phone, message ?? undefined);
 }
 
 function keepFirstLinkOnce(message: string, link: string): string {
