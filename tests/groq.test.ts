@@ -7,11 +7,20 @@ import { getGroqConfig } from "@/lib/env";
 import {
   analyzeWithGroq,
   generateReplyWithGroq,
+  parseRateLimitResetMs,
+  parseRetryAfterFromBodyMessage,
 } from "@/lib/ai/groq";
+import {
+  AiRequestLimiter,
+  noteProviderRateLimitCooldown,
+  providerRateLimitCooldownRemainingMs,
+  resetProviderRateLimitCooldownForTests,
+} from "@/lib/ai/limiter";
 import { rawAiAnalysisSchema } from "@/lib/ai/schema";
 
 beforeEach(() => {
   resetGroqKeyHealth();
+  resetProviderRateLimitCooldownForTests();
 });
 
 function validRawAnalysis(overrides: Record<string, unknown> = {}) {
@@ -61,7 +70,7 @@ describe("Groq analysis hardening", () => {
         publishedAt: "2026-12-20T00:00:00.000Z",
       },
       "test-api-key",
-      "openai/gpt-oss-120b",
+      "openai/gpt-oss-20b",
       { fetchImpl, timeoutMs: 2000, rateLimiter: null },
     );
 
@@ -80,7 +89,7 @@ describe("Groq analysis hardening", () => {
       reasoning_effort?: string;
       messages: Array<{ role: string; content: string }>;
     };
-    assert.equal(body.model, "openai/gpt-oss-120b");
+    assert.equal(body.model, "openai/gpt-oss-20b");
     assert.equal(body.response_format.type, "json_object");
     assert.ok(body.max_completion_tokens > 0);
     assert.ok(body.max_completion_tokens <= 500);
@@ -323,6 +332,178 @@ describe("Groq analysis hardening", () => {
     );
     assert.equal(rateCalls, 4);
     assert.deepEqual(sleeps, [100, 200, 400]);
+  });
+
+  it("parses Groq x-ratelimit reset durations", () => {
+    assert.equal(parseRateLimitResetMs("1s"), 1_000);
+    assert.equal(parseRateLimitResetMs("50ms"), 50);
+    assert.equal(parseRateLimitResetMs("1m30s"), 90_000);
+    assert.equal(parseRateLimitResetMs("2h0m0s"), 7_200_000);
+    assert.equal(parseRateLimitResetMs("1m"), 60_000);
+    assert.equal(parseRateLimitResetMs(""), null);
+    assert.equal(parseRateLimitResetMs("soon"), null);
+    assert.equal(parseRateLimitResetMs(null), null);
+  });
+
+  it("parses retry hints from provider 429 body messages", () => {
+    assert.equal(
+      parseRetryAfterFromBodyMessage("Please try again in 41s684ms."),
+      41_000,
+    );
+    assert.equal(
+      parseRetryAfterFromBodyMessage("Please try again in 1.5s."),
+      1_500,
+    );
+    assert.equal(
+      parseRetryAfterFromBodyMessage("Please try again in 2m."),
+      120_000,
+    );
+    assert.equal(parseRetryAfterFromBodyMessage("No hint here."), null);
+    assert.equal(parseRetryAfterFromBodyMessage(undefined), null);
+  });
+
+  it("reflects whitelisted rate-limit diagnostics on 429", async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            message:
+              "Rate limit reached for tokens per minute (TPM): Limit 6000, Used 5234, Requested 3500. Please try again in 41s684ms. Visit https://console.groq.com for upgrades.",
+            type: "tokens",
+          },
+        }),
+        {
+          status: 429,
+          headers: {
+            "Retry-After": "30",
+            "x-ratelimit-remaining-requests": "29",
+            "x-ratelimit-remaining-tokens": "766",
+            "x-ratelimit-reset-requests": "1m0s",
+            "x-ratelimit-reset-tokens": "41s500ms",
+          },
+        },
+      );
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof AiError);
+        assert.equal(error.code, "rate_limit");
+        // Whitelisted provider diagnostics are preserved for observability.
+        assert.match(error.message, /tokens per minute \(TPM\)/);
+        assert.match(error.message, /Limit 6000/);
+        assert.match(error.message, /Used 5234/);
+        assert.match(error.message, /remaining-tokens=766/);
+        assert.match(error.message, /reset-tokens=41500ms/);
+        // Upgrade URLs and other arbitrary body text never leak.
+        assert.ok(!error.message.includes("console.groq.com"));
+        // Retry-After header still wins for pacing.
+        assert.equal(error.retryAfterMs, 30_000);
+        return true;
+      },
+    );
+  });
+
+  it("never reflects arbitrary 429 body text", async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: { message: "raw secret like GROQ_API_KEY=abc123" },
+        }),
+        { status: 429 },
+      );
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+      ),
+      (error: unknown) =>
+        error instanceof AiError &&
+        error.code === "rate_limit" &&
+        !error.message.includes("raw secret") &&
+        !error.message.includes("abc123"),
+    );
+  });
+
+  it("never reflects arbitrary text spliced into a structured 429 body", async () => {
+    const cases = [
+      "Rate limit reached for tokens per minute (TPM) RAW_SECRET Limit 6000, Used 5234.",
+      "Rate limit reached for tokens per minute (TPM): Limit 6000, Secret 5234.",
+    ];
+    for (const message of cases) {
+      const fetchImpl: typeof fetch = async () =>
+        new Response(
+          JSON.stringify({ error: { type: "tokens", message } }),
+          { status: 429 },
+        );
+      await assert.rejects(
+        analyzeWithGroq(
+          { content: "Need a website" },
+          "key",
+          "model",
+          { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+        ),
+        (error: unknown) =>
+          error instanceof AiError &&
+          error.code === "rate_limit" &&
+          !error.message.includes("RAW_SECRET") &&
+          !error.message.includes("Secret"),
+      );
+    }
+  });
+
+  it("extends the shared limiter cooldown after a 429", async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: { message: "rate limited" } }), {
+        status: 429,
+      });
+    await assert.rejects(
+      analyzeWithGroq(
+        { content: "Need a website" },
+        "key",
+        "model",
+        { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+      ),
+      (error: unknown) => error instanceof AiError,
+    );
+    assert.equal(
+      providerRateLimitCooldownRemainingMs() > 0,
+      true,
+      "expected a provider cooldown after 429",
+    );
+    resetProviderRateLimitCooldownForTests();
+    assert.equal(providerRateLimitCooldownRemainingMs(), 0);
+  });
+
+  it("paces the next logical request while a provider cooldown is active", async () => {
+    const sleeps: number[] = [];
+    let clock = 1_000_000;
+    const limiter = new AiRequestLimiter({
+      requestsPerMin: 60,
+      tokensPerMin: 100_000,
+      minIntervalMs: 0,
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+    });
+    const first = await limiter.acquire(100);
+    assert.equal(first, true);
+    // Cooldown until clock + 10s (fallback window).
+    noteProviderRateLimitCooldown(1_010_000, 1_000_000);
+    const second = await limiter.acquire(100, 1_000_000 + 60_000);
+    assert.equal(second, true);
+    assert.deepEqual(sleeps, [10_000]);
+    // The cooldown is only ever extended, never shortened.
+    noteProviderRateLimitCooldown(1_005_000, 1_000_000);
+    assert.equal(providerRateLimitCooldownRemainingMs(1_000_000), 10_000);
   });
 
   it("retries transient 5xx provider errors with bounded backoff", async () => {
@@ -1204,16 +1385,19 @@ describe("Groq model configuration", () => {
       delete process.env.GROQ_MODEL;
       delete process.env.GROQ_FALLBACK_MODELS;
       let config = getGroqConfig();
-      assert.equal(config.model, "openai/gpt-oss-120b");
+      assert.equal(config.model, "openai/gpt-oss-20b");
       assert.deepEqual(config.fallbackModels, [
-        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
         "qwen/qwen3.8-27b",
       ]);
 
       process.env.GROQ_MODEL = "openai/gpt-oss-20b";
       config = getGroqConfig();
       assert.equal(config.model, "openai/gpt-oss-20b");
-      assert.deepEqual(config.fallbackModels, ["qwen/qwen3.8-27b"]);
+      assert.deepEqual(config.fallbackModels, [
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+      ]);
 
       process.env.GROQ_MODEL = "primary-model";
       process.env.GROQ_FALLBACK_MODELS = "fallback-a, fallback-b";

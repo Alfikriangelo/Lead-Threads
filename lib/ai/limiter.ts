@@ -3,6 +3,44 @@ import { getAiRateLimitConfig } from "@/lib/env";
 import { recordMetric } from "@/lib/observability";
 
 const WINDOW_MS = 60_000;
+/** Longest provider-observed cooldown we will ever honor. */
+const MAX_PROVIDER_COOLDOWN_MS = 5 * 60_000;
+/** Fallback wait when a low-remaining response omits its reset header. */
+export const PROVIDER_COOLDOWN_FALLBACK_MS = 10_000;
+
+const providerCooldownState = { cooldownUntilMs: 0 };
+
+/**
+ * Extends the shared provider cooldown to `untilMs` (absolute epoch ms).
+ * The window is only ever extended, never shortened, so a fresher signal
+ * from any key or model always wins. Cooldowns come from real provider
+ * responses (429s or low x-ratelimit-remaining headers) and keep the batch
+ * from hammering a quota that the provider says is exhausted.
+ */
+export function noteProviderRateLimitCooldown(
+  untilMs: number,
+  now: number = Date.now(),
+): void {
+  if (!Number.isFinite(untilMs) || !Number.isFinite(now)) return;
+  const bounded = Math.min(
+    now + MAX_PROVIDER_COOLDOWN_MS,
+    Math.max(now, untilMs),
+  );
+  if (bounded <= providerCooldownState.cooldownUntilMs) return;
+  providerCooldownState.cooldownUntilMs = bounded;
+  recordMetric("ai_provider_cooldown_total");
+}
+
+/** Milliseconds still left on the provider cooldown, if any. */
+export function providerRateLimitCooldownRemainingMs(
+  now: number = Date.now(),
+): number {
+  return Math.max(0, providerCooldownState.cooldownUntilMs - now);
+}
+
+export function resetProviderRateLimitCooldownForTests(): void {
+  providerCooldownState.cooldownUntilMs = 0;
+}
 
 export type AiLimiterOptions = {
   requestsPerMin: number;
@@ -112,6 +150,13 @@ export class AiRequestLimiter {
           waitMs = Math.max(waitMs, event.at + WINDOW_MS - now);
           if (needed <= 0) break;
         }
+      }
+
+      // Provider-observed cooldown (429 or low x-ratelimit-remaining) applies
+      // on top of the static budgets so pacing follows real quota signals.
+      const cooldownWait = providerCooldownState.cooldownUntilMs - now;
+      if (Number.isFinite(cooldownWait) && cooldownWait > waitMs) {
+        waitMs = cooldownWait;
       }
 
       if (waitMs <= 0) {

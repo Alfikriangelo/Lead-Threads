@@ -162,6 +162,12 @@ const AUTOMATION_SEND_DEADLINE_HEADROOM_MS = 12_000;
  */
 export const DEFAULT_ANALYSIS_BATCH_CONCURRENCY = 3;
 const MAX_ANALYSIS_BATCH_CONCURRENCY = 8;
+/**
+ * Consecutive rate-limited items that trip the batch circuit breaker. When the
+ * provider keeps returning 429, further claims stop and the remaining queue is
+ * deferred to the next run instead of burning more retries inside this batch.
+ */
+export const ANALYSIS_RATE_LIMIT_BREAK_THRESHOLD = 2;
 
 export type ProcessSearchAnalysisOptions = {
   /** Wall-clock budget for this invocation; defaults to 45s. */
@@ -195,7 +201,9 @@ export type SearchAnalysisBatchResult = SearchAnalysisSummary & {
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) {
-    return error.message.replace(/\s+/g, " ").trim().slice(0, 300);
+    // 600 chars keeps the provider's rate-limit diagnostics (limit kind,
+    // remaining tokens, reset window) that are appended to 429 messages.
+    return error.message.replace(/\s+/g, " ").trim().slice(0, 600);
   }
   return fallback;
 }
@@ -634,6 +642,16 @@ async function resetRetryableResults(
   return reset;
 }
 
+/** Outcome of one claimed analysis item, used by the batch circuit breaker. */
+type ClaimedItemOutcome = {
+  /** True when the item was released back to pending for the next batch. */
+  deferred: boolean;
+  /** Failure code when the item was marked failed; null otherwise. */
+  failureCode: string | null;
+};
+
+const completedOutcome: ClaimedItemOutcome = { deferred: false, failureCode: null };
+
 async function processClaimedItem(
   store: DataStore,
   userId: string,
@@ -644,7 +662,7 @@ async function processClaimedItem(
   qualityContext: string | null,
   automation: ImmediateAutomationContext | null,
   goalContext: GoalAnalysisContext | null,
-): Promise<boolean> {
+): Promise<ClaimedItemOutcome> {
   const { item, attempts } = claimed;
   const post = item.post;
   try {
@@ -674,7 +692,7 @@ async function processClaimedItem(
         leaseExpiresAt: null,
       });
       await store.markPostsSeen(userId, [post.id]);
-      return false;
+      return completedOutcome;
     }
 
     recordMetric("analysis_attempts_total");
@@ -711,7 +729,7 @@ async function processClaimedItem(
         await store.markPostsSeen(userId, [post.id]);
         recordMetric("analysis_prefilter_local_total");
         recordMetric("analysis_completed_total");
-        return false;
+        return completedOutcome;
       }
     }
 
@@ -748,7 +766,7 @@ async function processClaimedItem(
     });
     await store.markPostsSeen(userId, [post.id]);
     recordMetric("analysis_completed_total");
-    return false;
+    return completedOutcome;
   } catch (error) {
     const code = analysisFailureCode(error);
     const message = errorMessage(error, "AI analysis failed for this post.");
@@ -768,11 +786,11 @@ async function processClaimedItem(
     });
     if (budgetExhausted) {
       recordMetric("analysis_deferred_total");
-      return true;
+      return { deferred: true, failureCode: null };
     }
     recordMetric("analysis_failed_total");
     recordMetric(`analysis_failed_${code.toLowerCase()}_total`);
-    return false;
+    return { deferred: false, failureCode: code };
   }
 }
 
@@ -958,6 +976,7 @@ export async function processSearchAnalysisBatch(
 
   let processed = 0;
   let deferred = false;
+  let rateLimitStreak = 0;
   const requestedConcurrency = automationContext
     ? 1
     : Math.floor(options.concurrency ?? DEFAULT_ANALYSIS_BATCH_CONCURRENCY);
@@ -998,10 +1017,28 @@ export async function processSearchAnalysisBatch(
         ),
       ),
     );
-    if (outcomes.some(Boolean)) {
-      deferred = true;
-      break;
+    let stopBatch = false;
+    for (const outcome of outcomes) {
+      if (outcome.deferred) {
+        deferred = true;
+        stopBatch = true;
+        break;
+      }
+      if (outcome.failureCode === "AI_RATE_LIMIT") {
+        rateLimitStreak += 1;
+        if (rateLimitStreak >= ANALYSIS_RATE_LIMIT_BREAK_THRESHOLD) {
+          // The provider keeps rejecting requests: stop claiming more items and
+          // let the next scheduled run resume with a fresh quota window.
+          recordMetric("analysis_rate_limit_circuit_break_total");
+          deferred = true;
+          stopBatch = true;
+          break;
+        }
+      } else {
+        rateLimitStreak = 0;
+      }
     }
+    if (stopBatch) break;
   }
 
   const refreshed = await store.getSearchHistoryResults(userId, historyId);

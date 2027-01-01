@@ -9,6 +9,10 @@ pub struct HttpResponse {
     pub status: u16,
     pub body: String,
     pub retry_after: Option<String>,
+    /// Provider rate-limit headers (lowercased name, raw value) such as
+    /// x-ratelimit-remaining-tokens. Used for adaptive pacing and 429
+    /// diagnostics.
+    pub rate_limit_headers: Vec<(String, String)>,
 }
 
 impl HttpResponse {
@@ -86,6 +90,18 @@ pub async fn request_with_timeout(
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string());
+    let rate_limit_headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.as_str().to_ascii_lowercase();
+            if !name.starts_with("x-ratelimit") {
+                return None;
+            }
+            let value = value.to_str().ok()?.to_string();
+            Some((name, value))
+        })
+        .collect();
     let body = response.text().await.map_err(|error| {
         if error.is_timeout() {
             "timeout".to_string()
@@ -97,6 +113,7 @@ pub async fn request_with_timeout(
         status,
         body,
         retry_after,
+        rate_limit_headers,
     })
 }
 

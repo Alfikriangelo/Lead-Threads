@@ -22,7 +22,11 @@ import {
   markGroqKeySuccess,
   orderGroqKeysByHealth,
 } from "./key-health";
-import { getAiRequestLimiter } from "./limiter";
+import {
+  getAiRequestLimiter,
+  noteProviderRateLimitCooldown,
+  PROVIDER_COOLDOWN_FALLBACK_MS,
+} from "./limiter";
 import {
   ensurePortfolioLink,
   replyLanguageForPost,
@@ -85,6 +89,8 @@ export type GroqDeps = {
   fallbackModels?: readonly string[];
   /** Called with the model that produced the successful response. */
   onModelUsed?: (model: string) => void;
+  /** Called with provider x-ratelimit state from successful responses. */
+  onRateLimitState?: (state: RateLimitHeaders) => void;
   /** Set false to isolate tests that exercise raw key order without cooldowns. */
   keyHealth?: boolean;
 };
@@ -170,6 +176,157 @@ function parseRetryAfter(value: string | null, now: number): number | null {
     return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, date - now));
   }
   return null;
+}
+
+/** Parsed x-ratelimit-* response headers, normalized for pacing decisions. */
+export type RateLimitHeaders = {
+  remainingRequests: number | null;
+  remainingTokens: number | null;
+  resetRequestsMs: number | null;
+  resetTokensMs: number | null;
+};
+
+const RATE_LIMIT_DETAIL_MAX_CHARS = 240;
+
+/**
+ * Parses Groq reset durations like "1s", "50ms", "1m30s", or "2h0m0s" into
+ * milliseconds. Returns null for anything unrecognized.
+ */
+export function parseRateLimitResetMs(value: string | null): number | null {
+  if (!value) return null;
+  const text = value.trim().toLowerCase();
+  if (!text) return null;
+  let total = 0;
+  let matched = false;
+  const pattern = /(\d+(?:\.\d+)?)\s*(ms|s|m|h)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    matched = true;
+    const amount = Number(match[1]);
+    if (!Number.isFinite(amount)) return null;
+    if (match[2] === "ms") total += amount;
+    else if (match[2] === "s") total += amount * 1_000;
+    else if (match[2] === "m") total += amount * 60_000;
+    else total += amount * 3_600_000;
+  }
+  return matched ? Math.max(0, Math.round(total)) : null;
+}
+
+/**
+ * Extracts a retry delay from a provider 429 body message such as
+ * "Please try again in 1s." so pacing can honor it when the
+ * Retry-After header is absent.
+ */
+export function parseRetryAfterFromBodyMessage(
+  message: unknown,
+): number | null {
+  if (typeof message !== "string") return null;
+  const match =
+    /try again in\s+(\d+(?:\.\d+)?)\s*(ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)/i.exec(
+      message,
+    );
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) return null;
+  const unit = match[2].toLowerCase();
+  let millis: number;
+  if (unit === "ms") millis = amount;
+  else if (unit.startsWith("s") || unit.startsWith("sec")) millis = amount * 1_000;
+  else if (unit.startsWith("m") || unit.startsWith("min")) millis = amount * 60_000;
+  else millis = amount * 3_600_000;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, millis));
+}
+
+function readRateLimitHeaders(headers: Headers): RateLimitHeaders {
+  const readInt = (name: string): number | null => {
+    const raw = headers.get(name);
+    if (raw === null) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  };
+  return {
+    remainingRequests: readInt("x-ratelimit-remaining-requests"),
+    remainingTokens: readInt("x-ratelimit-remaining-tokens"),
+    resetRequestsMs: parseRateLimitResetMs(
+      headers.get("x-ratelimit-reset-requests"),
+    ),
+    resetTokensMs: parseRateLimitResetMs(
+      headers.get("x-ratelimit-reset-tokens"),
+    ),
+  };
+}
+
+/**
+ * Matches the provider's structured rate-limit clause, e.g.
+ * "tokens per minute (TPM): Limit 6000, Used 5234, Requested 3500".
+ * Only this whitelisted numeric clause is ever reflected from the provider
+ * body; arbitrary body text is never echoed back (secret-safety contract).
+ */
+const RATE_LIMIT_CLAUSE_PATTERN =
+  /((?:tokens|requests)\s+per\s+(?:second|minute|hour|day)\s*\((?:TPS|TPM|TPH|TPD|RPS|RPM|RPH|RPD)\)\s*:?\s*Limit:?\s*\d+(?:\s*,\s*Used:?\s*\d+(?:\s*,\s*Requested:?\s*\d+)?)?)/i;
+
+/**
+ * Builds a bounded diagnostic suffix from the provider's 429 body and
+ * x-ratelimit headers, e.g.
+ * "TPM: tokens per minute (TPM): Limit 6000, Used 5234, Requested 3500 | x-ratelimit: remaining-tokens=766, reset-tokens=5000ms".
+ * Only whitelisted provider-reported numeric data is included; raw body text
+ * and requests are never reflected.
+ */
+function rateLimitDetailText(
+  payloadMessage: unknown,
+  headers: RateLimitHeaders,
+  providerType: string | null,
+): string | null {
+  const parts: string[] = [];
+  if (typeof payloadMessage === "string") {
+    const clause = RATE_LIMIT_CLAUSE_PATTERN.exec(
+      payloadMessage.replace(/\s+/g, " "),
+    );
+    if (clause) parts.push(clause[1]);
+  }
+  const headerParts: string[] = [];
+  if (providerType) headerParts.push(`type=${providerType}`);
+  if (headers.remainingRequests !== null) {
+    headerParts.push(`remaining-requests=${headers.remainingRequests}`);
+  }
+  if (headers.remainingTokens !== null) {
+    headerParts.push(`remaining-tokens=${headers.remainingTokens}`);
+  }
+  if (headers.resetRequestsMs !== null) {
+    headerParts.push(`reset-requests=${headers.resetRequestsMs}ms`);
+  }
+  if (headers.resetTokensMs !== null) {
+    headerParts.push(`reset-tokens=${headers.resetTokensMs}ms`);
+  }
+  if (headerParts.length > 0) {
+    parts.push(`x-ratelimit: ${headerParts.join(", ")}`);
+  }
+  if (parts.length === 0) return null;
+  return parts.join(" | ").slice(0, RATE_LIMIT_DETAIL_MAX_CHARS);
+}
+
+/**
+ * Applies provider-observed quota signals to the shared limiter cooldown:
+ * when the key we just used cannot fit another request like this one, wait
+ * for its reset window before the next logical request.
+ */
+export function applyProviderRateLimitCooldown(
+  state: RateLimitHeaders,
+  estimatedTokens: number,
+): void {
+  const now = Date.now();
+  if (state.remainingTokens !== null && state.remainingTokens < estimatedTokens) {
+    noteProviderRateLimitCooldown(
+      now + (state.resetTokensMs ?? PROVIDER_COOLDOWN_FALLBACK_MS),
+      now,
+    );
+  }
+  if (state.remainingRequests !== null && state.remainingRequests <= 0) {
+    noteProviderRateLimitCooldown(
+      now + (state.resetRequestsMs ?? PROVIDER_COOLDOWN_FALLBACK_MS),
+      now,
+    );
+  }
 }
 
 function estimateRequestTokens(
@@ -305,11 +462,38 @@ async function groqChat(
     }
     if (status === 429) {
       recordMetric("ai_rate_limit_responses_total");
-      throw new AiError(
-        "rate_limit",
-        "The AI provider is rate limiting requests. Wait a moment and try again.",
-        { retryAfterMs, status },
+      const rateLimitHeaders = readRateLimitHeaders(response.headers);
+      const detail = rateLimitDetailText(
+        payload?.error?.message,
+        rateLimitHeaders,
+        providerType,
       );
+      const bodyRetryAfterMs = parseRetryAfterFromBodyMessage(
+        payload?.error?.message,
+      );
+      const headerResetMs = Math.max(
+        rateLimitHeaders.resetRequestsMs ?? 0,
+        rateLimitHeaders.resetTokensMs ?? 0,
+      );
+      const headerRetryAfterMs =
+        headerResetMs > 0
+          ? Math.min(MAX_RETRY_AFTER_MS, Math.round(headerResetMs))
+          : null;
+      const effectiveRetryAfterMs =
+        retryAfterMs ?? bodyRetryAfterMs ?? headerRetryAfterMs;
+      const message =
+        "The AI provider is rate limiting requests. Wait a moment and try again." +
+        (detail ? ` [${detail}]` : "");
+      // A 429 is a definite quota signal: pace the shared limiter even if the
+      // caller immediately rotates to another key or model.
+      noteProviderRateLimitCooldown(
+        Date.now() +
+          (effectiveRetryAfterMs ?? PROVIDER_COOLDOWN_FALLBACK_MS),
+      );
+      throw new AiError("rate_limit", message, {
+        retryAfterMs: effectiveRetryAfterMs,
+        status,
+      });
     }
     // Groq's JSON mode can reject a malformed/truncated model JSON with a 400
     // `json_validate_failed` error. Treat it as an invalid model response so the
@@ -350,6 +534,15 @@ async function groqChat(
       "invalid_response",
       "The AI provider returned an empty response. Please try again.",
     );
+  }
+  // Surface provider quota state so callers can pace the next request before
+  // the provider starts rejecting it.
+  const rateLimitHeaders = readRateLimitHeaders(response.headers);
+  if (
+    rateLimitHeaders.remainingRequests !== null ||
+    rateLimitHeaders.remainingTokens !== null
+  ) {
+    deps.onRateLimitState?.(rateLimitHeaders);
   }
   return content;
 }
@@ -425,14 +618,22 @@ async function requestGroqJson<T>(args: {
   // or delayed by the client-side limiter.
   const limiter =
     deps.rateLimiter === undefined ? getAiRequestLimiter() : deps.rateLimiter;
+  const estimatedTokens = estimateRequestTokens(args.messages, args.maxTokens);
   if (limiter) {
-    const acquired = await limiter.acquire(
-      estimateRequestTokens(args.messages, args.maxTokens),
-      deps.deadlineAt,
-    );
+    const acquired = await limiter.acquire(estimatedTokens, deps.deadlineAt);
     if (acquired === false) throw timeoutError(true);
   }
   const models = uniqueModels(args.model, deps.fallbackModels);
+  // Feed provider-observed quota state into the shared cooldown so the next
+  // logical request is paced before the provider starts rejecting it.
+  const callerOnRateLimitState = deps.onRateLimitState;
+  const pacingDeps: GroqDeps = {
+    ...deps,
+    onRateLimitState: (state) => {
+      applyProviderRateLimitCooldown(state, estimatedTokens);
+      callerOnRateLimitState?.(state);
+    },
+  };
   const invalidMaxAttempts = Math.max(
     1,
     Math.min(MAX_INVALID_ATTEMPTS, deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS),
@@ -489,7 +690,7 @@ async function requestGroqJson<T>(args: {
           model,
           args.messages,
           args.maxTokens,
-          deps,
+          pacingDeps,
           args.temperature,
           args.invalidMessage,
         );
@@ -568,6 +769,9 @@ async function requestGroqJson<T>(args: {
               throw error;
             }
             recordMetric("ai_retry_attempts_total");
+            // Extend the shared cooldown to cover this backoff so concurrent
+            // logical requests do not slip past it while we sleep.
+            noteProviderRateLimitCooldown(Date.now() + delay);
             keyIndex = 0;
             orderedKeys = orderGroqKeysByHealth(apiKeys);
             await resolveSleep(deps)(delay);

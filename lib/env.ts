@@ -7,9 +7,12 @@ import { CONTACT_EMAIL, SITE_NAME } from "./site";
 
 export type AppMode = "demo" | "supabase" | "engine";
 
-export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+// Smaller default analysis model: free-tier token-per-minute limits are far
+// higher for 20B than 120B, which prevents rate-limit storms during scheduled
+// analysis bursts. Override with GROQ_MODEL; the 120B model stays a fallback.
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
 export const DEFAULT_GROQ_FALLBACK_MODELS = [
-  "openai/gpt-oss-20b",
+  "openai/gpt-oss-120b",
   "qwen/qwen3.8-27b",
 ] as const;
 export const DEFAULT_THREADS_SCOPES =

@@ -10,7 +10,13 @@ pub const AI_PROMPT_VERSION: &str = "v3.1";
 pub const PORTFOLIO_URL: &str = "https://alfikriportfolio.vercel.app/";
 pub const REPLY_MAX_CHARS: usize = 500;
 const MAX_POST_CHARS: usize = 1000;
-const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-120b";
+// Smaller default analysis model: free-tier token-per-minute limits are far
+// higher for 20B than 120B, which prevents rate-limit storms during scheduled
+// analysis bursts. Override with GROQ_MODEL; 120B stays available as a
+// GROQ_FALLBACK_MODELS entry.
+const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-20b";
+const DEFAULT_GROQ_FALLBACK_MODELS: [&str; 2] =
+    ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"];
 const GROQ_ENDPOINT: &str = "https://api.groq.com/openai/v1/chat/completions";
 const POST_INTENTS: [&str; 5] = [
     "needs_service",
@@ -51,16 +57,21 @@ pub fn groq_model(env: &Env) -> String {
 fn groq_models(env: &Env) -> Vec<String> {
     let primary = groq_model(env);
     let mut models = vec![primary.clone()];
-    if let Some(list) = env
-        .var("GROQ_FALLBACK_MODELS")
-        .ok()
-        .map(|value| value.to_string())
-    {
-        for item in list.split(',') {
-            let model = item.trim().to_string();
-            if !model.is_empty() && !models.contains(&model) {
-                models.push(model);
-            }
+    let fallbacks: Vec<String> = match env.var("GROQ_FALLBACK_MODELS").ok() {
+        Some(value) => value
+            .to_string()
+            .split(',')
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect(),
+        None => DEFAULT_GROQ_FALLBACK_MODELS
+            .iter()
+            .map(|model| (*model).to_string())
+            .collect(),
+    };
+    for model in fallbacks {
+        if !models.contains(&model) {
+            models.push(model);
         }
     }
     models
@@ -675,6 +686,13 @@ async fn ai_limiter_acquire(
                     }
                 }
             }
+            // Provider-observed cooldown (429 or low x-ratelimit-remaining)
+            // applies on top of the static budgets so pacing follows real
+            // quota signals.
+            let cooldown_wait = provider_cooldown_wait_ms(now);
+            if cooldown_wait > wait_ms {
+                wait_ms = cooldown_wait;
+            }
             if wait_ms <= 0.0 {
                 state.events.push((now, tokens));
                 state.last_request_at = Some(now);
@@ -842,6 +860,299 @@ fn rate_limit_delay(env: &Env, failure_count: i64, retry_after_ms: Option<f64>) 
     exponential + jitter
 }
 
+/// Longest provider-observed cooldown we will ever honor.
+const MAX_PROVIDER_COOLDOWN_MS: f64 = 300_000.0;
+/// Fallback wait when a low-remaining response omits its reset header.
+const PROVIDER_COOLDOWN_FALLBACK_MS: f64 = 10_000.0;
+/// Cap on the diagnostic suffix appended to 429 error messages.
+const RATE_LIMIT_DETAIL_MAX_CHARS: usize = 240;
+
+thread_local! {
+    static PROVIDER_COOLDOWN_UNTIL: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Extends the shared provider cooldown to `until_ms` (absolute epoch ms).
+/// The window is only ever extended, never shortened, so a fresher signal from
+/// any key or model always wins. Cooldowns come from real provider responses
+/// (429s or low x-ratelimit-remaining headers).
+pub fn note_provider_cooldown(until_ms: f64, now: f64) {
+    if !until_ms.is_finite() || !now.is_finite() {
+        return;
+    }
+    let bounded = until_ms.max(now).min(now + MAX_PROVIDER_COOLDOWN_MS);
+    PROVIDER_COOLDOWN_UNTIL.with(|cell| {
+        if bounded > cell.get() {
+            cell.set(bounded);
+        }
+    });
+}
+
+/// Milliseconds still left on the provider cooldown, if any.
+pub fn provider_cooldown_wait_ms(now: f64) -> f64 {
+    PROVIDER_COOLDOWN_UNTIL.with(|cell| (cell.get() - now).max(0.0))
+}
+
+pub fn reset_provider_cooldown_for_tests() {
+    PROVIDER_COOLDOWN_UNTIL.with(|cell| cell.set(0.0));
+}
+
+/// Parsed x-ratelimit-* response headers, normalized for pacing decisions.
+#[derive(Debug, Default, Clone, Copy)]
+struct RateLimitObservation {
+    remaining_requests: Option<f64>,
+    remaining_tokens: Option<f64>,
+    reset_requests_ms: Option<f64>,
+    reset_tokens_ms: Option<f64>,
+}
+
+fn rate_limit_header_value<'a>(
+    headers: &'a [(String, String)],
+    name: &str,
+) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+fn parse_header_f64(value: Option<&str>) -> Option<f64> {
+    value?.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn read_rate_limit_headers(response: &crate::http_client::HttpResponse) -> RateLimitObservation {
+    let headers = &response.rate_limit_headers;
+    RateLimitObservation {
+        remaining_requests: parse_header_f64(rate_limit_header_value(
+            headers,
+            "x-ratelimit-remaining-requests",
+        )),
+        remaining_tokens: parse_header_f64(rate_limit_header_value(
+            headers,
+            "x-ratelimit-remaining-tokens",
+        )),
+        reset_requests_ms: parse_rate_limit_reset_ms(rate_limit_header_value(
+            headers,
+            "x-ratelimit-reset-requests",
+        )),
+        reset_tokens_ms: parse_rate_limit_reset_ms(rate_limit_header_value(
+            headers,
+            "x-ratelimit-reset-tokens",
+        )),
+    }
+}
+
+/// Parses Groq reset durations like "1s", "50ms", "1m30s", or "2h0m0s" into
+/// milliseconds. Returns None for anything unrecognized.
+pub fn parse_rate_limit_reset_ms(value: Option<&str>) -> Option<f64> {
+    let text = value?.trim().to_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    let mut total = 0.0f64;
+    let mut matched = false;
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let number_end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        let (num, tail) = rest.split_at(number_end);
+        if num.is_empty() {
+            // Skip separators (spaces, commas) between amount/unit pairs.
+            rest = &tail[1..];
+            continue;
+        }
+        let unit_end = tail
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(tail.len());
+        let (unit, next) = tail.split_at(unit_end);
+        let amount = num.parse::<f64>().ok()?;
+        let millis = match unit {
+            "ms" => amount,
+            "s" => amount * 1_000.0,
+            "m" => amount * 60_000.0,
+            "h" => amount * 3_600_000.0,
+            _ => {
+                // Unknown unit: skip this token and keep scanning.
+                rest = next;
+                continue;
+            }
+        };
+        total += millis;
+        matched = true;
+        rest = next;
+    }
+    if matched {
+        Some(total.max(0.0))
+    } else {
+        None
+    }
+}
+
+/// Extracts a retry delay from a provider 429 body message such as
+/// "Please try again in 1s." so pacing can honor it when the Retry-After
+/// header is absent.
+pub fn parse_retry_after_from_body(message: Option<&str>) -> Option<f64> {
+    let text = message?;
+    let marker = "try again in";
+    let idx = text.to_lowercase().find(marker)?;
+    let rest = text[idx + marker.len()..].trim_start();
+    let number_end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(rest.len());
+    let (num, tail) = rest.split_at(number_end);
+    let amount = num.parse::<f64>().ok()?;
+    let unit: String = tail
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect::<String>()
+        .to_lowercase();
+    let millis = if unit == "ms" {
+        amount
+    } else if unit.starts_with('s') {
+        amount * 1_000.0
+    } else if unit.starts_with('m') {
+        amount * 60_000.0
+    } else if unit.starts_with('h') {
+        amount * 3_600_000.0
+    } else {
+        amount * 1_000.0
+    };
+    Some(millis.clamp(0.0, 120_000.0))
+}
+
+/// Extracts the provider's structured rate-limit clause, e.g.
+/// "tokens per minute (TPM): Limit 6000, Used 5234, Requested 3500".
+/// Only this whitelisted numeric clause is ever reflected from the provider
+/// body; arbitrary body text is never echoed back (secret-safety contract).
+fn rate_limit_clause_from_message(message: &str) -> Option<String> {
+    const QUOTA_PREFIXES: [&str; 8] = [
+        "tokens per second (tps)",
+        "tokens per minute (tpm)",
+        "tokens per hour (tph)",
+        "tokens per day (tpd)",
+        "requests per second (rps)",
+        "requests per minute (rpm)",
+        "requests per hour (rph)",
+        "requests per day (rpd)",
+    ];
+    const EXPECTED_LABELS: [&str; 3] = ["limit", "used", "requested"];
+    const DISPLAY_LABELS: [&str; 3] = ["Limit", "Used", "Requested"];
+
+    let collapsed = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    // ASCII lowercasing preserves byte offsets, so indices map back to the
+    // original string and the original casing can be kept in the output.
+    let lower = collapsed.to_ascii_lowercase();
+    let (idx, prefix_len) = QUOTA_PREFIXES
+        .iter()
+        .filter_map(|prefix| lower.find(prefix).map(|idx| (idx, prefix.len())))
+        .min_by_key(|(idx, _)| *idx)?;
+    let prefix = &collapsed[idx..idx + prefix_len];
+    let tail = collapsed[idx + prefix_len..].trim_start();
+    let tail = tail.strip_prefix(':').unwrap_or(tail).trim_start();
+    let end = tail.find('.').unwrap_or(tail.len());
+    let segments: Vec<&str> = tail[..end]
+        .split(',')
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    // The whitelisted clause is exactly "Limit N, Used M[, Requested K]".
+    if segments.len() < 2 || segments.len() > 3 {
+        return None;
+    }
+    let mut rebuilt: Vec<String> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let mut words = segment.split_whitespace();
+        let label = words.next()?.trim_end_matches(':');
+        let value = words.next()?;
+        if words.next().is_some() {
+            return None;
+        }
+        if !label.eq_ignore_ascii_case(EXPECTED_LABELS[index])
+            || value.is_empty()
+            || !value.chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        rebuilt.push(format!("{} {}", DISPLAY_LABELS[index], value));
+    }
+    Some(format!("{}: {}", prefix, rebuilt.join(", ")))
+}
+
+/// Builds a bounded diagnostic suffix from the provider's 429 body and
+/// x-ratelimit headers. Only whitelisted provider-reported numeric data is
+/// included; raw body text and requests are never reflected.
+fn rate_limit_detail_text(
+    payload_message: Option<&str>,
+    provider_type: &str,
+    headers: &RateLimitObservation,
+) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(message) = payload_message {
+        if let Some(clause) = rate_limit_clause_from_message(message) {
+            parts.push(clause);
+        }
+    }
+    let mut header_bits: Vec<String> = Vec::new();
+    if !provider_type.is_empty() {
+        header_bits.push(format!("type={provider_type}"));
+    }
+    if let Some(value) = headers.remaining_requests {
+        header_bits.push(format!("remaining-requests={value}"));
+    }
+    if let Some(value) = headers.remaining_tokens {
+        header_bits.push(format!("remaining-tokens={value}"));
+    }
+    if let Some(value) = headers.reset_requests_ms {
+        header_bits.push(format!("reset-requests={value}ms"));
+    }
+    if let Some(value) = headers.reset_tokens_ms {
+        header_bits.push(format!("reset-tokens={value}ms"));
+    }
+    if !header_bits.is_empty() {
+        parts.push(format!("x-ratelimit: {}", header_bits.join(", ")));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(
+            parts
+                .join(" | ")
+                .chars()
+                .take(RATE_LIMIT_DETAIL_MAX_CHARS)
+                .collect(),
+        )
+    }
+}
+
+/// Applies provider-observed quota signals to the shared cooldown: when the
+/// key we just used cannot fit another request like this one, wait for its
+/// reset window before the next logical request.
+fn note_provider_rate_limit_from_headers(
+    headers: &RateLimitObservation,
+    estimated_tokens: i64,
+) {
+    let now = crate::api::now_ms();
+    if let Some(remaining) = headers.remaining_tokens {
+        if remaining < estimated_tokens as f64 {
+            note_provider_cooldown(
+                now + headers.reset_tokens_ms.unwrap_or(PROVIDER_COOLDOWN_FALLBACK_MS),
+                now,
+            );
+        }
+    }
+    if let Some(remaining) = headers.remaining_requests {
+        if remaining <= 0.0 {
+            note_provider_cooldown(
+                now + headers
+                    .reset_requests_ms
+                    .unwrap_or(PROVIDER_COOLDOWN_FALLBACK_MS),
+                now,
+            );
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn groq_chat_once(
     env: &Env,
@@ -853,6 +1164,7 @@ async fn groq_chat_once(
     temperature: f64,
     deadline_at: Option<f64>,
     invalid_message: &str,
+    estimated_tokens: i64,
 ) -> Result<(String, AiTokenUsage), AiError> {
     let configured_timeout_ms = get_ai_request_timeout_ms(env);
     let remaining_ms = match deadline_at {
@@ -909,20 +1221,54 @@ async fn groq_chat_once(
             .pointer("/error/code")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let provider_type = payload
+        let provider_type: String = payload
             .pointer("/error/type")
             .and_then(Value::as_str)
-            .unwrap_or("");
+            .unwrap_or("")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            .take(64)
+            .collect();
         if status == 401 || status == 403 {
             return Err(AiError::Auth(
                 "The AI service is not available right now. Please try again later.".to_string(),
             ));
         }
         if status == 429 {
+            let provider_message = payload
+                .pointer("/error/message")
+                .and_then(Value::as_str);
+            let rate_headers = read_rate_limit_headers(&response);
+            let detail =
+                rate_limit_detail_text(provider_message, &provider_type, &rate_headers);
+            let body_retry_after_ms = parse_retry_after_from_body(provider_message);
+            let header_reset_ms = rate_headers
+                .reset_tokens_ms
+                .into_iter()
+                .chain(rate_headers.reset_requests_ms)
+                .fold(0.0f64, f64::max);
+            let header_retry_after_ms = if header_reset_ms > 0.0 {
+                Some(header_reset_ms.min(120_000.0))
+            } else {
+                None
+            };
+            let retry_after_ms = retry_after_ms
+                .or(body_retry_after_ms)
+                .or(header_retry_after_ms);
+            let mut message = "The AI provider is rate limiting requests. Wait a moment and try again."
+                .to_string();
+            if let Some(detail) = detail {
+                message.push_str(&format!(" [{detail}]"));
+            }
+            // A 429 is a definite quota signal: pace the shared limiter even
+            // if the caller immediately rotates to another key or model.
+            note_provider_cooldown(
+                crate::api::now_ms()
+                    + retry_after_ms.unwrap_or(PROVIDER_COOLDOWN_FALLBACK_MS),
+                crate::api::now_ms(),
+            );
             return Err(AiError::RateLimit {
-                message:
-                    "The AI provider is rate limiting requests. Wait a moment and try again."
-                        .to_string(),
+                message,
                 retry_after_ms,
             });
         }
@@ -955,6 +1301,10 @@ async fn groq_chat_once(
             "The AI provider returned an empty response. Please try again.".to_string(),
         ));
     }
+    // Surface provider quota state so the next logical request is paced before
+    // the provider starts rejecting it.
+    let rate_headers = read_rate_limit_headers(&response);
+    note_provider_rate_limit_from_headers(&rate_headers, estimated_tokens);
     let usage = AiTokenUsage {
         prompt_tokens: payload
             .pointer("/usage/prompt_tokens")
@@ -1116,6 +1466,7 @@ where
                 temperature,
                 deadline_at,
                 invalid_message,
+                estimated_tokens,
             )
             .await;
             let error = match response {
@@ -1183,6 +1534,12 @@ where
                                 return Err(error.clone());
                             }
                         }
+                        // Extend the shared cooldown to cover this backoff so
+                        // concurrent logical requests do not slip past it.
+                        note_provider_cooldown(
+                            crate::api::now_ms() + delay,
+                            crate::api::now_ms(),
+                        );
                         key_index = 0;
                         ordered_keys =
                             order_groq_keys_by_health(&api_keys, crate::api::now_ms());
@@ -3523,6 +3880,123 @@ mod tests {
         assert_eq!(one.requests_per_min, 10);
         assert_eq!(one.tokens_per_min, 7000);
         assert_eq!(one.min_interval_ms, 6000);
+    }
+
+    #[test]
+    fn parses_rate_limit_reset_durations() {
+        assert_eq!(parse_rate_limit_reset_ms(Some("1s")), Some(1000.0));
+        assert_eq!(parse_rate_limit_reset_ms(Some("50ms")), Some(50.0));
+        assert_eq!(parse_rate_limit_reset_ms(Some("1m30s")), Some(90000.0));
+        assert_eq!(parse_rate_limit_reset_ms(Some("2h0m0s")), Some(7_200_000.0));
+        assert_eq!(parse_rate_limit_reset_ms(Some("1m")), Some(60_000.0));
+        assert_eq!(parse_rate_limit_reset_ms(Some("")), None);
+        assert_eq!(parse_rate_limit_reset_ms(Some("soon")), None);
+        assert_eq!(parse_rate_limit_reset_ms(None), None);
+    }
+
+    #[test]
+    fn parses_retry_hints_from_provider_bodies() {
+        assert_eq!(
+            parse_retry_after_from_body(Some("Please try again in 41s684ms.")),
+            Some(41_000.0)
+        );
+        assert_eq!(
+            parse_retry_after_from_body(Some("Please try again in 1.5s.")),
+            Some(1_500.0)
+        );
+        assert_eq!(
+            parse_retry_after_from_body(Some("Please try again in 2m.")),
+            Some(120_000.0)
+        );
+        assert_eq!(parse_retry_after_from_body(Some("No hint here.")), None);
+        assert_eq!(parse_retry_after_from_body(None), None);
+    }
+
+    #[test]
+    fn rate_limit_clause_reflects_only_whitelisted_numbers() {
+        let message = "Rate limit reached for tokens per minute (TPM): Limit 6000, Used 5234, Requested 3500. Please try again in 41s684ms. Visit https://console.groq.com.";
+        let clause = rate_limit_clause_from_message(message).expect("clause");
+        assert!(clause.contains("tokens per minute (TPM)"));
+        assert!(clause.contains("Limit 6000"));
+        assert!(clause.contains("Used 5234"));
+        assert!(clause.contains("Requested 3500"));
+        assert!(!clause.contains("console.groq.com"));
+        assert!(!clause.contains("Please"));
+    }
+
+    #[test]
+    fn rate_limit_clause_never_reflects_arbitrary_text() {
+        assert!(rate_limit_clause_from_message("raw secret abc123").is_none());
+        assert!(
+            rate_limit_clause_from_message(
+                "tokens per minute (TPM): nothing numeric follows here"
+            )
+            .is_none()
+        );
+        // Arbitrary text spliced into an otherwise structured clause is rejected.
+        assert!(
+            rate_limit_clause_from_message(
+                "tokens per minute (TPM) RAW_SECRET Limit 6000, Used 5234"
+            )
+            .is_none()
+        );
+        assert!(
+            rate_limit_clause_from_message(
+                "tokens per minute (TPM): Limit 6000, Secret 5234"
+            )
+            .is_none()
+        );
+        // Requests-per-day wording also parses.
+        let day = "Rate limit reached for requests per day (RPD): Limit 1000, Used 1000. Visit us.";
+        let clause = rate_limit_clause_from_message(day).expect("clause");
+        assert!(clause.contains("requests per day (RPD)"));
+        assert!(!clause.contains("Visit"));
+    }
+
+    #[test]
+    fn provider_cooldown_only_extends() {
+        reset_provider_cooldown_for_tests();
+        note_provider_cooldown(1_010_000.0, 1_000_000.0);
+        assert_eq!(provider_cooldown_wait_ms(1_000_000.0), 10_000.0);
+        // A shorter window never shortens the active cooldown.
+        note_provider_cooldown(1_005_000.0, 1_000_000.0);
+        assert_eq!(provider_cooldown_wait_ms(1_000_000.0), 10_000.0);
+        // A longer window extends it.
+        note_provider_cooldown(1_020_000.0, 1_000_000.0);
+        assert_eq!(provider_cooldown_wait_ms(1_000_000.0), 20_000.0);
+        // The cooldown is bounded by the max window even for huge hints.
+        note_provider_cooldown(1_000_000.0 + 600_000.0, 1_000_000.0);
+        assert_eq!(
+            provider_cooldown_wait_ms(1_000_000.0),
+            MAX_PROVIDER_COOLDOWN_MS
+        );
+        reset_provider_cooldown_for_tests();
+        assert_eq!(provider_cooldown_wait_ms(1_000_000.0), 0.0);
+    }
+
+    #[test]
+    fn rate_limit_detail_combines_clause_and_headers() {
+        let headers = RateLimitObservation {
+            remaining_requests: Some(29.0),
+            remaining_tokens: Some(766.0),
+            reset_requests_ms: Some(60_000.0),
+            reset_tokens_ms: Some(41_500.0),
+        };
+        let detail = rate_limit_detail_text(
+            Some(
+                "Rate limit reached for tokens per minute (TPM): Limit 6000, Used 5234, Requested 3500. Please try again in 41s.",
+            ),
+            "tokens",
+            &headers,
+        )
+        .expect("detail");
+        assert!(detail.contains("tokens per minute (TPM)"));
+        assert!(detail.contains("type=tokens"));
+        assert!(detail.contains("remaining-tokens=766"));
+        assert!(detail.contains("reset-tokens=41500ms"));
+        // Arbitrary body text is never reflected when nothing matches.
+        let safe = rate_limit_detail_text(Some("raw secret abc123"), "", &RateLimitObservation::default());
+        assert!(safe.is_none());
     }
 
     #[test]

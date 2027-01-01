@@ -1217,7 +1217,7 @@ describe("search orchestration", () => {
           outcome.history.id,
         );
         assert.ok(summary);
-        assert.deepEqual(models, ["openai/gpt-oss-120b", "fallback-model"]);
+        assert.deepEqual(models, ["openai/gpt-oss-20b", "fallback-model"]);
         assert.equal(summary.items[0].analysisStatus, "completed");
         assert.equal(
           summary.items[0].analysis?.modelProvider,
@@ -1773,6 +1773,54 @@ describe("search orchestration", () => {
       assert.equal(batch.processed, 5);
       assert.equal(batch.backlogEtaMs, null);
       assert.equal(maxActive, 3);
+    });
+  });
+
+  it("stops claiming items after consecutive rate limits and defers the rest", async () => {
+    await withAiEnv({ key: "test-key", fallback: "false" }, async () => {
+      resetAiRequestLimiter();
+      globalThis.fetch = (async () => {
+        return new Response(
+          JSON.stringify({ error: { message: "rate limited" } }),
+          { status: 429 },
+        );
+      }) as typeof fetch;
+      const input = searchSchema.parse({
+        keywords: ["web app"],
+        source: "demo",
+        limit: 5,
+      });
+      const outcome = await runSearch("search-user-circuit", input);
+      assert.equal(outcome.status, "queued");
+
+      const batch = await processSearchAnalysisBatch(
+        "search-user-circuit",
+        outcome.history.id,
+        { budgetMs: 60_000, minItemBudgetMs: 0 },
+      );
+      assert.ok(batch);
+      // The provider keeps rejecting requests: the batch stops after the
+      // threshold instead of burning every queued item into a failure.
+      assert.equal(batch.deferred, true);
+      assert.equal(batch.done, false);
+      assert.equal(batch.processed, 3);
+      assert.equal(batch.remaining, 2);
+      const failed = batch.items.filter(
+        (item) => item.analysisStatus === "failed",
+      );
+      const pending = batch.items.filter(
+        (item) => item.analysisStatus === "pending",
+      );
+      assert.equal(failed.length, 3);
+      assert.equal(pending.length, 2);
+      assert.ok(
+        failed.every((item) => item.analysisErrorCode === "AI_RATE_LIMIT"),
+      );
+      assert.ok(
+        pending.every(
+          (item) => item.analysisErrorCode === null && item.analysis === null,
+        ),
+      );
     });
   });
 

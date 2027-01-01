@@ -23,6 +23,15 @@ pub const ANALYSIS_ITEM_LEASE_MS: f64 = 120_000.0;
 pub const ANALYSIS_MIN_ITEM_BUDGET_FLOOR_MS: f64 = 10_000.0;
 pub const AUTOMATION_SEND_DEADLINE_HEADROOM_MS: f64 = 12_000.0;
 pub const DEFAULT_ANALYSIS_BATCH_CONCURRENCY: i64 = 3;
+/// Consecutive rate-limited items that trip the batch circuit breaker. When
+/// the provider keeps returning 429, further claims stop and the remaining
+/// queue is deferred to the next run instead of burning more retries inside
+/// this batch.
+pub const ANALYSIS_RATE_LIMIT_BREAK_THRESHOLD: i64 = 2;
+
+fn record_analysis_rate_limit_circuit_break() {
+    worker::console_log!("analysis_rate_limit_circuit_break_total");
+}
 pub const MAX_ANALYSIS_BATCH_CONCURRENCY: i64 = 8;
 
 #[derive(Clone)]
@@ -166,7 +175,9 @@ fn normalize_error_message(message: &str, fallback: &str) -> String {
     if trimmed.is_empty() {
         fallback.to_string()
     } else {
-        trimmed.chars().take(300).collect()
+        // 600 chars keeps the provider's rate-limit diagnostics (limit kind,
+        // remaining tokens, reset window) appended to 429 messages.
+        trimmed.chars().take(600).collect()
     }
 }
 
@@ -238,6 +249,14 @@ impl From<ApiError> for ClaimFailure {
     fn from(error: ApiError) -> Self {
         ClaimFailure::Other(error.message)
     }
+}
+
+/// Outcome of one claimed analysis item, used by the batch circuit breaker.
+pub(crate) struct ClaimOutcome {
+    /// True when the item was released back to pending for the next batch.
+    pub deferred: bool,
+    /// Failure code when the item was marked failed; None otherwise.
+    pub failure_code: Option<String>,
 }
 
 /// Mirrors `buildImmediateAutomationContext` from `lib/services/search.ts`.
@@ -433,7 +452,7 @@ async fn process_claimed_item(
     quality_context: Option<&str>,
     automation: Option<&ImmediateAutomationContext>,
     goal_context: Option<&ai::GoalAnalysisContext>,
-) -> ApiResult<bool> {
+) -> ApiResult<ClaimOutcome> {
     let result = process_claimed_inner(
         env,
         db,
@@ -449,7 +468,10 @@ async fn process_claimed_item(
     )
     .await;
     match result {
-        Ok(deferred) => Ok(deferred),
+        Ok(deferred) => Ok(ClaimOutcome {
+            deferred,
+            failure_code: None,
+        }),
         Err(failure) => {
             let code = failure.code();
             let message = failure.message("AI analysis failed for this post.");
@@ -478,7 +500,14 @@ async fn process_claimed_item(
                 None,
             )
             .await?;
-            Ok(budget_exhausted)
+            Ok(ClaimOutcome {
+                deferred: budget_exhausted,
+                failure_code: if budget_exhausted {
+                    None
+                } else {
+                    Some(code)
+                },
+            })
         }
     }
 }
@@ -624,6 +653,7 @@ pub async fn process_search_analysis_batch(
     }
     let mut processed = 0i64;
     let mut deferred = false;
+    let mut rate_limit_streak = 0i64;
     let requested_concurrency = if automation_context.is_some() {
         1
     } else {
@@ -693,10 +723,32 @@ pub async fn process_search_analysis_batch(
         }))
         .await;
         let mut any_deferred = false;
+        let mut stop_batch = false;
         for outcome in outcomes {
-            if outcome? {
+            let outcome = outcome?;
+            if outcome.deferred {
                 any_deferred = true;
+                stop_batch = true;
+                break;
             }
+            if outcome.failure_code.as_deref() == Some("AI_RATE_LIMIT") {
+                rate_limit_streak += 1;
+                if rate_limit_streak >= ANALYSIS_RATE_LIMIT_BREAK_THRESHOLD {
+                    // The provider keeps rejecting requests: stop claiming more
+                    // items and let the next scheduled run resume with a
+                    // fresh quota window.
+                    record_analysis_rate_limit_circuit_break();
+                    any_deferred = true;
+                    stop_batch = true;
+                    break;
+                }
+            } else {
+                rate_limit_streak = 0;
+            }
+        }
+        if stop_batch {
+            deferred = true;
+            break;
         }
         if any_deferred {
             deferred = true;
