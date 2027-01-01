@@ -35,6 +35,7 @@ const MAX_INSIGHT_ATTEMPTS: i64 = 4;
 const MAX_INSIGHTS_PER_USER_TICK: usize = 4;
 const MAX_RECENT_POSTS_FOR_GENERATION: i64 = 30;
 const RECENT_WINDOW_FOR_DUPLICATES: usize = 30;
+const MAX_AI_DRAFT_ATTEMPTS: usize = 2;
 
 pub const PILLARS: [&str; 5] = [
     "tips",
@@ -771,359 +772,6 @@ fn curated_topics(language: &str) -> Vec<TrendingTopic> {
         .collect()
 }
 
-fn lowercase_first_safe(value: &str) -> String {
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() >= 2 && chars[0].is_uppercase() && chars[1].is_lowercase() {
-        let mut out = String::new();
-        for (index, ch) in chars.into_iter().enumerate() {
-            if index == 0 {
-                out.extend(ch.to_lowercase());
-            } else {
-                out.push(ch);
-            }
-        }
-        out
-    } else {
-        value.to_string()
-    }
-}
-
-fn looks_like_language(language: &str, text: &str) -> bool {
-    let tokens: HashSet<String> = text
-        .split(|ch: char| !ch.is_alphabetic())
-        .filter(|part| !part.is_empty())
-        .map(|part| part.to_lowercase())
-        .collect();
-    let hits = if language == "id" {
-        [
-            "yang", "dan", "untuk", "dengan", "bisa", "tidak", "dari", "atau", "biar", "kamu",
-            "pakai", "supaya", "bikin", "nggak", "ini", "jadi", "lebih", "soal",
-        ]
-        .iter()
-        .filter(|word| tokens.contains(**word))
-        .count()
-    } else {
-        [
-            "the", "and", "for", "with", "that", "this", "your", "before", "from", "when",
-            "keep", "into", "what", "not", "once",
-        ]
-        .iter()
-        .filter(|word| tokens.contains(**word))
-        .count()
-    };
-    hits >= 2
-}
-
-fn description_context(language: &str, topic: &str, description: &str) -> String {
-    let raw = description.trim();
-    if raw.is_empty() || !looks_like_language(language, raw) {
-        return String::new();
-    }
-    let trimmed = raw.trim_end_matches(|ch| matches!(ch, '.' | '!' | '?'));
-    if trimmed.trim().is_empty() || normalize_topic_key(trimmed) == normalize_topic_key(topic) {
-        return String::new();
-    }
-    let mut clipped: String = trimmed.chars().take(120).collect();
-    if trimmed.chars().count() > 120 {
-        if let Some(space) = clipped.rfind(' ') {
-            clipped.truncate(space);
-        }
-    }
-    format!("{}. ", lowercase_first_safe(clipped.trim()))
-}
-
-fn fallback_content(
-    language: &str,
-    pillar: &str,
-    format: &str,
-    topic: &str,
-    description: &str,
-    variant: usize,
-) -> String {
-    let topic = truncate_chars(topic.trim(), 80);
-    let topic = if topic.is_empty() {
-        if language == "id" {
-            "teknologi".to_string()
-        } else {
-            "technology".to_string()
-        }
-    } else {
-        topic
-    };
-    let topic_inline = lowercase_first_safe(&topic);
-    let variant = variant % 3;
-    let context = description_context(language, &topic, description);
-
-    let content = if language == "id" {
-        let (insight, steps, myth, fact, question): (String, [String; 3], String, String, String) =
-            match pillar {
-                "tips" => (
-                    format!(
-                        "Kalau {topic_inline} cuma jadi tool yang kebuka terus tapi jarang dipakai, coba batasi ke satu tugas dulu. Pilih satu hal yang paling sering bikin waktu habis, rapikan langkahnya, lalu ukur apakah waktunya benar-benar berkurang."
-                    ),
-                    [
-                        "pilih satu tugas yang paling sering bikin macet".to_string(),
-                        "rapikan jadi dua atau tiga langkah yang jelas".to_string(),
-                        "catat waktu atau error yang berkurang sebelum nambah tool".to_string(),
-                    ],
-                    format!(
-                        "Mitos: {topic_inline} cuma berguna kalau setup-nya lengkap dari awal."
-                    ),
-                    "Satu perbaikan kecil di langkah yang paling sering diulang biasanya lebih kerasa daripada pasang banyak tool sekaligus.".to_string(),
-                    format!(
-                        "Kalau kamu pakai {topic_inline} buat kerja harian, satu langkah mana yang paling pengen kamu hapus dari rutinitas?"
-                    ),
-                ),
-                "explainer" => (
-                    format!(
-                        "{topic} sebenarnya bisa dijelaskan tanpa istilah rumit: lihat dulu data apa yang masuk, diolah jadi apa, lalu keluar ke mana. Kalau alurnya sudah kebayang, pilihan tool jadi lebih gampang."
-                    ),
-                    [
-                        "tulis input dan output yang diharapkan".to_string(),
-                        "tandai bagian yang paling sering berubah".to_string(),
-                        "pilih cara paling sederhana yang masih gampang dirawat".to_string(),
-                    ],
-                    format!(
-                        "Mitos: {topic_inline} harus langsung pakai tool atau arsitektur paling canggih."
-                    ),
-                    "Kalau alurnya sudah jelas, solusi sederhana biasanya lebih gampang di-debug dan dirawat.".to_string(),
-                    format!(
-                        "Bagian mana dari {topic_inline} yang masih paling bikin bingung: input, proses, atau output-nya?"
-                    ),
-                ),
-                "tools_workflow" => (
-                    format!(
-                        "Alur kerja yang enak buat {topic_inline}: jangan mulai dari tool, mulai dari langkah yang paling sering diulang. Setelah itu baru pilih alat yang bikin handoff-nya lebih jelas."
-                    ),
-                    [
-                        "kumpulkan semua input di satu tempat".to_string(),
-                        "otomatiskan langkah yang pasti berulang".to_string(),
-                        "simpan cadangan dan cara balikin kalau ada yang salah".to_string(),
-                    ],
-                    format!(
-                        "Mitos: makin banyak tool di alur {topic_inline}, makin cepat kerjaan selesai."
-                    ),
-                    "Tiap tool nambah satu titik gagal. Yang penting handoff antar langkahnya jelas dan gampang dicek.".to_string(),
-                    format!(
-                        "Bagian mana dari alur {topic_inline} yang paling sering bikin kamu copy-paste manual?"
-                    ),
-                ),
-                "light_opinion" => (
-                    format!(
-                        "Opini yang mungkin nggak populer soal {topic_inline}: solusi yang membosankan tapi jalan terus biasanya lebih berguna daripada yang kelihatan pintar tapi rapuh."
-                    ),
-                    [
-                        "cek apakah langkahnya benar-benar berkurang".to_string(),
-                        "pastikan orang lain bisa pakai tanpa penjelasan panjang".to_string(),
-                        "jangan ganti tool cuma karena lagi ramai dibahas".to_string(),
-                    ],
-                    format!(
-                        "Mitos: {topic_inline} yang bagus harus selalu pakai pendekatan paling baru."
-                    ),
-                    "Yang biasanya menang justru alur sederhana yang gampang dibenerin saat ada masalah.".to_string(),
-                    format!(
-                        "Kalau harus pilih, kamu lebih butuh {topic_inline} yang sederhana atau yang fiturnya paling lengkap?"
-                    ),
-                ),
-                _ => (
-                    format!(
-                        "Lagi rame soal {topic_inline}, tapi pertanyaan yang lebih penting: apa ini beneran menghapus satu langkah dari kerjaan kamu? Kalau belum, mungkin cukup dipantau dulu."
-                    ),
-                    [
-                        "coba di satu tugas kecil dulu".to_string(),
-                        "bandingkan hasilnya dengan cara lama".to_string(),
-                        "catat apa yang benar-benar berubah sebelum dipakai luas".to_string(),
-                    ],
-                    format!(
-                        "Mitos: setiap update soal {topic_inline} harus langsung diadopsi."
-                    ),
-                    "Banyak update bagus justru baru kerasa setelah dicoba di satu kasus nyata dan dibandingkan dengan cara lama.".to_string(),
-                    format!(
-                        "Kalau ada satu update soal {topic_inline} yang bisa langsung bantu kerjaan kamu, kamu pengennya yang seperti apa?"
-                    ),
-                ),
-            };
-
-        match format {
-            "short_list" => {
-                let intro = match variant {
-                    0 => format!("Coba cek tiga hal ini biar {topic_inline} beneran kepakai:"),
-                    1 => format!("Biar nggak cuma jadi tool yang kebuka terus, ini yang biasa aku cek buat {topic_inline}:"),
-                    _ => format!("Catatan praktis soal {topic_inline}:"),
-                };
-                let base = format!(
-                    "{context}{intro}\n{}\n{}\n{}",
-                    steps[0], steps[1], steps[2]
-                );
-                let closing = match variant {
-                    0 => "Satu perbaikan kecil yang rutin biasanya lebih kerasa daripada setup lengkap yang cuma dipakai sekali.",
-                    1 => "Mulai dari langkah paling kecil, lalu lihat apakah waktunya benar-benar berkurang.",
-                    _ => "Yang penting alurnya gampang dicek dan dibenerin kalau ada yang meleset.",
-                };
-                if base.chars().count() + closing.chars().count() + 2 <= CONTENT_MAX_CHARS {
-                    format!("{base}\n\n{closing}")
-                } else {
-                    base
-                }
-            }
-            "how_to" => {
-                let opener = match variant {
-                    0 => format!("Cara praktis buat mulai pakai {topic_inline} tanpa bikin ribet:"),
-                    1 => format!("Urutan yang biasanya berhasil buat {topic_inline}:"),
-                    _ => format!("Kalau baru mau coba {topic_inline}, ini alur paling aman:"),
-                };
-                format!(
-                    "{context}{opener}\nMulai dari satu bagian kecil: {}. Setelah itu {}. Terakhir, {}.",
-                    steps[0], steps[1], steps[2]
-                )
-            }
-            "myth_vs_fact" => format!("{context}{myth}\nFaktanya: {fact}"),
-            "question" => format!("{context}{insight}\n\n{question}"),
-            "one_liner" => match variant {
-                1 => format!("{insight} Mulai dari satu hal: {}.", steps[0]),
-                2 => format!(
-                    "{insight} Versi pertamanya cukup menghapus satu langkah yang paling ngeselin."
-                ),
-                _ => insight,
-            },
-            _ => insight,
-        }
-    } else {
-        let (insight, steps, myth, fact, question): (String, [String; 3], String, String, String) =
-            match pillar {
-                "tips" => (
-                    format!(
-                        "If {topic_inline} is just another tab you keep open, start with the one task that eats the most time instead of rebuilding your whole setup. Pick one thing, tighten the steps, and see if the time actually drops."
-                    ),
-                    [
-                        "pick the one task that keeps slowing you down".to_string(),
-                        "cut it down to two or three clear steps".to_string(),
-                        "measure the time or errors that disappear before adding another tool".to_string(),
-                    ],
-                    format!(
-                        "Myth: {topic_inline} only works if you set up every feature from day one."
-                    ),
-                    "One small fix to a step you repeat every day usually beats installing five new tools at once.".to_string(),
-                    format!(
-                        "If you use {topic_inline} in your daily work, which single step would you remove first?"
-                    ),
-                ),
-                "explainer" => (
-                    format!(
-                        "{topic} is easier to understand without the jargon: look at what goes in, what changes, and where the result goes. Once that flow is clear, picking the tool gets much less dramatic."
-                    ),
-                    [
-                        "write down the input and the expected output".to_string(),
-                        "mark the part that changes most often".to_string(),
-                        "pick the simplest option you can still maintain".to_string(),
-                    ],
-                    format!(
-                        "Myth: {topic_inline} needs the most advanced tool or architecture right away."
-                    ),
-                    "Once the flow is clear, a simpler setup is usually easier to debug and maintain.".to_string(),
-                    format!(
-                        "Which part of {topic_inline} still feels fuzzy: the input, the process, or the output?"
-                    ),
-                ),
-                "tools_workflow" => (
-                    format!(
-                        "A workflow that works for {topic_inline}: start from the step you repeat most, not from the tool. Then pick the simplest thing that makes the handoff between steps obvious."
-                    ),
-                    [
-                        "keep every input in one place".to_string(),
-                        "automate the step that always repeats".to_string(),
-                        "keep a backup and a way to roll back".to_string(),
-                    ],
-                    format!(
-                        "Myth: more tools in your {topic_inline} workflow means faster work."
-                    ),
-                    "Every extra tool adds a failure point. Clear handoffs and easy checks matter more than a long stack.".to_string(),
-                    format!(
-                        "Which part of your {topic_inline} workflow still makes you copy-paste by hand?"
-                    ),
-                ),
-                "light_opinion" => (
-                    format!(
-                        "Unpopular opinion about {topic_inline}: the boring setup that keeps working usually beats the clever one that falls apart. Fewer moving parts means fewer surprises on a busy day."
-                    ),
-                    [
-                        "check whether it actually removes a step".to_string(),
-                        "make sure someone else can use it without a long explanation".to_string(),
-                        "don't switch tools just because everyone else is talking about them".to_string(),
-                    ],
-                    format!(
-                        "Myth: good {topic_inline} always means using the newest approach."
-                    ),
-                    "The setup that wins is usually the simple one you can fix quickly when something breaks.".to_string(),
-                    format!(
-                        "If you had to choose, would you rather have {topic_inline} that is simple or one with every feature?"
-                    ),
-                ),
-                _ => (
-                    format!(
-                        "Lots of chatter about {topic_inline} right now, but the better question is whether it removes a step from your actual work. If not, it can wait."
-                    ),
-                    [
-                        "try it on one small task first".to_string(),
-                        "compare the result with your current way".to_string(),
-                        "note what really changed before rolling it out".to_string(),
-                    ],
-                    format!(
-                        "Myth: every update around {topic_inline} needs to be adopted right away."
-                    ),
-                    "Plenty of useful updates only prove themselves after one real task and a fair comparison with the old way.".to_string(),
-                    format!(
-                        "If one update around {topic_inline} could help your work right now, what would it need to do?"
-                    ),
-                ),
-            };
-
-        match format {
-            "short_list" => {
-                let intro = match variant {
-                    0 => format!("Three things worth checking before {topic_inline} becomes part of your routine:"),
-                    1 => format!("So {topic_inline} doesn't end up as another tab you never close, start with these:"),
-                    _ => format!("Short version for {topic_inline}:"),
-                };
-                let base = format!(
-                    "{context}{intro}\n{}\n{}\n{}",
-                    steps[0], steps[1], steps[2]
-                );
-                let closing = match variant {
-                    0 => "One small fix you repeat daily usually beats a full setup you try once.",
-                    1 => "Start with the smallest step and see if the time actually drops.",
-                    _ => "The main thing is keeping the flow easy to check and easy to fix.",
-                };
-                if base.chars().count() + closing.chars().count() + 2 <= CONTENT_MAX_CHARS {
-                    format!("{base}\n\n{closing}")
-                } else {
-                    base
-                }
-            }
-            "how_to" => {
-                let opener = match variant {
-                    0 => format!("A practical way to start with {topic_inline} without overcomplicating it:"),
-                    1 => format!("The order that usually works for {topic_inline}:"),
-                    _ => format!("If you're trying {topic_inline} for the first time, keep it boring:"),
-                };
-                format!(
-                    "{context}{opener}\nStart with one small piece: {}. Once that works, {}. Last step: {}.",
-                    steps[0], steps[1], steps[2]
-                )
-            }
-            "myth_vs_fact" => format!("{context}{myth}\nReality: {fact}"),
-            "question" => format!("{context}{insight}\n\n{question}"),
-            "one_liner" => match variant {
-                1 => format!("{insight} Start with one thing: {}.", steps[0]),
-                2 => format!("{insight} The first version only needs to remove one annoying step."),
-                _ => insight,
-            },
-            _ => insight,
-        }
-    };
-    sanitize_content_text(&content)
-}
-
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------
@@ -1847,124 +1495,150 @@ async fn generate_draft_content(
         };
         topic = format!("{} ({})", truncate_chars(&topic, 90), angle);
     }
-    let pillar = pick_pillar(recent_posts);
-    let format = pick_format(recent_posts, pillar);
-    let pillar_number = PILLARS
+    let language = schedule.language.clone();
+    let initial_pillar = pick_pillar(recent_posts).to_string();
+    let initial_format = pick_format(recent_posts, &initial_pillar).to_string();
+    let initial_pillar_index = PILLARS
         .iter()
-        .position(|item| *item == pillar)
+        .position(|item| *item == initial_pillar)
         .unwrap_or(0);
-    let format_number = FORMATS
+    let initial_format_index = FORMATS
         .iter()
-        .position(|item| *item == format)
+        .position(|item| *item == initial_format)
         .unwrap_or(0);
-    let mut pillar = pillar.to_string();
-    let mut format = format.to_string();
-    let mut varied = format!(
-        "{}-{}",
-        schedule.topic_focus.trim(),
-        recent_posts.len()
-    );
-    if varied.trim() == "-0" || varied.len() < 3 {
-        varied = format!("tech-{}", recent_posts.len());
-    }
-    let _ = (pillar_number, format_number);
+    let mut prompt_recent_content = recent_content.iter().take(4).cloned().collect::<Vec<_>>();
+    let mut last_validation_error: Option<String> = None;
+    let mut timed_out = false;
 
-    // Prefer AI-generated content, then fall back to deterministic templates.
-    let mut generated: Option<GeneratedDraft> = None;
-    match crate::ai::generate_tech_post(
-        env,
-        &schedule.language,
-        &pillar,
-        &format,
-        &trend_title.clone().unwrap_or_else(|| topic.clone()),
-        &trend_description,
-        &schedule.topic_focus,
-        &recent_topics
-            .iter()
-            .take(12)
-            .cloned()
-            .collect::<Vec<_>>(),
-        &recent_content
-            .iter()
-            .take(4)
-            .cloned()
-            .collect::<Vec<_>>(),
-        Some(deadline_at),
-    )
-    .await
-    {
-        Ok((content, ai_topic, rationale, provider)) => {
-            let content = sanitize_content_text(&content);
-            let topic_label = if ai_topic.trim().is_empty() || topic_recently_used(&ai_topic, &recent_topics) {
-                topic.clone()
-            } else {
-                truncate_chars(ai_topic.trim(), 120)
-            };
-            if content.chars().count() >= 40
-                && !is_duplicate_content(&content, &recent_content)
-                && !is_hard_sell_content(&content)
-            {
-                generated = Some(GeneratedDraft {
+    // Drafts are AI-only. If the AI writer fails or returns unusable text,
+    // surface the failure and retry later instead of persisting a deterministic
+    // template post.
+    for attempt in 0..MAX_AI_DRAFT_ATTEMPTS {
+        if now_ms() >= deadline_at {
+            timed_out = true;
+            break;
+        }
+        let pillar = if attempt == 0 {
+            initial_pillar.clone()
+        } else {
+            PILLARS[(initial_pillar_index + attempt) % PILLARS.len()].to_string()
+        };
+        let format = if attempt == 0 {
+            initial_format.clone()
+        } else {
+            FORMATS[(initial_format_index + attempt) % FORMATS.len()].to_string()
+        };
+        let result = crate::ai::generate_tech_post(
+            env,
+            &language,
+            &pillar,
+            &format,
+            &trend_title.clone().unwrap_or_else(|| topic.clone()),
+            &trend_description,
+            &schedule.topic_focus,
+            &recent_topics
+                .iter()
+                .take(12)
+                .cloned()
+                .collect::<Vec<_>>(),
+            &prompt_recent_content,
+            Some(deadline_at),
+        )
+        .await;
+        match result {
+            Ok((content, ai_topic, rationale, provider)) => {
+                let content = sanitize_content_text(&content);
+                let reject_reason = if content.chars().count() < 40 {
+                    Some("AI draft was too short after normalization.")
+                } else if is_duplicate_content(&content, &recent_content) {
+                    Some("AI draft duplicated a recent post.")
+                } else if is_hard_sell_content(&content) {
+                    Some("AI draft contained hard-selling wording.")
+                } else {
+                    None
+                };
+                if let Some(reason) = reject_reason {
+                    last_validation_error = Some(reason.to_string());
+                    prompt_recent_content.insert(0, content);
+                    prompt_recent_content.truncate(4);
+                    continue;
+                }
+                let topic_label =
+                    if ai_topic.trim().is_empty() || topic_recently_used(&ai_topic, &recent_topics) {
+                        topic.clone()
+                    } else {
+                        truncate_chars(ai_topic.trim(), 120)
+                    };
+                return Ok(GeneratedDraft {
                     topic: topic_label,
                     content,
                     rationale,
                     model_provider: provider,
-                    pillar: pillar.clone(),
-                    format: format.clone(),
+                    pillar,
+                    format,
                     source_trend_id: trend_id.clone(),
                     source_trend_title: trend_title.clone(),
                 });
             }
+            Err(error) => {
+                let code = error.code();
+                let message = truncate_chars(&error.message(), 240);
+                let api_error = crate::ai::ai_error_to_api(error);
+                record_event_safe(
+                    db,
+                    &schedule.user_id,
+                    "content_draft_failed",
+                    "error",
+                    "AI content draft generation failed.",
+                    Some(&json!({
+                        "code": code,
+                        "error": message,
+                        "pillar": pillar,
+                        "format": format,
+                        "topic": topic,
+                        "attempt": attempt + 1,
+                    })),
+                )
+                .await;
+                return Err(api_error);
+            }
         }
-        Err(_) => {}
     }
 
-    if generated.is_none() {
-        let base_topic = topic.clone();
-        let mut attempts = 0usize;
-        loop {
-            let variant_seed = recent_posts.len() + attempts;
-            let candidate = fallback_content(
-                &schedule.language,
-                &pillar,
-                &format,
-                &base_topic,
-                &trend_description,
-                variant_seed,
-            );
-            if !is_duplicate_content(&candidate, &recent_content) || attempts >= 5 {
-                let rationale = if schedule.language == "id" {
-                    "Draft dari topik kurasi karena AI writer sedang tidak tersedia atau hasilnya belum valid."
-                        .to_string()
-                } else {
-                    "Curated-topic draft because the AI writer was unavailable or returned an invalid draft."
-                        .to_string()
-                };
-                generated = Some(GeneratedDraft {
-                    topic: truncate_chars(&base_topic, 120),
-                    content: candidate,
-                    rationale,
-                    model_provider: "demo-fallback".to_string(),
-                    pillar: pillar.clone(),
-                    format: format.clone(),
-                    source_trend_id: trend_id.clone(),
-                    source_trend_title: trend_title.clone(),
-                });
-                break;
-            }
-            attempts += 1;
-            if attempts > 5 {
-                // Rotate pillar and format to force a fresh angle.
-                let next_pillar_index =
-                    (PILLARS.iter().position(|item| *item == pillar).unwrap_or(0) + 1)
-                        % PILLARS.len();
-                pillar = PILLARS[next_pillar_index].to_string();
-                format = FORMATS[(format_number + attempts) % FORMATS.len()].to_string();
-            }
-        }
-    }
-    let _ = (pillar_number, varied);
-    generated.ok_or_else(|| ApiError::internal("Could not generate content draft."))
+    let (code, message, status) = if timed_out {
+        (
+            "AI_TIMEOUT",
+            "AI writer did not finish before the generation deadline. Please try again.",
+            504,
+        )
+    } else {
+        (
+            "AI_INVALID_RESPONSE",
+            "AI writer could not produce a valid draft. Please try again.",
+            502,
+        )
+    };
+    let reason = if timed_out {
+        "AI writer did not finish before the generation deadline.".to_string()
+    } else {
+        last_validation_error
+            .unwrap_or_else(|| "AI writer did not produce a valid draft.".to_string())
+    };
+    record_event_safe(
+        db,
+        &schedule.user_id,
+        "content_draft_failed",
+        "error",
+        "AI content draft generation failed.",
+        Some(&json!({
+            "code": code,
+            "error": reason,
+            "topic": topic,
+            "attempts": MAX_AI_DRAFT_ATTEMPTS,
+        })),
+    )
+    .await;
+    Err(ApiError::new(code, message, status))
 }
 
 async fn generate_post_for_slot(
@@ -2286,6 +1960,12 @@ pub async fn publish_post_now(
         return Err(ApiError::conflict(
             "CONTENT_SLOT_SKIPPED",
             "This scheduled slot was skipped.",
+        ));
+    }
+    if post.model_provider == "demo-fallback" {
+        return Err(ApiError::conflict(
+            "CONTENT_FALLBACK_UNSUPPORTED",
+            "This draft came from the old deterministic fallback. Delete it and generate a new AI draft before publishing.",
         ));
     }
     let text = post.content.trim();
@@ -3650,94 +3330,6 @@ mod tests {
         ));
         assert!(is_hard_sell_content("Need a website? DM us for our services."));
         assert!(!is_hard_sell_content("A practical guide to clean API design."));
-    }
-
-    #[test]
-    fn fallback_content_is_under_limit_and_not_hard_sell() {
-        let long_description = "Dipakai buat bikin draft fungsi, baca error yang membingungkan, atau nulis test sebelum refactor di project yang sudah besar dan punya banyak kontributor.";
-        for language in ["en", "id"] {
-            for pillar in PILLARS {
-                for format in FORMATS {
-                    for variant in 0..3 {
-                        let content = fallback_content(
-                            language,
-                            pillar,
-                            format,
-                            "API design",
-                            long_description,
-                            variant,
-                        );
-                        assert!(!content.is_empty());
-                        assert!(content.chars().count() <= CONTENT_MAX_CHARS);
-                        assert!(content.chars().count() >= 80);
-                        assert!(!is_hard_sell_content(&content));
-                        for banned in [
-                            "Tips teknologi singkat",
-                            "Quick tech tip on",
-                            "Yang penting konsisten",
-                            "Worth watching in tech",
-                            "di era digital",
-                        ] {
-                            assert!(!content.to_lowercase().contains(&banned.to_lowercase()));
-                        }
-                        for line in content.lines() {
-                            let trimmed = line.trim_start();
-                            let numbered = trimmed
-                                .split_once(['.', ')'])
-                                .map(|(prefix, rest)| {
-                                    !prefix.is_empty()
-                                        && prefix.len() <= 2
-                                        && prefix.chars().all(|ch| ch.is_ascii_digit())
-                                        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
-                                })
-                                .unwrap_or(false);
-                            assert!(!numbered, "fallback should not number lines: {content}");
-                            assert!(!trimmed.starts_with("- "), "fallback should not use dashes as bullets: {content}");
-                            assert!(!trimmed.starts_with("* "), "fallback should not use asterisks as bullets: {content}");
-                            assert!(!trimmed.starts_with("• "), "fallback should not use bullets: {content}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn fallback_content_uses_format_structure_and_curated_context() {
-        let id_myth = fallback_content(
-            "id",
-            "tips",
-            "myth_vs_fact",
-            "Asisten AI buat coding",
-            "Dipakai buat bikin draft fungsi, baca error yang membingungkan, atau nulis test sebelum refactor.",
-            0,
-        );
-        assert!(id_myth.contains("Mitos:"));
-        assert!(id_myth.contains("Faktanya:"));
-        assert!(id_myth.contains("dipakai buat bikin draft fungsi"));
-
-        let en_list = fallback_content(
-            "en",
-            "tools_workflow",
-            "short_list",
-            "Clean API design",
-            "Clear docs, consistent field names, and predictable rate limits keep integrations from breaking easily.",
-            0,
-        );
-        assert!(en_list.contains("keep every input in one place"));
-        assert!(en_list.contains("automate the step that always repeats"));
-        assert!(!en_list.contains("1."));
-        assert!(!en_list.contains("2."));
-        assert!(!en_list.contains("3."));
-        assert!(!en_list.lines().any(|line| {
-            let trimmed = line.trim_start();
-            trimmed.starts_with("- ")
-                || trimmed.starts_with("* ")
-                || trimmed.starts_with("• ")
-                || trimmed.starts_with(char::is_numeric)
-        }));
-        assert!(en_list.chars().count() > 300);
-        assert!(!en_list.contains("Tips teknologi"));
     }
 
     #[test]

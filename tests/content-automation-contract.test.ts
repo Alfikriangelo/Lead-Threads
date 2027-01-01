@@ -82,6 +82,16 @@ describe("tech content automation contracts", () => {
     assert.doesNotMatch(content, /"1\. \{\}\n2\. \{\}\n3\. \{\}"/);
   });
 
+  it("generates drafts with AI only and rejects legacy deterministic fallbacks", async () => {
+    const content = await read("worker/src/content.rs");
+    assert.doesNotMatch(content, /fn fallback_content/);
+    assert.doesNotMatch(content, /"demo-fallback"\.to_string\(\)/);
+    assert.match(content, /MAX_AI_DRAFT_ATTEMPTS/);
+    assert.match(content, /AI content draft generation failed/);
+    assert.match(content, /CONTENT_FALLBACK_UNSUPPORTED/);
+    assert.match(content, /let curated = curated_topics\(&schedule\.language\)/);
+  });
+
   it("ships idempotent schema and cron migrations", async () => {
     const schema = await read(
       "supabase/migrations/20270101000001_content_automation.sql",
