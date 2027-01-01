@@ -70,6 +70,16 @@ describe("tech content automation contracts", () => {
     assert.match(threads, /format!\("TH\|/);
     const ai = await read("worker/src/ai.rs");
     assert.match(ai, /pub async fn generate_tech_post/);
+    assert.match(ai, /Never use numbered lists/);
+    assert.match(ai, /Style examples/);
+    assert.match(ai, /do not write full sentences in English/);
+  });
+
+  it("keeps generated drafts free of numbered and bulleted lists", async () => {
+    const content = await read("worker/src/content.rs");
+    assert.match(content, /fn strip_line_list_marker/);
+    assert.match(content, /pub fn sanitize_content_text/);
+    assert.doesNotMatch(content, /"1\. \{\}\n2\. \{\}\n3\. \{\}"/);
   });
 
   it("ships idempotent schema and cron migrations", async () => {

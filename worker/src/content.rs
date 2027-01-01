@@ -446,11 +446,56 @@ fn truncate_content_naturally(value: &str, max: usize) -> String {
     result.chars().take(max).collect()
 }
 
+fn strip_line_list_marker(line: &str) -> &str {
+    let trimmed = line.trim_start();
+    for prefix in ["•", "·", "▪", "◦"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            let rest = rest.trim_start();
+            if rest.len() != trimmed.len() {
+                return rest;
+            }
+        }
+    }
+    for prefix in ["- ", "* ", "– ", "— "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return rest.trim_start();
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix('(') {
+        let digits = rest.chars().take_while(|ch| ch.is_ascii_digit()).count();
+        if (1..=2).contains(&digits) {
+            let after = &rest[digits..];
+            if let Some(after) = after.strip_prefix(')') {
+                return after.trim_start();
+            }
+        }
+    }
+    let digits = trimmed
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .count();
+    if (1..=2).contains(&digits) {
+        let rest = &trimmed[digits..];
+        if rest.starts_with('.') || rest.starts_with(')') {
+            let after = &rest[1..];
+            if after.is_empty() || after.starts_with(char::is_whitespace) {
+                return after.trim_start();
+            }
+        }
+    }
+    trimmed
+}
+
 pub fn sanitize_content_text(value: &str) -> String {
     let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
     let cleaned = normalized
         .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|line| {
+            strip_line_list_marker(line)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .collect::<Vec<_>>()
         .join("\n")
         .trim()
@@ -902,12 +947,12 @@ fn fallback_content(
         match format {
             "short_list" => {
                 let intro = match variant {
-                    0 => format!("Coba cek 3 hal ini biar {topic_inline} beneran kepakai:"),
-                    1 => format!("Biar nggak cuma jadi tool yang kebuka terus, ini urutan singkat buat {topic_inline}:"),
+                    0 => format!("Coba cek tiga hal ini biar {topic_inline} beneran kepakai:"),
+                    1 => format!("Biar nggak cuma jadi tool yang kebuka terus, ini yang biasa aku cek buat {topic_inline}:"),
                     _ => format!("Catatan praktis soal {topic_inline}:"),
                 };
                 let base = format!(
-                    "{context}{intro}\n1. {}\n2. {}\n3. {}",
+                    "{context}{intro}\n{}\n{}\n{}",
                     steps[0], steps[1], steps[2]
                 );
                 let closing = match variant {
@@ -1036,12 +1081,12 @@ fn fallback_content(
         match format {
             "short_list" => {
                 let intro = match variant {
-                    0 => format!("Worth checking before {topic_inline} becomes part of your routine:"),
-                    1 => format!("So {topic_inline} doesn't end up as another tab you never close, start with these three:"),
+                    0 => format!("Three things worth checking before {topic_inline} becomes part of your routine:"),
+                    1 => format!("So {topic_inline} doesn't end up as another tab you never close, start with these:"),
                     _ => format!("Short version for {topic_inline}:"),
                 };
                 let base = format!(
-                    "{context}{intro}\n1. {}\n2. {}\n3. {}",
+                    "{context}{intro}\n{}\n{}\n{}",
                     steps[0], steps[1], steps[2]
                 );
                 let closing = match variant {
@@ -3635,6 +3680,22 @@ mod tests {
                         ] {
                             assert!(!content.to_lowercase().contains(&banned.to_lowercase()));
                         }
+                        for line in content.lines() {
+                            let trimmed = line.trim_start();
+                            let numbered = trimmed
+                                .split_once(['.', ')'])
+                                .map(|(prefix, rest)| {
+                                    !prefix.is_empty()
+                                        && prefix.len() <= 2
+                                        && prefix.chars().all(|ch| ch.is_ascii_digit())
+                                        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+                                })
+                                .unwrap_or(false);
+                            assert!(!numbered, "fallback should not number lines: {content}");
+                            assert!(!trimmed.starts_with("- "), "fallback should not use dashes as bullets: {content}");
+                            assert!(!trimmed.starts_with("* "), "fallback should not use asterisks as bullets: {content}");
+                            assert!(!trimmed.starts_with("• "), "fallback should not use bullets: {content}");
+                        }
                     }
                 }
             }
@@ -3663,10 +3724,27 @@ mod tests {
             "Clear docs, consistent field names, and predictable rate limits keep integrations from breaking easily.",
             0,
         );
-        assert!(en_list.contains("1."));
-        assert!(en_list.contains("2."));
-        assert!(en_list.contains("3."));
+        assert!(en_list.contains("keep every input in one place"));
+        assert!(en_list.contains("automate the step that always repeats"));
+        assert!(!en_list.contains("1."));
+        assert!(!en_list.contains("2."));
+        assert!(!en_list.contains("3."));
+        assert!(!en_list.lines().any(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with("- ")
+                || trimmed.starts_with("* ")
+                || trimmed.starts_with("• ")
+                || trimmed.starts_with(char::is_numeric)
+        }));
         assert!(en_list.chars().count() > 300);
         assert!(!en_list.contains("Tips teknologi"));
+    }
+
+    #[test]
+    fn sanitize_content_text_removes_numbering_and_bullets() {
+        let cleaned = sanitize_content_text(
+            "Coba ini:\r\n1. satu\r\n2) dua\r\n• tiga\r\n- empat\r\n\nlocal-first tetap ada",
+        );
+        assert_eq!(cleaned, "Coba ini:\nsatu\ndua\ntiga\nempat\n\nlocal-first tetap ada");
     }
 }

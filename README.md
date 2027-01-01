@@ -797,8 +797,9 @@ stores them in `engine.content_posts` with a unique `slot_key`
 (`YYYY-MM-DD|slot-{1|2}`; manual drafts use `manual|{uuid}`). Content rotates
 five pillars (tips, explainer, tools/workflow, light opinion, tech update) and
 five formats, stays under 500 characters, uses a natural conversational voice
-with concrete details instead of generic template phrasing, rejects
-hard-selling wording, and avoids duplicating recent topics or post text. Drafts can be generated from
+with concrete details instead of generic template phrasing, avoids numbered or
+bulleted lists, rejects hard-selling wording, and avoids duplicating recent
+topics or post text. Drafts can be generated from
 Meta Trending Topics for BR/JP/TW/US/VN; unsupported regions (for example ID)
 or Trending Topics failures fall back to curated tech topics.
 
