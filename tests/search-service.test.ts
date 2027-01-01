@@ -740,7 +740,17 @@ describe("search orchestration", () => {
     await withAiEnv({ key: "test-key", cap: "1" }, async () => {
       globalThis.fetch = goalAwareGroqFetch();
       const store = new DemoStore();
-      const connector = new FixedPostsConnector(fixedPosts());
+      const connector = new FixedPostsConnector([
+        {
+          externalPostId: "fixed-job",
+          authorIdentifier: "recruiter",
+          content: "Lowongan admin, kirim CV sekarang.",
+          permalink: null,
+          publishedAt: "2026-12-25T09:00:00.000Z",
+          retrievedAt: "2026-12-25T09:30:00.000Z",
+        },
+        fixedPosts().find((post) => post.externalPostId === "fixed-buyer")!,
+      ]);
       const outcome = await runSearch(
         "goal-priority-user",
         searchSchema.parse({
@@ -1160,7 +1170,7 @@ describe("search orchestration", () => {
     });
   });
 
-  it("pre-filters clearly irrelevant posts locally without calling AI", async () => {
+  it("sends every queued post to the full LLM without a local prefilter short-circuit", async () => {
     await withAiEnv({ key: "test-key" }, async () => {
       let calls = 0;
       globalThis.fetch = (async () => {
@@ -1179,14 +1189,11 @@ describe("search orchestration", () => {
         outcome.history.id,
       );
       assert.ok(summary);
-      assert.equal(calls, 0);
+      assert.equal(calls, 1);
       assert.equal(summary.items[0].analysisStatus, "completed");
-      assert.equal(
-        summary.items[0].analysis?.modelProvider,
-        "demo-heuristic",
-      );
-      assert.equal(summary.items[0].analysis?.isRelevant, false);
-      assert.equal(summary.metrics.heuristic, 1);
+      assert.match(summary.items[0].analysis?.modelProvider ?? "", /^groq:/);
+      assert.equal(summary.items[0].analysis?.isRelevant, true);
+      assert.equal(summary.metrics.heuristic, 0);
     });
   });
 

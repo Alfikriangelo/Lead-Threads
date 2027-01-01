@@ -496,14 +496,16 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               </h2>
               <span
                 className={
-                  provider.kind === "groq" ? pillConnected : pillNeutral
+                  provider.kind !== "heuristic" ? pillConnected : pillNeutral
                 }
               >
-                {provider.kind === "groq" ? "Active" : "Built-in"}
+                {provider.kind !== "heuristic" ? "Active" : "Built-in"}
               </span>
             </div>
             <p className="mt-2 text-sm font-medium text-ink">
-              {provider.kind === "groq" ? provider.model : "Built-in analyzer"}
+              {provider.kind !== "heuristic"
+                ? provider.model
+                : "Built-in analyzer"}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-body">
               Classifies, scores, and drafts replies. Review output before

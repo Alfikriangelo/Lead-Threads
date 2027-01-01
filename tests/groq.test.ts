@@ -7,9 +7,11 @@ import { getGroqConfig } from "@/lib/env";
 import {
   analyzeWithGroq,
   generateReplyWithGroq,
+  parseEpochResetMs,
   parseRateLimitResetMs,
   parseRetryAfterFromBodyMessage,
 } from "@/lib/ai/groq";
+import { analyzePost, getAiProviderInfo } from "@/lib/ai";
 import {
   AiRequestLimiter,
   noteProviderRateLimitCooldown,
@@ -1407,6 +1409,114 @@ describe("Groq model configuration", () => {
       process.env.GROQ_FALLBACK_MODELS = "";
       config = getGroqConfig();
       assert.deepEqual(config.fallbackModels, []);
+    } finally {
+      for (const key of keys) {
+        const value = previous.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});
+
+describe("Adaption provider support", () => {
+  it("routes analysis to Adaption with scaled completion budget and no Groq reasoning flag", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return chatResponse(JSON.stringify(validRawAnalysis()));
+    };
+
+    const result = await analyzeWithGroq(
+      {
+        content: "Butuh website untuk toko kue saya.",
+        authorIdentifier: "owner",
+      },
+      "adaption-key",
+      "glm-5.3-flash",
+      {
+        provider: "adaption",
+        baseUrl: "https://adaption.example",
+        fetchImpl,
+        timeoutMs: 2000,
+        rateLimiter: null,
+      },
+    );
+
+    assert.equal(result.category, "Website Development Needed");
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls[0].url,
+      "https://adaption.example/api/v1/chat/completions",
+    );
+    const headers = calls[0].init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, "Bearer adaption-key");
+    const body = JSON.parse(String(calls[0].init.body)) as {
+      model: string;
+      response_format: { type: string };
+      max_completion_tokens: number;
+      reasoning_effort?: string;
+    };
+    assert.equal(body.model, "glm-5.3-flash");
+    assert.equal(body.response_format.type, "json_object");
+    assert.equal(body.max_completion_tokens, 2000);
+    assert.equal(body.reasoning_effort, undefined);
+  });
+
+  it("parses Adaption epoch rate-limit reset headers", () => {
+    assert.equal(parseEpochResetMs("1800000000", 1_800_000_000_000 - 5_000), 5_000);
+    assert.equal(parseEpochResetMs("1800000000.5", 1_800_000_000_000), 500);
+    assert.equal(parseEpochResetMs("not-a-number", 0), null);
+    assert.equal(parseEpochResetMs("0", 0), null);
+  });
+
+  it("uses Adaption for analyzePost and preserves its authoritative verdict", async () => {
+    const keys = [
+      "ADAPTION_API_KEY",
+      "ADAPTION_MODEL",
+      "ADAPTION_BASE_URL",
+      "GROQ_API_KEY",
+      "AI_FALLBACK_HEURISTIC_ON_429",
+      "GROQ_FALLBACK_MODELS",
+    ] as const;
+    const previous = new Map<string, string | undefined>();
+    for (const key of keys) previous.set(key, process.env[key]);
+    process.env.ADAPTION_API_KEY = "adaption-key";
+    process.env.ADAPTION_MODEL = "glm-5.3-flash";
+    delete process.env.GROQ_API_KEY;
+    delete process.env.AI_FALLBACK_HEURISTIC_ON_429;
+    delete process.env.GROQ_FALLBACK_MODELS;
+    try {
+      const info = getAiProviderInfo();
+      assert.equal(info.kind, "adaption");
+      assert.equal(info.name, "adaption:glm-5.3-flash");
+
+      const calls: string[] = [];
+      const fetchImpl: typeof fetch = async (input) => {
+        calls.push(String(input));
+        return chatResponse(
+          JSON.stringify(
+            validRawAnalysis({
+              is_relevant: true,
+              post_intent: "offering_service",
+            }),
+          ),
+        );
+      };
+      const result = await analyzePost(
+        {
+          content: "Jasa pembuatan website murah, DM sekarang!",
+          authorIdentifier: "agency",
+        },
+        { groqDeps: { fetchImpl, timeoutMs: 2000, rateLimiter: null } },
+      );
+      assert.equal(result.modelProvider, "adaption:glm-5.3-flash");
+      assert.equal(
+        calls[0],
+        "https://api.prod.adaptionlabs.ai/api/v1/chat/completions",
+      );
+      // Local non-buyer guards must not override an explicit LLM verdict.
+      assert.equal(result.analysis.isRelevant, true);
     } finally {
       for (const key of keys) {
         const value = previous.get(key);

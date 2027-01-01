@@ -1040,7 +1040,8 @@ export default async function AutomationPage({
             <div className="mt-4 rounded-[14px] border border-line bg-surface p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-ink">
-                  Groq key status ({workspaceHealth.groq.model})
+                  {workspaceHealth.provider?.label ?? "Groq"} key status (
+                  {workspaceHealth.groq.model})
                 </h3>
                 <p className="text-xs text-muted">
                   {workspaceHealth.groq.healthyKeys} healthy{" "}

@@ -2355,7 +2355,7 @@ pub async fn revise_content_for_user(
             js_int(post.revision_count + 1),
             js_int(if review.is_publishable { 1 } else { 0 }),
             js_str(&status),
-            js_str(&format!("groq:{}", meta.model)),
+            js_str(&format!("{}:{}", crate::ai::active_provider_kind(env), meta.model)),
             js_str(&meta.model),
             js_str(crate::content_ai::CONTENT_PROMPT_VERSION),
             js_str(&now),

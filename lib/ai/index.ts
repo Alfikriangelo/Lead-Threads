@@ -1,6 +1,10 @@
 import "server-only";
 import type { LearnedPreferences, LocalBusinessLeadRecord } from "@/lib/domain";
-import { getGroqConfig, isAiHeuristicFallbackEnabled } from "@/lib/env";
+import {
+  getAiProviderConfig,
+  isAiHeuristicFallbackEnabled,
+  type AiProviderConfig,
+} from "@/lib/env";
 import {
   buildLocalLeadOutreachMessage,
   getLocalLeadDemoUrl,
@@ -82,7 +86,14 @@ export async function generateLocalLeadOutreach(
     };
   }
 
-  const config = getGroqConfig();
+  const config = getAiProviderConfig();
+  if (!config) {
+    return {
+      message: templateMessage(),
+      modelProvider: "template",
+      source: "template",
+    };
+  }
   let usedModel = config.model;
   try {
     const raw = await generateLocalOutreachMessageWithGroq(
@@ -90,6 +101,8 @@ export async function generateLocalLeadOutreach(
       config.apiKeys,
       config.model,
       {
+        provider: config.provider,
+        baseUrl: config.baseUrl,
         fallbackModels: config.fallbackModels,
         // Interactive generation should fail over quickly rather than sleep
         // through long provider rate-limit windows.
@@ -111,7 +124,9 @@ export async function generateLocalLeadOutreach(
     return {
       message,
       modelProvider:
-        usedModel === provider.model ? provider.name : `groq:${usedModel}`,
+        usedModel === provider.model
+          ? provider.name
+          : `${provider.kind}:${usedModel}`,
       source: "ai",
     };
   } catch (error) {
@@ -131,7 +146,7 @@ export async function generateLocalLeadOutreach(
 }
 
 export type AiProviderInfo = {
-  kind: "groq" | "heuristic";
+  kind: "adaption" | "groq" | "heuristic";
   /** Stored on analysis rows for provenance. */
   name: string;
   model: string;
@@ -139,12 +154,12 @@ export type AiProviderInfo = {
 };
 
 export function getAiProviderInfo(): AiProviderInfo {
-  const { apiKey, model } = getGroqConfig();
-  if (apiKey) {
+  const config = getAiProviderConfig();
+  if (config) {
     return {
-      kind: "groq",
-      name: `groq:${model}`,
-      model,
+      kind: config.provider,
+      name: `${config.provider}:${config.model}`,
+      model: config.model,
       promptVersion: AI_PROMPT_VERSION,
     };
   }
@@ -163,40 +178,65 @@ export type AnalyzePostResult = {
   promptVersion: string;
 };
 
-/**
- * Applies learned calibration and then deterministic non-buyer guards so
- * learned feedback or provider mistakes can never turn providers, ads, or
- * discussion posts into buyer leads.
- */
-function finalizeAnalysis(
+function fixReplyLanguage(
   analysis: AiAnalysis,
   content: string,
-  learningPreferences: LearnedPreferences | null,
 ): AiAnalysis {
-  // Semantic goal verdicts come straight from the LLM; deterministic guards
-  // must never override or gate an explicit goal_match.
-  if (analysis.goalMatch !== null) return analysis;
-  const guarded = applyContentAwareGuards(
-    calibrateAnalysisWithLearning(analysis, content, learningPreferences),
-    content,
-  );
   if (
-    guarded.isRelevant &&
-    guarded.suggestedReply &&
-    !replyMatchesPostLanguage(content, guarded.suggestedReply)
+    analysis.isRelevant &&
+    analysis.suggestedReply &&
+    !replyMatchesPostLanguage(content, analysis.suggestedReply)
   ) {
     return {
-      ...guarded,
+      ...analysis,
       suggestedReply: ensurePortfolioLink(
         generateHeuristicReply({
-          category: guarded.classification,
+          category: analysis.classification,
           input: { content },
         }),
         THREADS_REPLY_MAX_CHARS,
       ),
     };
   }
-  return guarded;
+  return analysis;
+}
+
+/**
+ * The LLM's relevance/suitability verdict is authoritative when a real model
+ * analyzed the post. Only deterministic reply-language and portfolio-link
+ * guarantees are enforced here; local guards and learned calibration must not
+ * override or gate the model's decision.
+ */
+function finalizeLlmAnalysis(
+  analysis: AiAnalysis,
+  content: string,
+): AiAnalysis {
+  if (analysis.goalMatch !== null) return analysis;
+  return fixReplyLanguage(analysis, content);
+}
+
+/**
+ * Applies learned calibration and then deterministic non-buyer guards to the
+ * local heuristic analyzer so its fallback output stays conservative.
+ */
+function finalizeHeuristicAnalysis(
+  analysis: AiAnalysis,
+  content: string,
+  learningPreferences: LearnedPreferences | null,
+): AiAnalysis {
+  if (analysis.goalMatch !== null) return analysis;
+  const guarded = applyContentAwareGuards(
+    calibrateAnalysisWithLearning(analysis, content, learningPreferences),
+    content,
+  );
+  return fixReplyLanguage(guarded, content);
+}
+
+function providerRuntimeDeps(config: AiProviderConfig): GroqDeps {
+  return {
+    provider: config.provider,
+    baseUrl: config.baseUrl,
+  };
 }
 
 /**
@@ -222,7 +262,7 @@ export async function analyzePost(
   const goalContext = options.goalContext ?? null;
   if (options.forceHeuristic) {
     return {
-      analysis: finalizeAnalysis(
+      analysis: finalizeHeuristicAnalysis(
         analyzeHeuristic(input),
         input.content,
         learningPreferences,
@@ -240,7 +280,7 @@ export async function analyzePost(
       );
     }
     return {
-      analysis: finalizeAnalysis(
+      analysis: finalizeHeuristicAnalysis(
         analyzeHeuristic(input),
         input.content,
         learningPreferences,
@@ -251,7 +291,10 @@ export async function analyzePost(
     };
   }
 
-  const config = getGroqConfig();
+  const config = getAiProviderConfig();
+  if (!config) {
+    throw new AiError("not_configured", "The AI service is not configured.");
+  }
   let usedModel = config.model;
   try {
     const raw: RawAiAnalysis = await analyzeWithGroq(
@@ -264,6 +307,7 @@ export async function analyzePost(
       config.apiKeys,
       config.model,
       {
+        ...providerRuntimeDeps(config),
         fallbackModels: config.fallbackModels,
         ...options.groqDeps,
         onModelUsed: (model) => {
@@ -287,13 +331,11 @@ export async function analyzePost(
       normalized.goalText = null;
     }
     return {
-      analysis: finalizeAnalysis(
-        normalized,
-        input.content,
-        learningPreferences,
-      ),
+      analysis: finalizeLlmAnalysis(normalized, input.content),
       modelProvider:
-        usedModel === provider.model ? provider.name : `groq:${usedModel}`,
+        usedModel === provider.model
+          ? provider.name
+          : `${provider.kind}:${usedModel}`,
       modelName: usedModel,
       promptVersion: AI_PROMPT_VERSION,
     };
@@ -308,7 +350,7 @@ export async function analyzePost(
       recordMetric("ai_heuristic_fallbacks_total");
       recordMetric(`ai_heuristic_fallback_${error.code}_total`);
       return {
-        analysis: finalizeAnalysis(
+        analysis: finalizeHeuristicAnalysis(
           analyzeHeuristic(input),
           input.content,
           learningPreferences,
@@ -363,7 +405,13 @@ export async function generateReply(input: {
     };
   }
 
-  const config = getGroqConfig();
+  const config = getAiProviderConfig();
+  if (!config) {
+    return {
+      content: heuristicReply(),
+      modelProvider: "demo-heuristic",
+    };
+  }
   let usedModel = config.model;
   try {
     const reply = await generateReplyWithGroq(
@@ -379,6 +427,7 @@ export async function generateReply(input: {
       config.apiKeys,
       config.model,
       {
+        ...providerRuntimeDeps(config),
         fallbackModels: config.fallbackModels,
         // Interactive reply drafting fails over quickly instead of sleeping
         // through long Retry-After windows from the provider.
@@ -401,7 +450,9 @@ export async function generateReply(input: {
     return {
       content: ensurePortfolioLink(reply, THREADS_REPLY_MAX_CHARS),
       modelProvider:
-        usedModel === provider.model ? provider.name : `groq:${usedModel}`,
+        usedModel === provider.model
+          ? provider.name
+          : `${provider.kind}:${usedModel}`,
     };
   } catch (error) {
     if (error instanceof AiError && error.deadlineExhausted) throw error;

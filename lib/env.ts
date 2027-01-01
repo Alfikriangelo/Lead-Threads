@@ -15,6 +15,11 @@ export const DEFAULT_GROQ_FALLBACK_MODELS = [
   "openai/gpt-oss-120b",
   "qwen/qwen3.8-27b",
 ] as const;
+export const DEFAULT_ADAPTION_MODEL = "glm-5.3-flash";
+export const DEFAULT_ADAPTION_BASE_URL = "https://api.prod.adaptionlabs.ai";
+export const DEFAULT_ADAPTION_FALLBACK_MODELS: readonly string[] = [];
+
+export type AiProviderKind = "groq" | "adaption";
 export const DEFAULT_THREADS_SCOPES =
   "threads_basic,threads_keyword_search,threads_content_publish,threads_read_replies,threads_manage_insights,threads_delete";
 export const DEFAULT_SITE_URL = "https://threadsleadfinder.com";
@@ -127,6 +132,81 @@ export function getGroqConfig(): {
     model,
     fallbackModels,
   };
+}
+
+export function getAdaptionConfig(): {
+  apiKey?: string;
+  /** Ordered, deduplicated keys tried for failover. Primary key is first. */
+  apiKeys: string[];
+  model: string;
+  fallbackModels: string[];
+  baseUrl: string;
+} {
+  const model = read("ADAPTION_MODEL") ?? DEFAULT_ADAPTION_MODEL;
+  const configured = readList("ADAPTION_FALLBACK_MODELS");
+  const fallbackModels = (
+    configured === undefined
+      ? [...DEFAULT_ADAPTION_FALLBACK_MODELS]
+      : configured
+  ).filter((candidate) => candidate !== model);
+  const primaryKey = read("ADAPTION_API_KEY");
+  const additionalKeys = readList("ADAPTION_API_KEYS") ?? [];
+  const apiKeys = [
+    ...new Set(
+      [primaryKey, ...additionalKeys].filter(
+        (key): key is string => typeof key === "string" && key.length > 0,
+      ),
+    ),
+  ];
+  const baseUrl = (
+    read("ADAPTION_BASE_URL") ?? DEFAULT_ADAPTION_BASE_URL
+  ).replace(/\/+$/, "");
+  return {
+    apiKey: apiKeys[0],
+    apiKeys,
+    model,
+    fallbackModels,
+    baseUrl,
+  };
+}
+
+export type AiProviderConfig = {
+  provider: AiProviderKind;
+  apiKey?: string;
+  apiKeys: string[];
+  model: string;
+  fallbackModels: string[];
+  baseUrl?: string;
+};
+
+/**
+ * Active LLM provider configuration. Adaption takes priority when configured;
+ * otherwise the existing Groq configuration is used. Returns null when no
+ * provider key is configured so callers can fall back to the local heuristic.
+ */
+export function getAiProviderConfig(): AiProviderConfig | null {
+  const adaption = getAdaptionConfig();
+  if (adaption.apiKeys.length > 0) {
+    return {
+      provider: "adaption",
+      apiKey: adaption.apiKey,
+      apiKeys: adaption.apiKeys,
+      model: adaption.model,
+      fallbackModels: adaption.fallbackModels,
+      baseUrl: adaption.baseUrl,
+    };
+  }
+  const groq = getGroqConfig();
+  if (groq.apiKeys.length > 0) {
+    return {
+      provider: "groq",
+      apiKey: groq.apiKey,
+      apiKeys: groq.apiKeys,
+      model: groq.model,
+      fallbackModels: groq.fallbackModels,
+    };
+  }
+  return null;
 }
 
 export function getThreadsConfig(): {

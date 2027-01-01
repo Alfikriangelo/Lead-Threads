@@ -1240,7 +1240,7 @@ pub async fn review_ad_hoc_content(
         content,
         brief,
         crate::content::is_hard_sell_content(content),
-        "groq",
+        ai::active_provider_kind(env),
         &meta.model,
     );
     Ok((review, meta))
@@ -1959,7 +1959,7 @@ pub async fn run_content_pipeline(
     };
     usage.add(&meta);
     let mut reviews: Vec<ContentReview> = Vec::new();
-    let provider = "groq";
+    let provider = ai::active_provider_kind(env);
     let review = build_review_from_reviewer(
         0,
         &reviewer,
@@ -2148,7 +2148,7 @@ pub async fn run_content_pipeline(
     } else {
         usage.last_model.clone()
     };
-    let model_provider = format!("groq:{model_name}");
+    let model_provider = format!("{}:{model_name}", ai::active_provider_kind(env));
     let estimated_cost_usd = estimate_cost_usd(env, &usage.usage);
     save_generation_fields(
         db,
@@ -2350,7 +2350,7 @@ pub async fn run_hook_change_pipeline(
         &content,
         &brief,
         crate::content::is_hard_sell_content(&content),
-        "groq",
+        ai::active_provider_kind(env),
         &meta.model,
     );
     let duplicates = if schedule.duplicate_detection {
@@ -2384,7 +2384,7 @@ pub async fn run_hook_change_pipeline(
     } else {
         usage.last_model.clone()
     };
-    let model_provider = format!("groq:{model_name}");
+    let model_provider = format!("{}:{model_name}", ai::active_provider_kind(env));
     let estimated_cost_usd = estimate_cost_usd(env, &usage.usage);
     let brief_id = post.brief_id.clone().unwrap_or_default();
     save_generation_fields(
@@ -2528,7 +2528,7 @@ pub async fn review_existing_content(
         content,
         &brief,
         crate::content::is_hard_sell_content(content),
-        "groq",
+        ai::active_provider_kind(env),
         &meta.model,
     );
     Ok((review, meta))

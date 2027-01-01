@@ -12,7 +12,6 @@ use crate::automation_reply::{
 use crate::automation_run_reconcile;
 use crate::db;
 use crate::domain::summarize_search_analysis;
-use crate::heuristic::{apply_content_aware_guards, prefilter_non_relevant};
 use crate::lead_service;
 use crate::learning;
 use crate::models::{Post, SearchHistoryRecord, SearchResultItem};
@@ -347,45 +346,6 @@ async fn process_claimed_inner(
                 )
                 .await;
             }
-            db::update_search_result_status(
-                db,
-                user_id,
-                history_id,
-                &post.id,
-                "completed",
-                None,
-                None,
-                attempts,
-                None,
-            )
-            .await?;
-            db::mark_post_seen(db, user_id, &post.id).await?;
-            return Ok(false);
-        }
-    }
-
-    let prefiltered = if goal_context.is_some() {
-        None
-    } else {
-        prefilter_non_relevant(&post.content, post.author_identifier.as_deref())
-    };
-    if let Some(prefiltered) = prefiltered {
-        let calibrated = apply_content_aware_guards(
-            learning::calibrate_analysis_with_learning(
-                prefiltered,
-                &post.content,
-                learning_preferences,
-            ),
-            &post.content,
-        );
-        if !calibrated.is_relevant {
-            let output = AnalyzeOutput {
-                analysis: calibrated,
-                model_provider: "demo-heuristic".to_string(),
-                model_name: "heuristic".to_string(),
-                prompt_version: ai::AI_PROMPT_VERSION.to_string(),
-            };
-            lead_service::save_post_analysis(db, user_id, post, &output).await?;
             db::update_search_result_status(
                 db,
                 user_id,

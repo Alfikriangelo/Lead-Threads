@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
+  DEFAULT_ADAPTION_BASE_URL,
+  DEFAULT_ADAPTION_MODEL,
   DEFAULT_THREADS_SCOPES,
+  getAdaptionConfig,
+  getAiProviderConfig,
   getAppMode,
   getDemoRequestEmailConfig,
   getGoogleMapsApiKey,
@@ -29,6 +33,15 @@ const ENV_KEYS = [
   "NEXT_PUBLIC_SITE_URL",
   "SUPABASE_URL",
   "SUPABASE_ANON_KEY",
+  "ADAPTION_API_KEY",
+  "ADAPTION_API_KEYS",
+  "ADAPTION_MODEL",
+  "ADAPTION_BASE_URL",
+  "ADAPTION_FALLBACK_MODELS",
+  "GROQ_API_KEY",
+  "GROQ_API_KEYS",
+  "GROQ_MODEL",
+  "GROQ_FALLBACK_MODELS",
 ] as const;
 
 function setEnv(values: Partial<Record<(typeof ENV_KEYS)[number], string>>) {
@@ -172,5 +185,48 @@ describe("Demo request email configuration", () => {
       resendApiKey: "re_123",
       formsubmitToken: "abcdef1234567890",
     });
+  });
+});
+
+describe("AI provider configuration", () => {
+  it("selects Adaption with glm-5.3-flash and parses Adaption settings", () => {
+    setEnv({});
+    assert.equal(getAiProviderConfig(), null);
+
+    setEnv({
+      ADAPTION_API_KEY: " adaption-primary ",
+      ADAPTION_API_KEYS: "adaption-secondary, adaption-primary",
+      ADAPTION_BASE_URL: "https://adaption.example/",
+    });
+    const config = getAdaptionConfig();
+    assert.equal(config.model, DEFAULT_ADAPTION_MODEL);
+    assert.equal(config.baseUrl, "https://adaption.example");
+    assert.deepEqual(config.apiKeys, [
+      "adaption-primary",
+      "adaption-secondary",
+    ]);
+    const active = getAiProviderConfig();
+    assert.ok(active);
+    assert.equal(active.provider, "adaption");
+    assert.equal(active.model, "glm-5.3-flash");
+    assert.equal(active.baseUrl, "https://adaption.example");
+    assert.deepEqual(active.apiKeys, [
+      "adaption-primary",
+      "adaption-secondary",
+    ]);
+
+    setEnv({});
+    const defaults = getAdaptionConfig();
+    assert.equal(defaults.baseUrl, DEFAULT_ADAPTION_BASE_URL);
+    assert.deepEqual(defaults.fallbackModels, []);
+  });
+
+  it("keeps Groq as fallback when Adaption is not configured", () => {
+    setEnv({ GROQ_API_KEY: "groq-key", GROQ_MODEL: "groq-model" });
+    const active = getAiProviderConfig();
+    assert.ok(active);
+    assert.equal(active.provider, "groq");
+    assert.equal(active.model, "groq-model");
+    assert.equal(active.baseUrl, undefined);
   });
 });

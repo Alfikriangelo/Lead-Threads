@@ -239,9 +239,22 @@ async fn health_inner(
         }
     }
 
-    // Groq API keys.
-    let model = env_text(env, "GROQ_MODEL").unwrap_or_else(|| DEFAULT_GROQ_MODEL.to_string());
-    let keys = groq_keys(env);
+    // Active AI provider API keys (Adaption when configured, else Groq).
+    let active_provider = crate::ai::active_ai_provider(env);
+    let (provider_kind, provider_label, model, keys) = match active_provider {
+        Some(provider) => (
+            provider.kind,
+            provider.label,
+            provider.models.first().cloned().unwrap_or_default(),
+            provider.api_keys,
+        ),
+        None => (
+            "heuristic",
+            "Groq",
+            env_text(env, "GROQ_MODEL").unwrap_or_else(|| DEFAULT_GROQ_MODEL.to_string()),
+            groq_keys(env),
+        ),
+    };
     let configured_keys = keys.len() as i64;
     let key_statuses: Vec<Value> = keys
         .iter()
@@ -272,10 +285,10 @@ async fn health_inner(
         statuses.push("ok");
         checks.push(json!({
             "id": "groq_keys",
-            "label": "Groq API keys",
+            "label": format!("{provider_label} API keys"),
             "status": "ok",
             "detail": format!(
-                "{configured_keys} of {configured_keys} Groq API keys are healthy for model {model}."
+                "{configured_keys} of {configured_keys} {provider_label} API keys are healthy for model {model}."
             ),
             "metadata": { "configuredKeys": configured_keys },
         }));
@@ -285,6 +298,11 @@ async fn health_inner(
         "status": worst_status(&statuses),
         "checkedAt": checked_at,
         "checks": checks,
+        "provider": {
+            "kind": provider_kind,
+            "label": if provider_kind == "heuristic" { "Built-in" } else { provider_label },
+            "model": model,
+        },
         "groq": {
             "model": model,
             "configuredKeys": configured_keys,

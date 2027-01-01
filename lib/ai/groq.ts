@@ -7,7 +7,12 @@ import {
   type LocalBusinessLeadRecord,
   type SearchPostLanguage,
 } from "@/lib/domain";
-import { getAiRequestTimeoutMs, getAiRetryBaseDelayMs } from "@/lib/env";
+import {
+  DEFAULT_ADAPTION_BASE_URL,
+  getAiRequestTimeoutMs,
+  getAiRetryBaseDelayMs,
+  type AiProviderKind,
+} from "@/lib/env";
 import {
   buildLearningPromptContext,
   buildPlannerLearningContext,
@@ -37,6 +42,9 @@ import { rawAiAnalysisSchema, type RawAiAnalysis } from "./schema";
 import type { GoalAnalysisContext } from "./goal";
 
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
+const ADAPTION_CHAT_PATH = "/api/v1/chat/completions";
+const ADAPTION_COMPLETION_TOKEN_SCALE = 4;
+const MAX_ADAPTION_COMPLETION_TOKENS = 8192;
 const DEFAULT_MAX_ATTEMPTS = 2;
 const MAX_INVALID_ATTEMPTS = 3;
 const DEFAULT_RATE_LIMIT_MAX_ATTEMPTS = 4;
@@ -93,7 +101,51 @@ export type GroqDeps = {
   onRateLimitState?: (state: RateLimitHeaders) => void;
   /** Set false to isolate tests that exercise raw key order without cooldowns. */
   keyHealth?: boolean;
+  /** LLM provider used for this request. Defaults to Groq for compatibility. */
+  provider?: AiProviderKind;
+  /** Adaption API base URL override (used only for the Adaption provider). */
+  baseUrl?: string;
 };
+
+type ProviderRuntime = {
+  kind: AiProviderKind;
+  label: string;
+  endpoint: string;
+  /** Adaption counts reasoning inside completion_tokens, so budgets scale up. */
+  completionTokenScale: number;
+};
+
+function resolveProvider(deps: GroqDeps): ProviderRuntime {
+  if (deps.provider === "adaption") {
+    const baseUrl = (deps.baseUrl ?? DEFAULT_ADAPTION_BASE_URL).replace(
+      /\/+$/,
+      "",
+    );
+    return {
+      kind: "adaption",
+      label: "Adaption",
+      endpoint: `${baseUrl}${ADAPTION_CHAT_PATH}`,
+      completionTokenScale: ADAPTION_COMPLETION_TOKEN_SCALE,
+    };
+  }
+  return {
+    kind: "groq",
+    label: "Groq",
+    endpoint: GROQ_ENDPOINT,
+    completionTokenScale: 1,
+  };
+}
+
+function completionBudget(
+  baseTokens: number,
+  provider: ProviderRuntime,
+): number {
+  if (provider.kind !== "adaption") return baseTokens;
+  return Math.min(
+    MAX_ADAPTION_COMPLETION_TOKENS,
+    baseTokens * provider.completionTokenScale,
+  );
+}
 
 type GroqChatPayload = {
   choices?: Array<{ message?: { content?: string | null } }>;
@@ -237,16 +289,41 @@ export function parseRetryAfterFromBodyMessage(
   return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, millis));
 }
 
-function readRateLimitHeaders(headers: Headers): RateLimitHeaders {
-  const readInt = (name: string): number | null => {
+/** Parses Adaption's Unix epoch seconds reset header into relative millis. */
+export function parseEpochResetMs(
+  value: string | null,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  const epochMs = numeric >= 1e12 ? numeric : numeric * 1_000;
+  return Math.max(0, Math.min(MAX_RETRY_AFTER_MS, Math.round(epochMs - nowMs)));
+}
+
+function readRateLimitHeaders(
+  headers: Headers,
+  providerKind: AiProviderKind = "groq",
+): RateLimitHeaders {
+  const readNumber = (name: string): number | null => {
     const raw = headers.get(name);
     if (raw === null) return null;
     const value = Number(raw);
     return Number.isFinite(value) ? value : null;
   };
+  if (providerKind === "adaption") {
+    return {
+      remainingRequests: readNumber("x-ratelimit-remaining"),
+      remainingTokens: null,
+      resetRequestsMs: parseEpochResetMs(headers.get("x-ratelimit-reset")),
+      resetTokensMs: null,
+    };
+  }
   return {
-    remainingRequests: readInt("x-ratelimit-remaining-requests"),
-    remainingTokens: readInt("x-ratelimit-remaining-tokens"),
+    remainingRequests: readNumber("x-ratelimit-remaining-requests"),
+    remainingTokens: readNumber("x-ratelimit-remaining-tokens"),
     resetRequestsMs: parseRateLimitResetMs(
       headers.get("x-ratelimit-reset-requests"),
     ),
@@ -371,6 +448,7 @@ async function groqChat(
   deps: GroqDeps = {},
   temperature = 0.2,
   invalidMessage = "The AI returned a response in an unexpected format. Please try again.",
+  provider: ProviderRuntime = resolveProvider(deps),
 ): Promise<string> {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const configuredTimeoutMs = deps.timeoutMs ?? getAiRequestTimeoutMs();
@@ -403,11 +481,11 @@ async function groqChat(
       max_completion_tokens: maxTokens,
       response_format: { type: "json_object" },
     };
-    if (/gpt-oss/i.test(model)) {
+    if (provider.kind === "groq" && /gpt-oss/i.test(model)) {
       requestBody.reasoning_effort = "low";
     }
     response = await Promise.race([
-      fetchImpl(GROQ_ENDPOINT, {
+      fetchImpl(provider.endpoint, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -427,7 +505,9 @@ async function groqChat(
     if (name === "TimeoutError" || name === "AbortError") {
       throw timeoutError(deadlineClamped);
     }
-    console.warn("[ai] Groq request failed before a response", { errorName: name });
+    console.warn(`[ai] ${provider.label} request failed before a response`, {
+      errorName: name,
+    });
     throw new AiError(
       "provider_error",
       "Could not reach the AI provider. Please try again.",
@@ -462,7 +542,10 @@ async function groqChat(
     }
     if (status === 429) {
       recordMetric("ai_rate_limit_responses_total");
-      const rateLimitHeaders = readRateLimitHeaders(response.headers);
+      const rateLimitHeaders = readRateLimitHeaders(
+        response.headers,
+        provider.kind,
+      );
       const detail = rateLimitDetailText(
         payload?.error?.message,
         rateLimitHeaders,
@@ -510,7 +593,7 @@ async function groqChat(
 
     recordMetric("ai_provider_error_responses_total");
     recordMetric(`ai_provider_error_http_${status}_total`);
-    console.warn("[ai] Groq provider error response", {
+    console.warn(`[ai] ${provider.label} provider error response`, {
       status,
       providerCode: providerCode ?? providerType,
     });
@@ -537,7 +620,10 @@ async function groqChat(
   }
   // Surface provider quota state so callers can pace the next request before
   // the provider starts rejecting it.
-  const rateLimitHeaders = readRateLimitHeaders(response.headers);
+  const rateLimitHeaders = readRateLimitHeaders(
+    response.headers,
+    provider.kind,
+  );
   if (
     rateLimitHeaders.remainingRequests !== null ||
     rateLimitHeaders.remainingTokens !== null
@@ -618,7 +704,9 @@ async function requestGroqJson<T>(args: {
   // or delayed by the client-side limiter.
   const limiter =
     deps.rateLimiter === undefined ? getAiRequestLimiter() : deps.rateLimiter;
-  const estimatedTokens = estimateRequestTokens(args.messages, args.maxTokens);
+  const provider = resolveProvider(deps);
+  const maxTokens = completionBudget(args.maxTokens, provider);
+  const estimatedTokens = estimateRequestTokens(args.messages, maxTokens);
   if (limiter) {
     const acquired = await limiter.acquire(estimatedTokens, deps.deadlineAt);
     if (acquired === false) throw timeoutError(true);
@@ -689,10 +777,11 @@ async function requestGroqJson<T>(args: {
           activeKey,
           model,
           args.messages,
-          args.maxTokens,
+          maxTokens,
           pacingDeps,
           args.temperature,
           args.invalidMessage,
+          provider,
         );
         markGroqKeySuccess(activeKey);
         const parsed = parseJsonObject(content);

@@ -35,8 +35,9 @@ hardening, and the fail-closed third-party connector adapter).
   opportunity), priority (High/Medium/Low), business context, requirements,
   explanation, and relevant / not relevant feedback. Indonesian, English, and
   other languages are analyzed by meaning, not English-only keyword matching;
-  reply drafts follow the post's language. Uses Groq when
-  `GROQ_API_KEY` is set, otherwise a deterministic local analyzer that also
+  reply drafts follow the post's language. Uses Adaption when
+  `ADAPTION_API_KEY` is set, else Groq when `GROQ_API_KEY` is set, otherwise
+  a deterministic local analyzer that also
   understands common Indonesian and English phrasings. Post text is treated as
   untrusted input, output is validated against a strict JSON schema, retries are
   bounded, and requests time out.
@@ -262,8 +263,8 @@ In demo mode, `/login` offers a one-click "Open demo workspace" button that
 signs into the shared local workspace, which starts empty and keeps whatever
 you add in `.data/demo-db.json`. Public account creation is replaced by the
 Request demo form at `/request-demo`, which emails the owner so they can follow
-up with each requester. As in Supabase mode, new analysis uses Groq when
-`GROQ_API_KEY` is set and the local analyzer when it is empty.
+up with each requester. As in Supabase mode, new analysis uses Adaption when `ADAPTION_API_KEY` is set, otherwise Groq
+when `GROQ_API_KEY` is set, and the local analyzer when both are empty.
 
 ### Environment variables
 
@@ -278,10 +279,15 @@ Copy `.env.example` to `.env.local` and set what you need. Never commit
 | `CRON_SECRET` | empty | Shared secret for `/api/cron/learn`, `/api/cron/schedule`, and `/api/cron/process`; stored in Supabase Vault as `lead_threads_cron_secret` and sent by pg_cron/pg_net as `Authorization: Bearer <CRON_SECRET>` |
 | `APP_MODE` | auto | Set `demo` to force the local file-backed workspace |
 | `RUST_ENGINE_ENABLED` | empty | Set `true` to use the shared Rust engine on Vercel (`api/engine.rs`) through same-origin `/api/*` rewrites |
-| `GROQ_API_KEY` | empty | Primary Groq key enabling analysis and reply drafting; when both `GROQ_API_KEY` and `GROQ_API_KEYS` are empty the deterministic local analyzer is used |
+| `ADAPTION_API_KEY` | empty | Primary Adaption key; when set, Adaption becomes the active provider for search planning, scoring, analysis, and replies |
+| `ADAPTION_API_KEYS` | empty | Optional comma-separated extra Adaption keys tried in order after `ADAPTION_API_KEY` when a key is rate-limited or rejected |
+| `ADAPTION_MODEL` | `glm-5.3-flash` | Primary Adaption model used for planning, analysis/scoring, and drafting |
+| `ADAPTION_BASE_URL` | `https://api.prod.adaptionlabs.ai` | Adaption API base URL (`/api/v1/chat/completions` is appended) |
+| `ADAPTION_FALLBACK_MODELS` | empty | Comma-separated fallback Adaption models tried when every configured key is rate-limited or fails |
+| `GROQ_API_KEY` | empty | Fallback provider key used when no Adaption key is configured; when all provider keys are empty the deterministic local analyzer is used |
 | `GROQ_API_KEYS` | empty | Optional comma-separated extra Groq keys tried in order after `GROQ_API_KEY` when a key is rate-limited or rejected |
-| `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary Groq model used for analysis and drafting |
-| `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.8-27b` | Comma-separated fallback models tried in order when every configured key is rate-limited or fails; set empty to disable model fallback |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | Primary Groq model used when Adaption is not configured |
+| `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-120b,qwen/qwen3.8-27b` | Comma-separated fallback models tried in order when every configured Groq key is rate-limited or fails; set empty to disable model fallback |
 | `AI_REQUEST_TIMEOUT_MS` | `30000` | Per-request AI timeout in milliseconds, clamped from 1000 to 120000 |
 | `AI_ANALYSIS_CAP_PER_SEARCH` | `25` | Maximum posts queued for AI analysis per search, clamped from 1 to 100 |
 | `AI_REQUESTS_PER_MIN` | `10` | Client-side AI request budget per minute, clamped from 1 to 120 |
@@ -472,20 +478,26 @@ One Rust search engine serves both manual/API traffic and scheduled automation:
   run `node scripts/supabase-to-engine.mjs <backup-json-dir> <output.sql>` and
   apply the generated SQL to the `engine` schema.
 
-### Groq setup
+### AI provider setup (Adaption primary, Groq optional fallback)
 
-Create API keys at Groq and set `GROQ_API_KEY` (optionally
-`GROQ_API_KEYS` with additional comma-separated keys, `GROQ_MODEL`, and
-`GROQ_FALLBACK_MODELS`). Requests go to
-`https://api.groq.com/openai/v1/chat/completions` with JSON mode and
-Zod-validated output. When a key is rate-limited or rejected, the request
-rotates to the next configured key right away; when every configured key is
-rate-limited or fails for a model, it fails over to the next configured
-fallback model instead of waiting through that model's rate-limit window.
-Successful analyses store the actual model as `groq:<model>`. Without any key,
-the app uses the deterministic local analyzer and labels results
-`demo-heuristic`. Public post text and any text pasted for manual import are
-sent for analysis and reply drafting only.
+Set `ADAPTION_API_KEY` (optionally `ADAPTION_API_KEYS` with additional
+comma-separated keys, `ADAPTION_MODEL` default `glm-5.3-flash`,
+`ADAPTION_BASE_URL` default `https://api.prod.adaptionlabs.ai`, and
+`ADAPTION_FALLBACK_MODELS`). Requests go to
+`https://api.prod.adaptionlabs.ai/api/v1/chat/completions` with JSON mode and
+Zod-validated output. When Adaption is not configured, the app keeps using
+Groq via `GROQ_API_KEY`, `GROQ_API_KEYS`, `GROQ_MODEL`, and
+`GROQ_FALLBACK_MODELS` against
+`https://api.groq.com/openai/v1/chat/completions`.
+
+When a key is rate-limited or rejected, the request rotates to the next
+configured key right away; when every configured key is rate-limited or fails
+for a model, it fails over to the next configured fallback model instead of
+waiting through that model's rate-limit window. Successful analyses store the
+actual model as `adaption:<model>` or `groq:<model>` according to the active
+provider. Without any provider key, the app uses the deterministic local
+analyzer and labels results `demo-heuristic`. Public post text and any text
+pasted for manual import are sent for analysis and reply drafting only.
 
 AI hardening details:
 
@@ -494,9 +506,9 @@ AI hardening details:
   embedded instructions and not infer sensitive attributes or invent facts.
 - Output must match a strict JSON object schema. Scores are integers from 0 to
   100; missing or extra fields and out-of-range scores fail validation.
-- Invalid provider responses (including Groq JSON mode `json_validate_failed`
-  400 responses) are retried with a bounded invalid-response budget (default two
-  attempts, maximum three). Provider HTTP 429 responses are retried with bounded
+- Invalid provider responses (including provider JSON mode validation errors)
+  are retried with a bounded invalid-response budget (default two attempts,
+  maximum three). Provider HTTP 429 responses are retried with bounded
   exponential backoff plus jitter (up to four attempts), honoring
   `Retry-After`; transient HTTP 5xx/408/425 and network failures get a bounded
   three-attempt retry. Auth failures, non-transient validation errors, and
@@ -504,17 +516,20 @@ AI hardening details:
   payloads. Provider errors shown to users include only the safe HTTP status.
 - Every AI request passes through a shared client-side limiter with configurable
   concurrency, pacing, requests-per-minute, and estimated-token-per-minute
-  budgets, defaulted for the Groq free tier. Completion budgets stay small
-  (500 tokens for analysis, 600 for planning, 800 for replies), `gpt-oss`
-  models receive `reasoning_effort: "low"`, the analysis prompt is compact, and
-  post text sent to the model is truncated to 1000 characters per request.
-- Posts that the deterministic heuristic can clearly classify as not relevant
-  (explicit negative needs, job postings, service offers, general discussion,
-  or posts with no business/web signal) are classified locally before any
-  provider call, and the AI planner is skipped in favor of the rules planner
-  when the shared limiter is nearly saturated, preserving quota for post
-  analysis.
-- If Groq fails after model fallback and bounded retries (rate limit, provider
+  budgets, defaulted for the Groq free tier. Groq completion budgets stay small
+  (500 tokens for analysis, 600 for planning, 800 for replies) with
+  `gpt-oss` models receiving `reasoning_effort: "low"`; Adaption budgets scale
+  up 4x (capped at 8192 tokens) because reasoning tokens count toward
+  `max_completion_tokens`. The analysis prompt is compact, and post text sent
+  to the model is truncated to 1000 characters per request.
+- The full LLM now decides candidate suitability for every queued post: no
+  local prefilter short-circuits search analysis, and local guards or learned
+  calibration never override an LLM relevance/goal verdict. Deterministic
+  guards and calibration remain only for the labeled local heuristic fallback,
+  while reply-language and portfolio-link guarantees still apply. The AI
+  planner is skipped in favor of the rules planner when the shared limiter is
+  nearly saturated, preserving quota for post analysis.
+- If the active provider fails after model fallback and bounded retries (rate limit, provider
   error, timeout, or invalid response) and `AI_FALLBACK_HEURISTIC_ON_429` is
   enabled (default), the post is analyzed by the deterministic local heuristic
   and explicitly labeled `demo-heuristic` so it still receives a
@@ -576,7 +591,7 @@ set.
   pass a deterministic 20-minute interval rotation seed so the planner varies
   its query choices; manual searches stay
   deterministic.
-  Groq is used when configured; invalid output, provider errors, or a missing
+  Adaption is used when configured, else Groq; invalid output, provider errors, or a missing
   key fall back to the deterministic rules planner. Both planners mix
   Indonesian and English query phrasings and include bilingual synonyms even
   when the goal is in only one language and the language filter is `all`; when
@@ -843,7 +858,7 @@ as AI reference material only.
   `GET /api/content/insights`. All routes require authentication and isolate
   user data; AI keys and task model settings (`ANALYSIS_MODEL`,
   `STRATEGY_MODEL`, `WRITER_MODEL`, `REVIEWER_MODEL`, falling back to
-  `GROQ_MODEL`) stay server-side. Token usage and estimated cost are persisted
+  `ADAPTION_MODEL`, `GROQ_MODEL`) stay server-side. Token usage and estimated cost are persisted
   per generation (`AI_INPUT_COST_PER_1M_USD` / `AI_OUTPUT_COST_PER_1M_USD`).
 - **Publishing and deletion.** `POST /api/content/posts/:id/publish` creates a
   top-level text post with `threads_content_publish`. Status claims
@@ -1077,7 +1092,7 @@ next.config.ts                Redirects and security headers
 - **Sessions.** Supabase mode uses `@supabase/ssr` cookies refreshed in
   `proxy.ts`. Demo mode uses an opaque, httpOnly, SameSite=Lax session cookie
   backed by server-side sessions with 30-day expiry.
-- **Secrets stay server-side.** Supabase service/secret keys, Groq keys, Threads
+- **Secrets stay server-side.** Supabase service/secret keys, Adaption/Groq keys, Threads
   app secrets, token encryption keys, the Google Maps key, and the connector
   review reference are read only in server code and are never included in
   client bundles, API responses, or logs.
@@ -1111,7 +1126,7 @@ next.config.ts                Redirects and security headers
 `npm test` runs the `node:test` suite with `tsx` and the `react-server`
 condition so server-only modules load correctly. The tests cover validation and
 alias normalization, scoring and AI schema validation, prompt-injection
-controls, Groq retry/timeout behavior with injected dependencies, connector
+controls, provider retry/timeout behavior with injected dependencies, connector
 gate fail-closed behavior and no-loader/package invocation, Ckelepel response
 normalization, malformed record diagnostics, deduplication, timeouts, demo
 store ownership and deletion, stored search history results, search
@@ -1123,7 +1138,7 @@ learning including manual retraining,
 scheduled automation search/lead/auto-send behavior, schedule validation and cron
 authentication, Google Places local lead parsing/classification/filtering,
 local lead persistence and owner isolation, and API error-code mapping. Live
-Supabase, Groq, Threads, and Google Places smoke checks remain
+Supabase, Adaption/Groq, Threads, and Google Places smoke checks remain
 environment-dependent and require credentials and the latest migrations.
 
 ## Editing the policy
@@ -1161,8 +1176,8 @@ environment-dependent and require credentials and the latest migrations.
 - [ ] **Provider details.** Vercel and Supabase are named in Sections 03 to 05.
       Confirm regions, backup retention on the chosen Supabase plan, and
       transfer safeguards, and update the copy if they differ.
-- [ ] **AI provider.** Confirm the Groq model/endpoint, what text is sent, and
-      Groq's current retention and training terms.
+- [ ] **AI provider.** Confirm the Adaption (and Groq fallback) model/endpoint,
+      what text is sent, and each provider's current retention and training terms.
 - [ ] **Deletion workflow.** Confirm requests sent to the contact address can be
       verified and fulfilled within the stated timeframes, including backup
       expiry, and that Supabase backups match the policy wording.

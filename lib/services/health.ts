@@ -1,5 +1,6 @@
 import "server-only";
 import {
+  getAiProviderConfig,
   getGroqConfig,
   getThreadsConfig,
   isMetaThreadsApiEnabled,
@@ -41,6 +42,13 @@ export type WorkspaceHealthReport = {
   status: HealthStatus;
   checkedAt: string;
   checks: WorkspaceHealthCheck[];
+  /** Active AI provider metadata. */
+  provider: {
+    kind: "adaption" | "groq" | "heuristic";
+    label: string;
+    model: string;
+  };
+  /** Kept under `groq` for backward compatibility; holds active provider keys. */
   groq: {
     model: string;
     configuredKeys: number;
@@ -231,10 +239,16 @@ export async function getWorkspaceHealthForUser(
     }
   }
 
-  // Groq API keys
-  const groqConfig = getGroqConfig();
-  const snapshot = getGroqKeyHealthSnapshot(groqConfig.apiKeys, nowMs);
-  if (groqConfig.apiKeys.length === 0) {
+  // Active AI provider API keys (Adaption when configured, else Groq)
+  const aiConfig = getAiProviderConfig();
+  const providerKind = aiConfig?.provider ?? "heuristic";
+  const providerLabel = providerKind === "adaption" ? "Adaption" : "Groq";
+  const model =
+    aiConfig?.model ??
+    (providerKind === "heuristic" ? getGroqConfig().model : "heuristic");
+  const apiKeys = aiConfig?.apiKeys ?? [];
+  const snapshot = getGroqKeyHealthSnapshot(apiKeys, nowMs);
+  if (apiKeys.length === 0) {
     checks.push({
       id: "groq_keys",
       label: "Groq API keys",
@@ -245,17 +259,17 @@ export async function getWorkspaceHealthForUser(
   } else if (snapshot.authFailedKeys >= snapshot.configuredKeys) {
     checks.push({
       id: "groq_keys",
-      label: "Groq API keys",
+      label: `${providerLabel} API keys`,
       status: "error",
-      detail: `All ${snapshot.configuredKeys} configured Groq API keys were rejected. Update GROQ_API_KEY or GROQ_API_KEYS.`,
+      detail: `All ${snapshot.configuredKeys} configured ${providerLabel} API keys were rejected. Update ${providerKind === "adaption" ? "ADAPTION_API_KEY or ADAPTION_API_KEYS" : "GROQ_API_KEY or GROQ_API_KEYS"}.`,
       metadata: { configuredKeys: snapshot.configuredKeys },
     });
   } else if (snapshot.coolingDownKeys > 0) {
     checks.push({
       id: "groq_keys",
-      label: "Groq API keys",
+      label: `${providerLabel} API keys`,
       status: "warning",
-      detail: `${snapshot.coolingDownKeys} of ${snapshot.configuredKeys} Groq API keys are cooling down after rate limits. Healthy keys are still used first.`,
+      detail: `${snapshot.coolingDownKeys} of ${snapshot.configuredKeys} ${providerLabel} API keys are cooling down after rate limits. Healthy keys are still used first.`,
       metadata: {
         configuredKeys: snapshot.configuredKeys,
         coolingDownKeys: snapshot.coolingDownKeys,
@@ -264,9 +278,9 @@ export async function getWorkspaceHealthForUser(
   } else {
     checks.push({
       id: "groq_keys",
-      label: "Groq API keys",
+      label: `${providerLabel} API keys`,
       status: "ok",
-      detail: `${snapshot.healthyKeys} of ${snapshot.configuredKeys} Groq API keys are healthy for model ${groqConfig.model}.`,
+      detail: `${snapshot.healthyKeys} of ${snapshot.configuredKeys} ${providerLabel} API keys are healthy for model ${model}.`,
       metadata: { configuredKeys: snapshot.configuredKeys },
     });
   }
@@ -275,8 +289,13 @@ export async function getWorkspaceHealthForUser(
     status: worstStatus(checks.map((check) => check.status)),
     checkedAt,
     checks,
+    provider: {
+      kind: providerKind,
+      label: providerKind === "heuristic" ? "Built-in" : providerLabel,
+      model,
+    },
     groq: {
-      model: groqConfig.model,
+      model,
       configuredKeys: snapshot.configuredKeys,
       healthyKeys: snapshot.healthyKeys,
       coolingDownKeys: snapshot.coolingDownKeys,

@@ -98,7 +98,7 @@ export function isLlmAnalysisProvenance(
   ) {
     return false;
   }
-  return provider.startsWith("groq:");
+  return provider.startsWith("groq:") || provider.startsWith("adaption:");
 }
 
 /**

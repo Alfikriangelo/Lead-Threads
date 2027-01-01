@@ -1,9 +1,5 @@
 import "server-only";
-import { AiError, AI_PROMPT_VERSION, analyzePost, planSearch } from "@/lib/ai";
-import {
-  applyContentAwareGuards,
-  prefilterNonRelevant,
-} from "@/lib/ai/heuristic";
+import { AiError, analyzePost, planSearch } from "@/lib/ai";
 import {
   ConnectorError,
   getConnector,
@@ -46,7 +42,6 @@ import {
   isThreadsConfigured,
 } from "@/lib/env";
 import {
-  calibrateAnalysisWithLearning,
   partitionSuppressedPosts,
   scoreLearnedPreferenceText,
 } from "@/lib/learning";
@@ -156,8 +151,8 @@ const ANALYSIS_MIN_ITEM_BUDGET_FLOOR_MS = 10_000;
 const AUTOMATION_SEND_DEADLINE_HEADROOM_MS = 12_000;
 /**
  * Bounded per-invocation analysis concurrency. AI requests are still paced by
- * the shared AiRequestLimiter, while local prefilters and persistence work can
- * overlap. Scheduled immediate-send batches stay sequential so their shared
+ * the shared AiRequestLimiter, while persistence and lightweight local work
+ * can overlap. Scheduled immediate-send batches stay sequential so their shared
  * reply budget state cannot race.
  */
 export const DEFAULT_ANALYSIS_BATCH_CONCURRENCY = 3;
@@ -269,27 +264,7 @@ function scoreCandidatePost(
   const content = post.content.toLowerCase();
   const include = parameters.plan?.criteria.includeKeywords ?? [];
   const exclude = parameters.plan?.criteria.excludeKeywords ?? [];
-  const targetIntents = new Set(parameters.plan?.criteria.intents ?? []);
-  const prefiltered = prefilterNonRelevant({
-    content: post.content,
-    authorIdentifier: post.authorIdentifier,
-    publishedAt: post.publishedAt,
-  });
-  // A null prefilter result means the post is a potential lead candidate.
-  // Clearly non-leads only stay competitive when their detected intent is
-  // exactly what this plan is looking for (e.g. hiring posts for a job goal).
   let score = 0;
-  if (!prefiltered) {
-    score += 60;
-  } else if (prefiltered.postIntent && targetIntents.has(prefiltered.postIntent)) {
-    score += 60;
-  } else if (
-    prefiltered.postIntent &&
-    targetIntents.size > 0 &&
-    !targetIntents.has(prefiltered.postIntent)
-  ) {
-    score -= 30;
-  }
   // For goal plans, stronger query matches (multiple planned query phrases or
   // fuller phrase coverage) should outrank weak single-token matches from the
   // candidate pool. Manual keyword-only searches keep their date-ordered pool.
@@ -701,38 +676,8 @@ async function processClaimedItem(
       authorIdentifier: post.authorIdentifier,
       publishedAt: post.publishedAt,
     };
-    // Save provider quota only for manual searches without a saved goal. Goal
-    // and scheduled analyses always ask the LLM for a semantic goal verdict.
-    const prefiltered = goalContext ? null : prefilterNonRelevant(analysisInput);
-    if (prefiltered) {
-      const calibrated = applyContentAwareGuards(
-        calibrateAnalysisWithLearning(
-          prefiltered,
-          post.content,
-          learningPreferences,
-        ),
-        post.content,
-      );
-      if (!calibrated.isRelevant) {
-        await savePostAnalysis(store, userId, post.id, calibrated, {
-          modelProvider: "demo-heuristic",
-          modelName: "heuristic",
-          promptVersion: AI_PROMPT_VERSION,
-        });
-        await store.updateSearchResultStatus(userId, historyId, post.id, {
-          analysisStatus: "completed",
-          analysisErrorCode: null,
-          analysisErrorMessage: null,
-          analysisAttempts: attempts,
-          leaseExpiresAt: null,
-        });
-        await store.markPostsSeen(userId, [post.id]);
-        recordMetric("analysis_prefilter_local_total");
-        recordMetric("analysis_completed_total");
-        return completedOutcome;
-      }
-    }
-
+    // Every candidate is classified and scored by the full LLM; no local
+    // prefilter short-circuits the provider's suitability decision.
     const { analysis, modelProvider, modelName, promptVersion } =
       await analyzePost(analysisInput, {
         groqDeps: { deadlineAt },

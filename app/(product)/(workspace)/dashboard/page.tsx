@@ -320,7 +320,7 @@ export default async function DashboardPage() {
               <p className="mt-3 border-t border-line pt-3 text-xs text-muted">
                 AI analysis ·{" "}
                 <span className="font-medium text-body">
-                  {provider.kind === "groq"
+                  {provider.kind !== "heuristic"
                     ? provider.model
                     : "Built-in analyzer"}
                 </span>

@@ -4,7 +4,7 @@ import type {
   SearchPlan,
   SearchPostLanguage,
 } from "@/lib/domain";
-import { getGroqConfig } from "@/lib/env";
+import { getAiProviderConfig } from "@/lib/env";
 import { recordMetric } from "@/lib/observability";
 import {
   applyLearnedPreferencesToPlan,
@@ -35,8 +35,9 @@ export type PlanSearchInput = {
 
 /**
  * Turns a natural-language goal into connector queries and match criteria.
- * Uses Groq when configured; any failure or missing key falls back to the
- * deterministic rules planner so a search is never blocked by planning.
+ * Uses the configured LLM provider (Adaption when available, else Groq); any
+ * failure or missing key falls back to the deterministic rules planner so a
+ * search is never blocked by planning.
  */
 export async function planSearch(
   input: PlanSearchInput,
@@ -48,8 +49,9 @@ export async function planSearch(
     recordMetric("search_plan_rules_total");
     return planSearchWithRules(plannerInput);
   };
-  const { apiKeys, model, fallbackModels } = getGroqConfig();
-  if (apiKeys.length === 0) return fallbackPlan();
+  const config = getAiProviderConfig();
+  if (!config) return fallbackPlan();
+  const { apiKeys, model, fallbackModels, provider, baseUrl } = config;
 
   const limiter =
     options.groqDeps?.rateLimiter === undefined
@@ -62,6 +64,8 @@ export async function planSearch(
 
   try {
     const raw = await planSearchWithGroq(plannerInput, apiKeys, model, {
+      provider,
+      baseUrl,
       fallbackModels,
       maxAttempts: 1,
       rateLimitMaxAttempts: 1,

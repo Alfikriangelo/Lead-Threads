@@ -194,9 +194,10 @@ export function ScheduleRunStatusBadge({
 }
 
 export function ProviderBadge({ provider }: { provider: string }) {
-  const model = provider.startsWith("groq:")
-    ? provider.slice("groq:".length).trim()
-    : "";
+  const prefix = ["groq:", "adaption:"].find((value) =>
+    provider.startsWith(value),
+  );
+  const model = prefix ? provider.slice(prefix.length).trim() : "";
   const label = model
     ? model
     : provider === "demo-heuristic"

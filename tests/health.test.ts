@@ -36,6 +36,11 @@ const ENV_KEYS = [
   "GROQ_API_KEYS",
   "GROQ_MODEL",
   "GROQ_FALLBACK_MODELS",
+  "ADAPTION_API_KEY",
+  "ADAPTION_API_KEYS",
+  "ADAPTION_MODEL",
+  "ADAPTION_FALLBACK_MODELS",
+  "ADAPTION_BASE_URL",
 ] as const;
 const originalEnv = new Map<string, string | undefined>();
 
@@ -525,5 +530,37 @@ describe("workspace health checks", () => {
       check(ownerReport, "threads_home_feed_cookie").detail,
       /No Threads home-feed cookie is saved/,
     );
+  });
+});
+
+describe("workspace health Adaption provider", () => {
+  it("reports active Adaption provider status without exposing secrets", async () => {
+    resetEnv();
+    enableThreads();
+    await store.deleteThreadsHomeFeedCookie(other.id);
+    await seedConnection(other.id);
+
+    const key = "adaption_secret_key_123456";
+    process.env.ADAPTION_API_KEY = key;
+    process.env.GROQ_API_KEY = "groq-key-present";
+
+    const report = await getWorkspaceHealthForUser(other.id, {
+      store,
+      now: () => NOW,
+    });
+    assert.equal(report.provider.kind, "adaption");
+    assert.equal(report.provider.label, "Adaption");
+    assert.equal(report.provider.model, "glm-5.3-flash");
+    assert.equal(report.groq.model, "glm-5.3-flash");
+    assert.equal(report.groq.configuredKeys, 1);
+    const checkEntry = check(report, "groq_keys");
+    assert.equal(checkEntry.label, "Adaption API keys");
+    assert.equal(
+      checkEntry.detail,
+      "1 of 1 Adaption API keys are healthy for model glm-5.3-flash.",
+    );
+    const serialized = JSON.stringify(report);
+    assert.equal(serialized.includes(key), false);
+    assert.equal(serialized.includes("groq-key-present"), false);
   });
 });

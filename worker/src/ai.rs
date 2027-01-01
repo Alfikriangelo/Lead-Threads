@@ -18,6 +18,10 @@ const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-20b";
 const DEFAULT_GROQ_FALLBACK_MODELS: [&str; 2] =
     ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"];
 const GROQ_ENDPOINT: &str = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_ADAPTION_MODEL: &str = "glm-5.3-flash";
+const DEFAULT_ADAPTION_BASE_URL: &str = "https://api.prod.adaptionlabs.ai";
+const ADAPTION_COMPLETION_TOKEN_SCALE: i64 = 4;
+const MAX_ADAPTION_COMPLETION_TOKENS: i64 = 8192;
 const POST_INTENTS: [&str; 5] = [
     "needs_service",
     "hiring",
@@ -77,14 +81,119 @@ fn groq_models(env: &Env) -> Vec<String> {
     models
 }
 
+pub fn adaption_keys(env: &Env) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(primary) = env_text(env, "ADAPTION_API_KEY") {
+        keys.push(primary);
+    }
+    if let Some(list) = env
+        .var("ADAPTION_API_KEYS")
+        .ok()
+        .map(|value| value.to_string())
+    {
+        for item in list.split(',') {
+            let key = item.trim().to_string();
+            if !key.is_empty() && !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+pub fn adaption_model(env: &Env) -> String {
+    env_text(env, "ADAPTION_MODEL").unwrap_or_else(|| DEFAULT_ADAPTION_MODEL.to_string())
+}
+
+fn adaption_models(env: &Env) -> Vec<String> {
+    let primary = adaption_model(env);
+    let mut models = vec![primary.clone()];
+    let fallbacks: Vec<String> = env
+        .var("ADAPTION_FALLBACK_MODELS")
+        .ok()
+        .map(|value| {
+            value
+                .to_string()
+                .split(',')
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    for model in fallbacks {
+        if model != primary && !models.contains(&model) {
+            models.push(model);
+        }
+    }
+    models
+}
+
+fn adaption_endpoint(env: &Env) -> String {
+    let base = env_text(env, "ADAPTION_BASE_URL")
+        .unwrap_or_else(|| DEFAULT_ADAPTION_BASE_URL.to_string());
+    format!("{}/api/v1/chat/completions", base.trim_end_matches('/'))
+}
+
+#[derive(Debug, Clone)]
+pub struct AiProvider {
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub endpoint: String,
+    pub api_keys: Vec<String>,
+    pub models: Vec<String>,
+}
+
+/// Active LLM provider: Adaption when a key is configured, otherwise Groq.
+/// Returns None when neither provider is configured.
+pub fn active_ai_provider(env: &Env) -> Option<AiProvider> {
+    let adaption_keys = adaption_keys(env);
+    if !adaption_keys.is_empty() {
+        return Some(AiProvider {
+            kind: "adaption",
+            label: "Adaption",
+            endpoint: adaption_endpoint(env),
+            api_keys: adaption_keys,
+            models: adaption_models(env),
+        });
+    }
+    let keys = groq_keys(env);
+    if !keys.is_empty() {
+        return Some(AiProvider {
+            kind: "groq",
+            label: "Groq",
+            endpoint: GROQ_ENDPOINT.to_string(),
+            api_keys: keys,
+            models: groq_models(env),
+        });
+    }
+    None
+}
+
+/// Provenance provider prefix for persisted model providers.
+pub fn active_provider_kind(env: &Env) -> &'static str {
+    active_ai_provider(env)
+        .map(|provider| provider.kind)
+        .unwrap_or("groq")
+}
+
+fn provider_models(env: &Env) -> Vec<String> {
+    active_ai_provider(env)
+        .map(|provider| provider.models)
+        .unwrap_or_else(|| groq_models(env))
+}
+
 /// Task-specific model list per PRD section 10.2
 /// (`ANALYSIS_MODEL`, `STRATEGY_MODEL`, `WRITER_MODEL`, `REVIEWER_MODEL`).
 fn task_models(env: &Env, task_env_key: &str) -> Vec<String> {
+    let base_models = provider_models(env);
+    if active_provider_kind(env) != "groq" {
+        return base_models;
+    }
     let Some(task_primary) = env_text(env, task_env_key) else {
-        return groq_models(env);
+        return base_models;
     };
     let mut models = vec![task_primary];
-    for model in groq_models(env) {
+    for model in base_models {
         if !models.contains(&model) {
             models.push(model);
         }
@@ -919,8 +1028,39 @@ fn parse_header_f64(value: Option<&str>) -> Option<f64> {
     value?.trim().parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-fn read_rate_limit_headers(response: &crate::http_client::HttpResponse) -> RateLimitObservation {
+/// Parses Adaption's Unix epoch seconds reset header into relative millis.
+pub fn parse_epoch_reset_ms(value: Option<&str>, now_ms: f64) -> Option<f64> {
+    let numeric = parse_header_f64(value)?;
+    if numeric <= 0.0 {
+        return None;
+    }
+    let epoch_ms = if numeric >= 1e12 {
+        numeric
+    } else {
+        numeric * 1_000.0
+    };
+    Some((epoch_ms - now_ms).clamp(0.0, 120_000.0))
+}
+
+fn read_rate_limit_headers(
+    response: &crate::http_client::HttpResponse,
+    provider_kind: &str,
+) -> RateLimitObservation {
     let headers = &response.rate_limit_headers;
+    if provider_kind == "adaption" {
+        return RateLimitObservation {
+            remaining_requests: parse_header_f64(rate_limit_header_value(
+                headers,
+                "x-ratelimit-remaining",
+            )),
+            remaining_tokens: None,
+            reset_requests_ms: parse_epoch_reset_ms(
+                rate_limit_header_value(headers, "x-ratelimit-reset"),
+                crate::api::now_ms(),
+            ),
+            reset_tokens_ms: None,
+        };
+    }
     RateLimitObservation {
         remaining_requests: parse_header_f64(rate_limit_header_value(
             headers,
@@ -1156,6 +1296,8 @@ fn note_provider_rate_limit_from_headers(
 #[allow(clippy::too_many_arguments)]
 async fn groq_chat_once(
     env: &Env,
+    provider_kind: &str,
+    endpoint: &str,
     api_key: &str,
     model: &str,
     system: &str,
@@ -1186,7 +1328,7 @@ async fn groq_chat_once(
         "max_completion_tokens": max_tokens,
         "response_format": { "type": "json_object" }
     });
-    if model.to_lowercase().contains("gpt-oss") {
+    if provider_kind == "groq" && model.to_lowercase().contains("gpt-oss") {
         body["reasoning_effort"] = json!("low");
     }
     let authorization = format!("Bearer {api_key}");
@@ -1195,7 +1337,7 @@ async fn groq_chat_once(
     let timeout_ms_u32 = timeout_ms.clamp(1.0, i32::MAX as f64).ceil() as u32;
     let response = crate::http_client::request_with_timeout(
         worker::Method::Post,
-        GROQ_ENDPOINT,
+        endpoint,
         &[
             ("Authorization", authorization.as_str()),
             ("Content-Type", "application/json"),
@@ -1238,7 +1380,7 @@ async fn groq_chat_once(
             let provider_message = payload
                 .pointer("/error/message")
                 .and_then(Value::as_str);
-            let rate_headers = read_rate_limit_headers(&response);
+            let rate_headers = read_rate_limit_headers(&response, provider_kind);
             let detail =
                 rate_limit_detail_text(provider_message, &provider_type, &rate_headers);
             let body_retry_after_ms = parse_retry_after_from_body(provider_message);
@@ -1303,7 +1445,7 @@ async fn groq_chat_once(
     }
     // Surface provider quota state so the next logical request is paced before
     // the provider starts rejecting it.
-    let rate_headers = read_rate_limit_headers(&response);
+    let rate_headers = read_rate_limit_headers(&response, provider_kind);
     note_provider_rate_limit_from_headers(&rate_headers, estimated_tokens);
     let usage = AiTokenUsage {
         prompt_tokens: payload
@@ -1371,7 +1513,7 @@ async fn request_groq_json<T, F>(
 where
     F: Fn(Value) -> Result<T, AiError>,
 {
-    let models = groq_models(env);
+    let models = provider_models(env);
     let (value, model, _usage) = request_groq_json_with_models(
         env,
         &models,
@@ -1406,10 +1548,15 @@ async fn request_groq_json_with_models<T, F>(
 where
     F: Fn(Value) -> Result<T, AiError>,
 {
-    let api_keys = groq_keys(env);
-    if api_keys.is_empty() {
-        return Err(AiError::NotConfigured);
-    }
+    let provider = active_ai_provider(env).ok_or(AiError::NotConfigured)?;
+    let api_keys = provider.api_keys.clone();
+    let max_tokens = if provider.kind == "adaption" {
+        max_tokens
+            .saturating_mul(ADAPTION_COMPLETION_TOKEN_SCALE)
+            .min(MAX_ADAPTION_COMPLETION_TOKENS)
+    } else {
+        max_tokens
+    };
     let config = limiter_config_for_key_count(&get_ai_rate_limit_config(env), api_keys.len());
     let prompt_chars = system.chars().count() + user.chars().count();
     let estimated_tokens = (prompt_chars as f64 / 4.0).ceil() as i64 + max_tokens;
@@ -1417,7 +1564,7 @@ where
         return Err(timeout_error(true));
     }
     let models: Vec<String> = if models.is_empty() {
-        groq_models(env)
+        provider.models.clone()
     } else {
         models.to_vec()
     };
@@ -1458,6 +1605,8 @@ where
                 .unwrap_or_default();
             let response = groq_chat_once(
                 env,
+                provider.kind,
+                &provider.endpoint,
                 &active_key,
                 model,
                 system,
@@ -1807,7 +1956,7 @@ pub async fn extract_relevance_causes(
     relevant_posts: &[String],
     irrelevant_posts: &[String],
 ) -> Result<Vec<String>, AiError> {
-    if groq_keys(env).is_empty() {
+    if active_ai_provider(env).is_none() {
         return Err(AiError::NotConfigured);
     }
     if relevant_posts.is_empty() {
@@ -1877,7 +2026,7 @@ pub fn is_llm_provenance(model_provider: &str) -> bool {
     {
         return false;
     }
-    provider.starts_with("groq:")
+    provider.starts_with("groq:") || provider.starts_with("adaption:")
 }
 
 /// Existing analysis can be reused only when its LLM verdict was made against
@@ -1984,36 +2133,49 @@ impl GoalAnalysisContext {
     }
 }
 
-fn finalize_analysis(
-    analysis: AiAnalysis,
-    content: &str,
-    author: Option<&str>,
-    learning_preferences: Option<&Value>,
-    is_general_goal: bool,
-) -> AiAnalysis {
-    let _ = author;
-    if is_general_goal || analysis.goal_match.is_some() {
-        return analysis;
-    }
-    let calibrated =
-        crate::learning::calibrate_analysis_with_learning(analysis, content, learning_preferences);
-    let mut guarded = apply_content_aware_guards(calibrated, content);
-    if guarded.is_relevant {
-        let needs_reply_fix = guarded
+fn fix_reply_language(mut analysis: AiAnalysis, content: &str) -> AiAnalysis {
+    if analysis.is_relevant {
+        let needs_reply_fix = analysis
             .suggested_reply
             .as_deref()
             .map(|reply| !reply_matches_language(content, reply))
             .unwrap_or(false);
         if needs_reply_fix {
             let generated = crate::heuristic::generate_heuristic_reply(
-                &guarded.classification,
+                &analysis.classification,
                 content,
                 None,
             );
-            guarded.suggested_reply = Some(ensure_portfolio_link(&generated, REPLY_MAX_CHARS));
+            analysis.suggested_reply = Some(ensure_portfolio_link(&generated, REPLY_MAX_CHARS));
         }
     }
-    guarded
+    analysis
+}
+
+/// The LLM's relevance/suitability verdict is authoritative. Only the
+/// deterministic reply-language and portfolio-link guarantees are enforced;
+/// local guards and learned calibration never override a model verdict.
+fn finalize_llm_analysis(analysis: AiAnalysis, content: &str) -> AiAnalysis {
+    if analysis.goal_match.is_some() {
+        return analysis;
+    }
+    fix_reply_language(analysis, content)
+}
+
+/// Conservative local guards and calibration for heuristic fallback output.
+fn finalize_heuristic_analysis(
+    analysis: AiAnalysis,
+    content: &str,
+    learning_preferences: Option<&Value>,
+    is_general_goal: bool,
+) -> AiAnalysis {
+    if is_general_goal || analysis.goal_match.is_some() {
+        return analysis;
+    }
+    let calibrated =
+        crate::learning::calibrate_analysis_with_learning(analysis, content, learning_preferences);
+    let guarded = apply_content_aware_guards(calibrated, content);
+    fix_reply_language(guarded, content)
 }
 
 fn heuristic_output(
@@ -2034,10 +2196,9 @@ fn heuristic_output(
     } else {
         analyze_heuristic(content, author)
     };
-    let analysis = finalize_analysis(
+    let analysis = finalize_heuristic_analysis(
         raw_analysis,
         content,
-        author,
         learning_preferences,
         is_general_goal,
     );
@@ -2112,12 +2273,12 @@ pub async fn analyze_post_for_goal(
     deadline_at: Option<f64>,
     goal_context: Option<&GoalAnalysisContext>,
 ) -> Result<AnalyzeOutput, AiError> {
-    let keys = groq_keys(env);
+    let has_provider = active_ai_provider(env).is_some();
     let is_general_goal = goal_context.map(|c| c.is_general_goal).unwrap_or(false);
     if force_heuristic {
         return Ok(heuristic_output(content, author, preferences, goal_context));
     }
-    if keys.is_empty() {
+    if !has_provider {
         if goal_context.is_some() {
             return Err(AiError::NotConfigured);
         }
@@ -2196,8 +2357,8 @@ pub async fn analyze_post_for_goal(
 
     match result {
         Ok((analysis, model)) => Ok(AnalyzeOutput {
-            analysis: finalize_analysis(analysis, content, author, preferences, is_general_goal),
-            model_provider: format!("groq:{model}"),
+            analysis: finalize_llm_analysis(analysis, content),
+            model_provider: format!("{}:{model}", active_provider_kind(env)),
             model_name: model,
             prompt_version: AI_PROMPT_VERSION.to_string(),
         }),
@@ -2500,7 +2661,7 @@ pub async fn generate_reply(
             ),
         }
     };
-    if groq_keys(env).is_empty() {
+    if active_ai_provider(env).is_none() {
         return Ok((fallback(), "demo-heuristic".to_string()));
     }
     let language = reply_language(content);
@@ -2585,7 +2746,7 @@ pub async fn generate_reply(
         Ok((reply, model)) => {
             if reply_matches_language(content, &reply) {
                 let draft = ensure_portfolio_link(&reply, REPLY_MAX_CHARS);
-                Ok((draft, format!("groq:{model}")))
+                Ok((draft, format!("{}:{model}", active_provider_kind(env))))
             } else {
                 Ok((
                     crate::heuristic::generate_heuristic_reply(
@@ -2622,7 +2783,7 @@ pub async fn generate_tech_post(
     recent_content: &[String],
     deadline_at: Option<f64>,
 ) -> Result<(String, String, String, String), AiError> {
-    if groq_keys(env).is_empty() {
+    if active_ai_provider(env).is_none() {
         return Err(AiError::NotConfigured);
     }
     let language_name = if language == "id" {
@@ -2793,7 +2954,7 @@ Which account did you switch to a passkey first?""#.to_string();
         },
     )
     .await?;
-    Ok((content, topic, rationale, format!("groq:{model}")))
+    Ok((content, topic, rationale, format!("{}:{model}", active_provider_kind(env))))
 }
 
 // ---------------------------------------------------------------------------
@@ -3451,7 +3612,7 @@ pub async fn plan_search(
         rotation_seed,
         preferences,
     );
-    if groq_keys(env).is_empty() {
+    if active_ai_provider(env).is_none() {
         return rules_plan;
     }
 
@@ -3766,6 +3927,7 @@ mod tests {
         assert!(!is_llm_provenance("template"));
         assert!(!is_llm_provenance(""));
         assert!(is_llm_provenance("groq:openai/gpt-oss-120b"));
+        assert!(is_llm_provenance("adaption:glm-5.3-flash"));
 
         let heuristic = sample_analysis("demo-heuristic", Some(true), Some(goal));
         assert!(analysis_needs_reanalysis(&heuristic, goal));
@@ -3795,6 +3957,44 @@ mod tests {
         let mut irrelevant = matched.clone();
         irrelevant.is_relevant = false;
         assert!(!analysis_matches_goal(&irrelevant, Some(goal)));
+    }
+
+    #[test]
+    fn parses_adaption_epoch_rate_limit_resets() {
+        let now = 1_800_000_000_000.0;
+        let reset = parse_epoch_reset_ms(Some("1800000005"), now).expect("reset");
+        assert!((reset - 5_000.0).abs() < 1.0);
+        assert!(parse_epoch_reset_ms(Some("0"), now).is_none());
+        assert!(parse_epoch_reset_ms(Some("bad"), now).is_none());
+    }
+
+    #[test]
+    fn llm_verdict_is_not_overridden_by_local_guards() {
+        let analysis = AiAnalysis {
+            is_relevant: true,
+            classification: "Website Development Needed".to_string(),
+            post_intent: "offering_service".to_string(),
+            topics: vec!["website".to_string()],
+            intent: "Offers a website service".to_string(),
+            business_context: None,
+            requirements: Vec::new(),
+            intent_score: 80,
+            relevance_score: 85,
+            specificity_score: 70,
+            opportunity_score: 75,
+            score: 82,
+            priority: "High".to_string(),
+            explanation: "The LLM judged this post relevant.".to_string(),
+            suggested_reply: Some("Halo kak, siap bantu.".to_string()),
+            goal_match: None,
+            goal_match_reason: None,
+            goal_text: None,
+        };
+        let content = "Jasa pembuatan website murah, DM sekarang!";
+        let llm = finalize_llm_analysis(analysis.clone(), content);
+        assert!(llm.is_relevant);
+        let heuristic = finalize_heuristic_analysis(analysis, content, None, false);
+        assert!(!heuristic.is_relevant);
     }
 
     #[test]

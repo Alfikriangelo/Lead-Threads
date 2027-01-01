@@ -1347,10 +1347,9 @@ fn engagement_count(engagement: &Value, camel: &str, snake: &str) -> i64 {
 }
 
 /// Ranks one candidate post for analysis priority and scheduled selection.
-/// Mirrors `scoreCandidatePost` in `lib/services/search.ts`: deterministic
-/// buyer/non-buyer prefilter guards dominate, while query relevance, criteria
-/// keywords, engagement, and learned Relevant / Not relevant signals order
-/// candidates without overriding those guards.
+/// Mirrors `scoreCandidatePost` in `lib/services/search.ts`: query relevance,
+/// criteria keywords, engagement, and learned Relevant / Not relevant signals
+/// order candidates; the full LLM makes the final suitability decision.
 fn candidate_post_score(
     post: &ConnectorPost,
     keywords: &[String],
@@ -1378,32 +1377,7 @@ fn candidate_post_score(
                 .collect()
         })
         .unwrap_or_default();
-    let target_intents: HashSet<String> = plan
-        .map(|plan| plan.criteria.intents.iter().cloned().collect())
-        .unwrap_or_default();
-
-    let prefiltered = crate::heuristic::prefilter_non_relevant(
-        &post.content,
-        post.author_identifier.as_deref(),
-    );
     let mut score: f64 = 0.0;
-    match prefiltered {
-        None => score += 60.0,
-        Some(analysis)
-            if !analysis.post_intent.is_empty()
-                && target_intents.contains(&analysis.post_intent) =>
-        {
-            score += 60.0;
-        }
-        Some(analysis)
-            if !analysis.post_intent.is_empty()
-                && !target_intents.is_empty()
-                && !target_intents.contains(&analysis.post_intent) =>
-        {
-            score -= 30.0;
-        }
-        _ => {}
-    }
     if plan.is_some() {
         score += crate::ckelepel::score_query_relevance(&post.content, keywords) * 15.0;
     }
