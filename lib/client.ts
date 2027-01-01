@@ -45,6 +45,19 @@ export async function apiRequest<T = unknown>(
         payload && typeof payload === "object"
           ? (payload as EnvelopeFailure).error
           : undefined;
+      // Vercel's edge bot protection occasionally challenges a request before
+      // it reaches the app. Browsers clear it automatically on page load, so
+      // guide the user to refresh instead of showing a generic failure.
+      if (failure?.code === "challenge") {
+        return {
+          ok: false,
+          error: {
+            code: "SECURITY_CHALLENGE",
+            message:
+              "A security check from the hosting provider is required. Refresh this page and try again.",
+          },
+        };
+      }
       return {
         ok: false,
         error: {
