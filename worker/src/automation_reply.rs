@@ -14,10 +14,10 @@ use crate::observability::{
     raise_alert_safe, record_event_safe, resolve_alert_safe, safe_error_from_api, safe_error_text,
     AlertInput,
 };
+use crate::reply_pacing;
 use crate::reply_quality;
 use crate::reply_service::{self, ReplySendError};
 use crate::search_date_range;
-use crate::search_plan::SearchPlanCriteria;
 
 pub const AUTO_REPLY_MIN_SCORE: i64 = 75;
 const GLOBAL_REPLY_ERROR_CODES: [&str; 6] = [
@@ -210,19 +210,32 @@ pub fn is_in_schedule_freshness_window(published_at: Option<&str>, now_ms_value:
     )
 }
 
-/// Auto-send stays strict: a post must satisfy the goal plan criteria even if a
-/// historical scheduled search was stored before strict filtering was enforced.
-pub fn matches_schedule_goal_strictly(history: &SearchHistoryRecord, item: &SearchResultItem) -> bool {
-    let Some(plan) = history.parameters.get("plan").filter(|value| !value.is_null()) else {
-        return true;
-    };
-    let Some(criteria_value) = plan.get("criteria") else {
-        return true;
-    };
-    match serde_json::from_value::<SearchPlanCriteria>(criteria_value.clone()) {
-        Ok(criteria) => crate::search_plan::matches_search_item_criteria(item, &criteria),
-        Err(_) => true,
+/// Canonical current schedule goal (or keyword-derived goal when no goal is set).
+pub fn schedule_goal_text(schedule: &SearchSchedule) -> Option<String> {
+    let goal = crate::ai::normalize_goal_text(&schedule.goal);
+    if !goal.is_empty() {
+        return Some(goal);
     }
+    let keywords = value_string_list(&schedule.keywords)
+        .into_iter()
+        .map(|keyword| crate::ai::normalize_goal_text(&keyword))
+        .filter(|keyword| !keyword.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if keywords.is_empty() {
+        None
+    } else {
+        Some(keywords)
+    }
+}
+
+/// Auto-send requires a real LLM positive goal verdict bound to the current goal.
+pub fn analysis_matches_schedule_goal(
+    analysis: &crate::models::LeadAnalysis,
+    schedule: &SearchSchedule,
+) -> bool {
+    let goal = schedule_goal_text(schedule);
+    crate::ai::analysis_matches_goal(analysis, goal.as_deref())
 }
 
 async fn read_recent_auto_reply_errors(
@@ -267,15 +280,94 @@ async fn count_recent_auto_reply_errors(db: &EngineDatabase, user_id: &str) -> i
 /// scheduler tick so an old alert cannot stay active merely because no new
 /// reply was sent.
 pub async fn reconcile_recurring_reply_error_alert(
+    env: &Env,
     db: &EngineDatabase,
     user_id: &str,
     now_value: f64,
 ) {
-    let Some(count) = read_recent_auto_reply_errors(db, user_id, now_value).await else {
+    if let Some(count) = read_recent_auto_reply_errors(db, user_id, now_value).await {
+        if count < RECURRING_REPLY_ERROR_THRESHOLD {
+            resolve_alert_safe(db, user_id, "auto_reply_recurring_error").await;
+        }
+    }
+    reconcile_global_reply_error_alert(env, db, user_id, now_value).await;
+}
+
+/// Clears a stale `auto_reply_global_error` alert after its cooldown expires or
+/// after a later automated reply succeeds. Mirrors the TS reconciliation.
+async fn reconcile_global_reply_error_alert(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    now_value: f64,
+) {
+    let Ok(alerts) = db::list_automation_alerts(db, user_id, false, 50, 0).await else {
         return;
     };
-    if count < RECURRING_REPLY_ERROR_THRESHOLD {
-        resolve_alert_safe(db, user_id, "auto_reply_recurring_error").await;
+    let Some(alert) = alerts
+        .iter()
+        .find(|alert| alert.alert_key == "auto_reply_global_error")
+    else {
+        return;
+    };
+    let mut latest_error_ms = crate::http_client::parse_time_ms(&alert.last_seen_at)
+        .or_else(|| crate::http_client::parse_time_ms(&alert.created_at));
+    let mut latest_code = alert
+        .metadata
+        .get("code")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Ok(events) = db::list_automation_events(
+        db,
+        user_id,
+        20,
+        0,
+        None,
+        Some("auto_reply_global_error"),
+    )
+    .await
+    {
+        for event in events {
+            let created_ms = crate::http_client::parse_time_ms(&event.created_at);
+            if latest_code.is_none() {
+                latest_code = event
+                    .metadata
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+            }
+            if let Some(created_ms) = created_ms {
+                if latest_error_ms.map(|value| created_ms > value).unwrap_or(true) {
+                    latest_error_ms = Some(created_ms);
+                    latest_code = event
+                        .metadata
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                }
+            }
+            break;
+        }
+    }
+    if let Ok(sent) = db::list_automation_sent_replies(db, user_id, "all", 1, 0).await {
+        if let Some(sent_ms) = sent
+            .first()
+            .and_then(|reply| crate::http_client::parse_time_ms(&reply.sent_at))
+        {
+            if latest_error_ms.map(|error_ms| sent_ms >= error_ms).unwrap_or(true) {
+                resolve_alert_safe(db, user_id, "auto_reply_global_error").await;
+                return;
+            }
+        }
+    }
+    let pacing = reply_pacing::config_from_env(env);
+    if reply_pacing::global_error_alert_expired(
+        latest_code.as_deref(),
+        latest_error_ms,
+        now_value,
+        pacing,
+    ) {
+        resolve_alert_safe(db, user_id, "auto_reply_global_error").await;
     }
 }
 
@@ -465,7 +557,11 @@ async fn handle_attempt_error(
     )
     .await;
     if global_error {
-        let alert_metadata = json!({ "leadId": lead_id, "postId": item.post.id });
+        let alert_metadata = json!({
+            "leadId": lead_id,
+            "postId": item.post.id,
+            "code": connector_code,
+        });
         raise_alert_safe(
             db,
             user_id,
@@ -510,13 +606,7 @@ pub async fn send_automated_reply_for_scheduled_item(
     let Some(analysis) = item.analysis.as_ref() else {
         return Ok(AutomatedReplyOutcome::Skipped);
     };
-    if !analysis.is_relevant {
-        return Ok(AutomatedReplyOutcome::Skipped);
-    }
-    if crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some() {
-        return Ok(AutomatedReplyOutcome::Skipped);
-    }
-    if !matches_schedule_goal_strictly(history, item) {
+    if !analysis_matches_schedule_goal(analysis, schedule) {
         return Ok(AutomatedReplyOutcome::Skipped);
     }
     if analysis.score < AUTO_REPLY_MIN_SCORE {
@@ -524,6 +614,34 @@ pub async fn send_automated_reply_for_scheduled_item(
     }
     if now_ms() >= deadline_at {
         return Ok(AutomatedReplyOutcome::Incomplete);
+    }
+
+    let pacing =
+        reply_pacing::get_reply_pacing_state(env, db, user_id, now_ms()).await;
+    if !pacing.allowed {
+        if trigger == "hourly" {
+            return Ok(AutomatedReplyOutcome::Incomplete);
+        }
+        let reason = pacing
+            .reason
+            .unwrap_or_else(|| "Automated replies are cooling down.".to_string());
+        let metadata = json!({
+            "postId": item.post.id,
+            "pacing": true,
+            "waitUntil": pacing
+                .wait_until_ms
+                .map(crate::api::date_iso_from_ms),
+        });
+        record_event_safe(
+            db,
+            user_id,
+            "auto_reply_blocked",
+            "warning",
+            &reason,
+            Some(&metadata),
+        )
+        .await;
+        return Ok(AutomatedReplyOutcome::Blocked { reason });
     }
 
     let Some(lead) = db::find_lead_by_post(db, user_id, &item.post.id).await? else {
@@ -761,6 +879,7 @@ pub async fn send_automated_reply_for_scheduled_item(
     if count_recent_auto_reply_errors(db, user_id).await < RECURRING_REPLY_ERROR_THRESHOLD {
         resolve_alert_safe(db, user_id, "auto_reply_recurring_error").await;
     }
+    resolve_alert_safe(db, user_id, "auto_reply_global_error").await;
     Ok(AutomatedReplyOutcome::Sent)
 }
 
@@ -828,13 +947,7 @@ pub async fn handle_scheduled_analysis_item(
     let Some(analysis) = item.analysis.as_ref() else {
         return Ok(());
     };
-    if !analysis.is_relevant {
-        return Ok(());
-    }
-    if crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some() {
-        return Ok(());
-    }
-    if !matches_schedule_goal_strictly(history, item) {
+    if !analysis_matches_schedule_goal(analysis, schedule) {
         return Ok(());
     }
 
@@ -931,6 +1044,105 @@ pub async fn handle_scheduled_analysis_item(
     record_automation_outcome(&context.state, &outcome);
     complete_analysis_job(db, user_id, analysis_job_id.as_deref()).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::LeadAnalysis;
+
+    fn schedule_with(goal: &str, keywords: Value) -> SearchSchedule {
+        SearchSchedule {
+            user_id: "user-1".to_string(),
+            enabled: true,
+            goal: goal.to_string(),
+            keywords,
+            source: "threads".to_string(),
+            language: "all".to_string(),
+            limit: 3,
+            auto_reply: true,
+            max_replies_per_run: 2,
+            community_ids: json!([]),
+            last_run_at: None,
+            last_run_status: None,
+            last_run_error: None,
+            last_fetched_count: 0,
+            last_replied_count: 0,
+            created_at: "2027-01-01T00:00:00.000Z".to_string(),
+            updated_at: "2027-01-01T00:00:00.000Z".to_string(),
+        }
+    }
+
+    fn analysis_with(
+        provider: &str,
+        goal_match: Option<bool>,
+        goal_text: Option<&str>,
+    ) -> LeadAnalysis {
+        LeadAnalysis {
+            id: "analysis-1".to_string(),
+            post_id: "post-1".to_string(),
+            user_id: "user-1".to_string(),
+            is_relevant: true,
+            classification: "Website Development Needed".to_string(),
+            intent: "Needs a new business website".to_string(),
+            business_context: None,
+            requirements: json!([]),
+            intent_score: 80,
+            relevance_score: 85,
+            specificity_score: 70,
+            opportunity_score: 75,
+            score: 82,
+            priority: "High".to_string(),
+            explanation: "The author asks for help building a website.".to_string(),
+            suggested_reply: Some("Happy to help with your bakery website.".to_string()),
+            model_provider: provider.to_string(),
+            model_name: Some("test-model".to_string()),
+            prompt_version: Some(crate::ai::AI_PROMPT_VERSION.to_string()),
+            goal_match,
+            goal_match_reason: Some("Test verdict.".to_string()),
+            goal_text: goal_text.map(str::to_string),
+            post_intent: Some("needs_service".to_string()),
+            topics: json!(["website"]),
+            feedback: None,
+            feedback_updated_at: None,
+            created_at: "2027-01-01T00:00:00.000Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn schedule_goal_text_uses_canonical_goal_or_keywords() {
+        let explicit = schedule_with("  cari   umkm butuh website ", json!(["website"]));
+        assert_eq!(
+            schedule_goal_text(&explicit).as_deref(),
+            Some("cari umkm butuh website")
+        );
+        let keyword_only = schedule_with("   ", json!(["website", " butuh   website ", ""]));
+        assert_eq!(
+            schedule_goal_text(&keyword_only).as_deref(),
+            Some("website, butuh website")
+        );
+        let empty = schedule_with("", json!([]));
+        assert_eq!(schedule_goal_text(&empty), None);
+    }
+
+    #[test]
+    fn semantic_auto_send_gate_requires_llm_verdict_bound_to_schedule_goal() {
+        let schedule = schedule_with("butuh website", json!(["website"]));
+        let matched = analysis_with("groq:test-model", Some(true), Some("butuh website"));
+        assert!(analysis_matches_schedule_goal(&matched, &schedule));
+        let heuristic = analysis_with("demo-heuristic", Some(true), Some("butuh website"));
+        assert!(!analysis_matches_schedule_goal(&heuristic, &schedule));
+        let missing = analysis_with("groq:test-model", None, Some("butuh website"));
+        assert!(!analysis_matches_schedule_goal(&missing, &schedule));
+        let mismatch = analysis_with("groq:test-model", Some(true), Some("butuh desain logo"));
+        assert!(!analysis_matches_schedule_goal(&mismatch, &schedule));
+        let keyword_schedule = schedule_with("", json!(["website"]));
+        let keyword_match = analysis_with("groq:test-model", Some(true), Some("website"));
+        assert!(analysis_matches_schedule_goal(
+            &keyword_match,
+            &keyword_schedule
+        ));
+    }
 }
 
 #[allow(dead_code)]

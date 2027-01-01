@@ -638,6 +638,9 @@ export class DemoStore implements DataStore {
         existing.modelProvider = input.modelProvider;
         existing.modelName = input.modelName;
         existing.promptVersion = input.promptVersion;
+        existing.goalMatch = input.goalMatch ?? null;
+        existing.goalMatchReason = input.goalMatchReason ?? null;
+        existing.goalText = input.goalText ?? null;
         existing.postIntent = input.postIntent ?? null;
         existing.topics = [...(input.topics ?? [])];
         existing.feedback = null;
@@ -648,6 +651,9 @@ export class DemoStore implements DataStore {
         id: randomUUID(),
         ...input,
         requirements: [...input.requirements],
+        goalMatch: input.goalMatch ?? null,
+        goalMatchReason: input.goalMatchReason ?? null,
+        goalText: input.goalText ?? null,
         postIntent: input.postIntent ?? null,
         topics: [...(input.topics ?? [])],
         feedback: null,

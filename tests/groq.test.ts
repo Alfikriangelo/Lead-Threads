@@ -97,6 +97,58 @@ describe("Groq analysis hardening", () => {
     assert.ok(user.length < 2300);
   });
 
+  it("sends the saved goal between markers and returns the semantic goal verdict", async () => {
+    const bodies: Array<{
+      messages: Array<{ content: string }>;
+    }> = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return chatResponse(
+        JSON.stringify(
+          validRawAnalysis({
+            goal_match: true,
+            goal_match_reason: "The bakery owner asks for a menu website.",
+          }),
+        ),
+      );
+    };
+
+    const result = await analyzeWithGroq(
+      {
+        content: "Butuh website untuk toko kue saya.",
+        goalContext: {
+          goal: "cari pemilik usaha yang butuh website",
+          planSummary: "Find business owners who need a website.",
+          targetIntents: ["needs_service"],
+          includeKeywords: ["website"],
+          excludeKeywords: [],
+          isGeneralGoal: false,
+          isScheduled: true,
+        },
+      },
+      "test-api-key",
+      "model",
+      { fetchImpl, timeoutMs: 2000, rateLimiter: null },
+    );
+
+    assert.equal(result.goal_match, true);
+    assert.equal(
+      result.goal_match_reason,
+      "The bakery owner asks for a menu website.",
+    );
+    assert.equal(bodies.length, 1);
+    const system = bodies[0].messages[0].content;
+    const user = bodies[0].messages[1].content;
+    assert.match(system, /actual meaning against that goal.*goal_match/i);
+    assert.match(system, /Judge semantics, never rely on surface keyword overlap/);
+    assert.match(
+      user,
+      /\[GOAL_START\]\ncari pemilik usaha yang butuh website\n\[GOAL_END\]/,
+    );
+    assert.match(user, /Goal summary: Find business owners who need a website\./);
+    assert.match(user, /Target author intents: needs_service/);
+  });
+
   it("fails safely on invalid JSON and retries at most once (TC-009)", async () => {
     let calls = 0;
     const fetchImpl: typeof fetch = async () => {

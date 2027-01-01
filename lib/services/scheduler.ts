@@ -14,7 +14,10 @@ import {
   type ThreadsCommunityId,
 } from "@/lib/domain";
 import { getSearchLimits, isThreadsConfigured } from "@/lib/env";
-import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
+import {
+  analysisMatchesScheduleGoal,
+  effectiveGoalForSchedule,
+} from "@/lib/ai/goal";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
 import { getQuickSearchDateRange } from "@/lib/search-date-range";
 import { getAdminStore } from "@/lib/store";
@@ -26,7 +29,6 @@ import {
   isInScheduleFreshnessWindow,
   isSendableLeadStatus,
   loadScheduledAutomationSendState,
-  matchesScheduleGoalStrictly,
   reconcileRecurringReplyErrorAlert,
   recordAutomationOutcome,
   sendAutomatedReplyForScheduledItem,
@@ -395,6 +397,7 @@ async function resolveScheduleCommunityIds(
 async function ensureRelevantLeads(
   ctx: ScheduleContext,
   userId: string,
+  schedule: Pick<SearchSchedule, "goal" | "keywords">,
   histories: SearchHistoryRecord[],
   deadlineMs: number,
 ): Promise<{
@@ -438,8 +441,14 @@ async function ensureRelevantLeads(
         continue;
       }
       if (!item.analysis?.isRelevant) continue;
-      if (detectNonBuyerGuard(item.post.content)) continue;
-      if (!matchesScheduleGoalStrictly(history, item)) continue;
+      if (
+        !analysisMatchesScheduleGoal(
+          item.analysis,
+          effectiveGoalForSchedule(schedule),
+        )
+      ) {
+        continue;
+      }
       if (knownLeadPostIds.has(item.post.id)) continue;
       try {
         await saveLeadForUser(userId, item.post.id, item.analysis.id, {
@@ -457,8 +466,8 @@ async function ensureRelevantLeads(
 
 /**
  * Narrows the reply retry sweep to fresh high-score leads that are actually
- * linked to a schedule-scoped history whose plan criteria still match. This
- * avoids scanning every history on each minute tick and keeps manual leads out.
+ * linked to a schedule-scoped history and carry a positive LLM goal verdict
+ * for the current saved goal. This keeps manual leads out of auto-send.
  */
 async function findPendingAutomationReplyScope(input: {
   store: DataStore;
@@ -476,9 +485,16 @@ async function findPendingAutomationReplyScope(input: {
   for (const lead of leads) {
     if (!isSendableLeadStatus(lead.status)) continue;
     if (!lead.analysis.isRelevant) continue;
+    if (
+      !analysisMatchesScheduleGoal(
+        lead.analysis,
+        effectiveGoalForSchedule(schedule),
+      )
+    ) {
+      continue;
+    }
     if (lead.analysis.score < AUTO_REPLY_MIN_SCORE) continue;
     if (!isInScheduleFreshnessWindow(lead.post.publishedAt, now)) continue;
-    if (detectNonBuyerGuard(lead.post.content)) continue;
     if (!isThreadsReplyTarget(lead.post)) continue;
     candidatePostIds.push(lead.postId);
   }
@@ -497,12 +513,6 @@ async function findPendingAutomationReplyScope(input: {
     const history = historyById.get(link.historyId);
     const lead = leadByPost.get(link.postId);
     if (!history || !lead) continue;
-    const item: SearchResultItem = {
-      post: lead.post,
-      analysis: lead.analysis,
-      leadId: lead.id,
-    };
-    if (!matchesScheduleGoalStrictly(history, item)) continue;
     postIds.add(link.postId);
     historyIds.add(link.historyId);
   }
@@ -578,8 +588,14 @@ async function sendScheduledReplies(
         continue;
       }
       if (!item.analysis?.isRelevant) continue;
-      if (detectNonBuyerGuard(item.post.content)) continue;
-      if (!matchesScheduleGoalStrictly(history, item)) continue;
+      if (
+        !analysisMatchesScheduleGoal(
+          item.analysis,
+          effectiveGoalForSchedule(schedule),
+        )
+      ) {
+        continue;
+      }
       // Auto-send is reserved for High priority leads (score 75+). Lower-scoring
       // relevant posts still become leads for manual review and follow-up.
       if (item.analysis.score < AUTO_REPLY_MIN_SCORE) continue;
@@ -775,6 +791,7 @@ async function runOneSchedule(
     const leadResult = await ensureRelevantLeads(
       ctx,
       userId,
+      schedule,
       scopedHistories,
       leadDeadlineMs,
     );

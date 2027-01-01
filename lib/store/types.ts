@@ -81,6 +81,9 @@ export type UpsertAnalysisInput = {
   modelProvider: string;
   modelName: string | null;
   promptVersion: string | null;
+  goalMatch?: boolean | null;
+  goalMatchReason?: string | null;
+  goalText?: string | null;
   postIntent?: PostIntent | null;
   topics?: string[];
 };

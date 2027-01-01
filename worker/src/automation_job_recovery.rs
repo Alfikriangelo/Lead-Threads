@@ -7,7 +7,7 @@ use worker::{EngineDatabase, Env};
 use crate::api::date_iso_from_ms;
 use crate::automation_reply::{
     create_automation_send_state, handle_scheduled_analysis_item, is_in_schedule_freshness_window,
-    load_scheduled_automation_send_state, matches_schedule_goal_strictly, AutomationSendStateRef,
+    analysis_matches_schedule_goal, load_scheduled_automation_send_state, AutomationSendStateRef,
     ImmediateAutomationContext,
 };
 use crate::db;
@@ -222,10 +222,13 @@ pub async fn recover_orphaned_automation_jobs_for_user(
             complete_or_fail_safely(db, user_id, &job.id, None).await;
             continue;
         };
-        let has_analysis = item.analysis.as_ref().map(|a| a.is_relevant).unwrap_or(false);
-        if !has_analysis
+        let goal_matched = item
+            .analysis
+            .as_ref()
+            .map(|analysis| analysis_matches_schedule_goal(analysis, &schedule))
+            .unwrap_or(false);
+        if !goal_matched
             || !is_in_schedule_freshness_window(item.post.published_at.as_deref(), now_ms_value)
-            || !matches_schedule_goal_strictly(&history, &item)
         {
             complete_or_fail_safely(db, user_id, &job.id, None).await;
             continue;

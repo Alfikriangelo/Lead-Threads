@@ -1506,6 +1506,9 @@ fn analyze_heuristic_normalized(
         } else {
             None
         },
+        goal_match: None,
+        goal_match_reason: None,
+        goal_text: None,
     };
     match cached_guard(text) {
         Some(guard) => apply_non_buyer_guard(analysis, guard),
@@ -1689,6 +1692,9 @@ pub fn analyze_goal_heuristic(
         priority: priority.to_string(),
         explanation,
         suggested_reply: None,
+        goal_match: None,
+        goal_match_reason: None,
+        goal_text: None,
     }
 }
 

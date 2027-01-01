@@ -28,6 +28,7 @@ mod observability;
 mod places;
 mod post_language;
 mod rate_limit;
+mod reply_pacing;
 mod reply_quality;
 mod reply_service;
 mod routes;

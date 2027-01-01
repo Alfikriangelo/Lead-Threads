@@ -1259,10 +1259,12 @@ describe("Threads home-feed supplemental search", () => {
       enabled: process.env.THREADS_META_API_ENABLED,
       appId: process.env.THREADS_APP_ID,
       appSecret: process.env.THREADS_APP_SECRET,
+      groqKey: process.env.GROQ_API_KEY,
     };
     process.env.THREADS_META_API_ENABLED = "true";
     process.env.THREADS_APP_ID = "app-id";
     process.env.THREADS_APP_SECRET = "app-secret";
+    process.env.GROQ_API_KEY = "test-key";
     try {
       await saveThreadsHomeFeedCookieForUser({
         userId: ownerUser.id,
@@ -1279,7 +1281,7 @@ describe("Threads home-feed supplemental search", () => {
           "owner-access-token",
           ENCRYPTION_KEY,
         ),
-        tokenExpiresAt: "2030-01-01T00:00:00.000Z",
+        tokenExpiresAt: "2101-01-01T00:00:00.000Z",
       });
       await store.saveSearchSchedule({
         userId: ownerUser.id,
@@ -1296,14 +1298,14 @@ describe("Threads home-feed supplemental search", () => {
         lastRunError: null,
         lastFetchedCount: 0,
         lastRepliedCount: 0,
-        createdAt: "2026-12-25T00:00:00.000Z",
-        updatedAt: "2026-12-25T00:00:00.000Z",
+        createdAt: "2099-12-25T00:00:00.000Z",
+        updatedAt: "2099-12-25T00:00:00.000Z",
       });
       const homeConnector = new StubConnector("threads_home_feed", () => ({
         posts: [
           connectorPost(
             "home-autosend",
-            "2026-12-25T09:30:00.000Z",
+            "2099-12-25T09:30:00.000Z",
             "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan. Rekomendasi ada?",
           ),
         ],
@@ -1314,8 +1316,59 @@ describe("Threads home-feed supplemental search", () => {
         hasMore: false,
       }));
       const calls: string[] = [];
-      globalThis.fetch = (async (input) => {
+      globalThis.fetch = (async (input, init) => {
         const url = String(input);
+        if (url.startsWith("https://api.groq.com/")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            messages?: Array<{ content?: string }>;
+          };
+          const system = String(body.messages?.[0]?.content ?? "");
+          if (/one Threads reply draft/i.test(system)) {
+            return new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        reply:
+                          "Halo kak! Kebetulan saya bisa bantu buatkan website untuk toko kue kakak.\nSaya bisa buatkan free demo dulu sesuai kebutuhan bisnis kakak. Kalau tertarik, boleh DM ya kak 😊\nPortfolio: https://alfikriportfolio.vercel.app/",
+                      }),
+                    },
+                  },
+                ],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      is_relevant: true,
+                      category: "Website Development Needed",
+                      post_intent: "needs_service",
+                      topics: ["website"],
+                      intent: "Needs a business website",
+                      business_context: "A local bakery",
+                      requirements: ["Menu page"],
+                      intent_score: 85,
+                      relevance_score: 85,
+                      specificity_score: 80,
+                      opportunity_score: 80,
+                      explanation: "The author asks for a business website.",
+                      suggested_reply: "Halo, siap bantu buat website-nya.",
+                      goal_match: true,
+                      goal_match_reason: "The author needs a business website.",
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
         calls.push(url);
         if (url.includes("/@author_home-autosend/post/home-autosend")) {
           return new Response(
@@ -1358,7 +1411,7 @@ describe("Threads home-feed supplemental search", () => {
         connector: publicConnector,
         homeFeedConnector: homeConnector,
         communityConnector,
-        now: () => new Date("2026-12-25T10:00:00.000Z"),
+        now: () => new Date("2099-12-25T10:00:00.000Z"),
         budgetMs: 30_000,
       });
       assert.equal(result.repliedCount, 1);
@@ -1410,6 +1463,11 @@ describe("Threads home-feed supplemental search", () => {
         delete process.env.THREADS_APP_SECRET;
       } else {
         process.env.THREADS_APP_SECRET = previousMetaEnv.appSecret;
+      }
+      if (previousMetaEnv.groqKey === undefined) {
+        delete process.env.GROQ_API_KEY;
+      } else {
+        process.env.GROQ_API_KEY = previousMetaEnv.groqKey;
       }
     }
   });

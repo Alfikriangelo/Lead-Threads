@@ -134,6 +134,19 @@ function asBoolean(value: unknown): boolean {
   return value === true;
 }
 
+/** Engine rows store nullable booleans as INTEGER 0/1 or TEXT. */
+function asNullableBoolean(value: unknown): boolean | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (["true", "1", "t", "yes"].includes(normalized)) return true;
+    if (["false", "0", "f", "no"].includes(normalized)) return false;
+  }
+  return null;
+}
+
 function fail(context: string, error: { message?: string } | null): never {
   throw new Error(`${context}: ${error?.message ?? "unknown database error"}`);
 }
@@ -239,6 +252,9 @@ function mapAnalysis(row: Row): LeadAnalysisRecord {
     modelProvider: asString(row.model_provider),
     modelName: asNullableString(row.model_name),
     promptVersion: asNullableString(row.prompt_version),
+    goalMatch: asNullableBoolean(row.goal_match),
+    goalMatchReason: asNullableString(row.goal_match_reason),
+    goalText: asNullableString(row.goal_text),
     postIntent: isPostIntent(row.post_intent) ? row.post_intent : null,
     topics: mapRequirements(row.topics),
     feedback:
@@ -1447,6 +1463,9 @@ export class SupabaseStore implements DataStore {
           model_provider: input.modelProvider,
           model_name: input.modelName,
           prompt_version: input.promptVersion,
+          goal_match: input.goalMatch ?? null,
+          goal_match_reason: input.goalMatchReason ?? null,
+          goal_text: input.goalText ?? null,
           post_intent: input.postIntent ?? null,
           topics: input.topics ?? [],
           feedback: null,

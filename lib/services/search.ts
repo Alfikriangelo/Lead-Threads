@@ -52,7 +52,6 @@ import {
 } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { isThreadsHomeFeedOwner } from "@/lib/owner";
-import { filterSearchResultsByCriteria } from "@/lib/search-plan";
 import { getStore } from "@/lib/store";
 import { buildSearchResultPage } from "@/lib/search-results-page";
 import type {
@@ -63,6 +62,11 @@ import type {
   SearchResultPageResult,
 } from "@/lib/store/types";
 import type { SearchInput } from "@/lib/validation";
+import {
+  analysisNeedsReanalysisForGoal,
+  goalContextForParameters,
+  type GoalAnalysisContext,
+} from "@/lib/ai/goal";
 import { savePostAnalysis } from "./analysis";
 import {
   handleScheduledAnalysisItem,
@@ -240,12 +244,6 @@ function applyAnalysisFilters(
     results = results.filter((item) => item.analysis?.isRelevant === true);
   } else if (parameters.analysisStatus === "not_relevant") {
     results = results.filter((item) => item.analysis?.isRelevant === false);
-  }
-  // Manual searches keep every analyzed post visible (looser goal filtering)
-  // while scheduled searches stay strictly filtered to the saved goal so
-  // auto-send only targets matching posts.
-  if (parameters.plan && parameters.schedule === true) {
-    results = filterSearchResultsByCriteria(results, parameters.plan.criteria);
   }
   return results;
 }
@@ -645,12 +643,17 @@ async function processClaimedItem(
   learningPreferences: LearnedPreferences | null,
   qualityContext: string | null,
   automation: ImmediateAutomationContext | null,
+  goalContext: GoalAnalysisContext | null,
 ): Promise<boolean> {
   const { item, attempts } = claimed;
   const post = item.post;
   try {
     const existing = await store.getAnalysisByPost(userId, post.id);
-    if (existing) {
+    if (
+      existing &&
+      (!goalContext ||
+        !analysisNeedsReanalysisForGoal(existing, goalContext.goal))
+    ) {
       if (automation) {
         try {
           await handleScheduledAnalysisItem({
@@ -680,9 +683,9 @@ async function processClaimedItem(
       authorIdentifier: post.authorIdentifier,
       publishedAt: post.publishedAt,
     };
-    // Save provider quota for posts that might be leads: obvious non-leads are
-    // classified locally with the deterministic heuristic before any AI call.
-    const prefiltered = prefilterNonRelevant(analysisInput);
+    // Save provider quota only for manual searches without a saved goal. Goal
+    // and scheduled analyses always ask the LLM for a semantic goal verdict.
+    const prefiltered = goalContext ? null : prefilterNonRelevant(analysisInput);
     if (prefiltered) {
       const calibrated = applyContentAwareGuards(
         calibrateAnalysisWithLearning(
@@ -717,6 +720,7 @@ async function processClaimedItem(
         groqDeps: { deadlineAt },
         learningPreferences,
         qualityContext,
+        goalContext,
       });
     const savedAnalysis = await savePostAnalysis(store, userId, post.id, analysis, {
       modelProvider,
@@ -873,6 +877,7 @@ export async function processSearchAnalysisBatch(
   const qualityContext = await getReplyQualityPromptContextForUser(userId, {
     store,
   }).catch(() => null);
+  const goalContext = goalContextForParameters(history.parameters);
   const now = options.now ?? Date.now;
   const budgetMs = Math.max(
     0,
@@ -908,16 +913,32 @@ export async function processSearchAnalysisBatch(
   let reconciled = false;
   const reconciledPostIds: string[] = [];
   for (const item of current) {
-    if (item.analysis && effectiveAnalysisStatus(item) !== "completed") {
-      await store.updateSearchResultStatus(userId, historyId, item.post.id, {
-        analysisStatus: "completed",
-        analysisErrorCode: null,
-        analysisErrorMessage: null,
-        analysisAttempts: item.analysisAttempts ?? 0,
-        leaseExpiresAt: null,
-      });
-      reconciledPostIds.push(item.post.id);
-      reconciled = true;
+    if (item.analysis) {
+      if (
+        goalContext &&
+        analysisNeedsReanalysisForGoal(item.analysis, goalContext.goal)
+      ) {
+        await store.updateSearchResultStatus(userId, historyId, item.post.id, {
+          analysisStatus: "pending",
+          analysisErrorCode: null,
+          analysisErrorMessage: null,
+          analysisAttempts: item.analysisAttempts ?? 0,
+          leaseExpiresAt: null,
+        });
+        reconciled = true;
+        continue;
+      }
+      if (effectiveAnalysisStatus(item) !== "completed") {
+        await store.updateSearchResultStatus(userId, historyId, item.post.id, {
+          analysisStatus: "completed",
+          analysisErrorCode: null,
+          analysisErrorMessage: null,
+          analysisAttempts: item.analysisAttempts ?? 0,
+          leaseExpiresAt: null,
+        });
+        reconciledPostIds.push(item.post.id);
+        reconciled = true;
+      }
     }
   }
   if (reconciledPostIds.length > 0) {
@@ -973,6 +994,7 @@ export async function processSearchAnalysisBatch(
           learningPreferences,
           qualityContext,
           automationContext,
+          goalContext,
         ),
       ),
     );
@@ -2053,13 +2075,9 @@ export async function runSearch(
       };
     }
 
-    // Auto-send stays strict to the goal while manual searches keep every
-    // analyzed post visible for the user to review.
-    const visibleEntries =
-      parameters.plan && parameters.schedule === true
-        ? filterSearchResultsByCriteria(entries, parameters.plan.criteria)
-        : entries;
-    const items = withLeads(visibleEntries);
+    // Every analyzed post stays visible for review; auto-send uses the
+    // persisted LLM semantic goal verdict instead of plan criteria filtering.
+    const items = withLeads(entries);
     const rankByExternalId = new Map<string, number>();
     rankedForAnalysis.forEach((sourceIndex, rank) => {
       const sourcePost = sourcePosts[sourceIndex];

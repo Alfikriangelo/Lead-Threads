@@ -1,6 +1,9 @@
 import "server-only";
 import { AiError } from "@/lib/ai";
-import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
+import {
+  analysisMatchesScheduleGoal,
+  effectiveGoalForSchedule,
+} from "@/lib/ai/goal";
 import { ConnectorError } from "@/lib/connectors/types";
 import {
   AUTO_REPLY_MIN_SCORE,
@@ -13,7 +16,6 @@ import {
   getQuickSearchDateRange,
   isWithinWibDateRange,
 } from "@/lib/search-date-range";
-import { matchesSearchItemCriteria } from "@/lib/search-plan";
 import type { DataStore } from "@/lib/store/types";
 import {
   recordAutomationEventSafe,
@@ -21,7 +23,9 @@ import {
   resolveAutomationAlertSafe,
   safeErrorText,
 } from "./automation-observability";
+import { getReplyPacingConfig } from "@/lib/env";
 import { isReplyDraftStaleForFeedback } from "./reply-quality";
+import { getReplyPacingState } from "./reply-pacing";
 import {
   generateDraftReplyForLead,
   getReplySendReadinessForUser,
@@ -88,15 +92,106 @@ export async function reconcileRecurringReplyErrorAlert(
       limit: 50,
     });
   } catch {
-    return;
+    events = null;
   }
   if (
-    countEventsInRecurringWindow(events, nowMs) >=
-    RECURRING_REPLY_ERROR_THRESHOLD
+    events &&
+    countEventsInRecurringWindow(events, nowMs) <
+      RECURRING_REPLY_ERROR_THRESHOLD
   ) {
+    await resolveAutomationAlertSafe(
+      store,
+      userId,
+      "auto_reply_recurring_error",
+    );
+  }
+  await reconcileGlobalReplyErrorAlert(store, userId, nowMs);
+}
+
+/**
+ * Clears a stale `auto_reply_global_error` alert after its cooldown expires or
+ * after a later automated reply succeeds. Cooldown is the rate-limit backoff
+ * for `rate_limited` failures and the configured global-error cooldown for
+ * other provider/connection failures. Active errors are re-raised on retry.
+ */
+async function reconcileGlobalReplyErrorAlert(
+  store: DataStore,
+  userId: string,
+  nowMs: number,
+): Promise<void> {
+  let alerts;
+  try {
+    alerts = await store.listAutomationAlerts(userId, {
+      includeResolved: false,
+      limit: 50,
+    });
+  } catch {
     return;
   }
-  await resolveAutomationAlertSafe(store, userId, "auto_reply_recurring_error");
+  const alert = alerts.find(
+    (item) => item.alertKey === "auto_reply_global_error",
+  );
+  if (!alert) return;
+
+  let latestErrorMs = Date.parse(alert.lastSeenAt);
+  if (!Number.isFinite(latestErrorMs)) latestErrorMs = Date.parse(alert.createdAt);
+  let latestErrorCode =
+    typeof alert.metadata?.code === "string" ? alert.metadata.code : null;
+  try {
+    const events = await store.listAutomationEvents(userId, {
+      kind: "auto_reply_global_error",
+      limit: 20,
+    });
+    for (const event of events) {
+      const code =
+        typeof event.metadata?.code === "string" ? event.metadata.code : null;
+      if (latestErrorCode === null && code !== null) latestErrorCode = code;
+      const createdMs = Date.parse(event.createdAt);
+      if (!Number.isFinite(createdMs)) continue;
+      if (!Number.isFinite(latestErrorMs) || createdMs > latestErrorMs) {
+        latestErrorMs = createdMs;
+        latestErrorCode = code;
+      }
+      break;
+    }
+  } catch {
+    // Fall back to the alert timestamps/code above.
+  }
+
+  try {
+    const sent = await store.listAutomationSentReplies(userId, {
+      trigger: "all",
+      limit: 1,
+    });
+    const sentMs = sent[0]?.sentAt ? Date.parse(sent[0].sentAt) : Number.NaN;
+    if (Number.isFinite(sentMs) && (!Number.isFinite(latestErrorMs) || sentMs >= latestErrorMs)) {
+      await resolveAutomationAlertSafe(
+        store,
+        userId,
+        "auto_reply_global_error",
+      );
+      return;
+    }
+  } catch {
+    // Cooldown check below still applies.
+  }
+
+  const pacing = getReplyPacingConfig();
+  const cooldownMs =
+    latestErrorCode === "rate_limited"
+      ? pacing.rateLimitBackoffMs
+      : pacing.globalErrorCooldownMs;
+  if (
+    cooldownMs <= 0 ||
+    !Number.isFinite(latestErrorMs) ||
+    nowMs >= latestErrorMs + cooldownMs
+  ) {
+    await resolveAutomationAlertSafe(
+      store,
+      userId,
+      "auto_reply_global_error",
+    );
+  }
 }
 
 async function maybeRaiseRecurringReplyErrorAlert(
@@ -276,19 +371,6 @@ export function isInScheduleFreshnessWindow(
 }
 
 /**
- * Auto-send stays strict: a post must satisfy the goal plan criteria even if a
- * historical scheduled search was stored before strict filtering was enforced.
- */
-export function matchesScheduleGoalStrictly(
-  history: SearchHistoryRecord,
-  item: SearchResultItem,
-): boolean {
-  const plan = history.parameters.plan;
-  if (!plan) return true;
-  return matchesSearchItemCriteria(item, plan.criteria);
-}
-
-/**
  * Publishes one automated reply for a scheduled item after re-checking every
  * eligibility rule. Callers own the per-run reply budget and lead creation.
  */
@@ -321,12 +403,41 @@ export async function sendAutomatedReplyForScheduledItem(input: {
     return { kind: "skipped" };
   }
   if (!item.analysis?.isRelevant) return { kind: "skipped" };
-  if (detectNonBuyerGuard(item.post.content)) return { kind: "skipped" };
-  if (!matchesScheduleGoalStrictly(history, item)) return { kind: "skipped" };
+  if (
+    !analysisMatchesScheduleGoal(
+      item.analysis,
+      effectiveGoalForSchedule(schedule),
+    )
+  ) {
+    return { kind: "skipped" };
+  }
   // Auto-send is reserved for High priority leads (score 75+). Lower-scoring
   // relevant posts still become leads for manual review and follow-up.
   if (item.analysis.score < AUTO_REPLY_MIN_SCORE) return { kind: "skipped" };
   if (now().getTime() >= deadlineAt) return { kind: "incomplete" };
+
+  const pacing = await getReplyPacingState({
+    store,
+    userId,
+    nowMs: now().getTime(),
+  });
+  if (!pacing.allowed) {
+    if (trigger === "hourly") return { kind: "incomplete" };
+    const reason = pacing.reason ?? "Automated replies are cooling down.";
+    await recordAutomationEventSafe(store, userId, {
+      kind: "auto_reply_blocked",
+      level: "warning",
+      message: reason,
+      metadata: {
+        postId: item.post.id,
+        pacing: true,
+        waitUntil: pacing.waitUntilMs
+          ? new Date(pacing.waitUntilMs).toISOString()
+          : null,
+      },
+    });
+    return { kind: "blocked", reason };
+  }
 
   const lead = await store.findLeadByPost(userId, item.post.id);
   if (!lead) return { kind: "skipped" };
@@ -533,6 +644,11 @@ export async function sendAutomatedReplyForScheduledItem(input: {
         "auto_reply_recurring_error",
       );
     }
+    await resolveAutomationAlertSafe(
+      store,
+      userId,
+      "auto_reply_global_error",
+    );
     return { kind: "sent" };
   } catch (error) {
     if (isAlreadyCommentedReplyError(error)) {
@@ -616,7 +732,11 @@ export async function sendAutomatedReplyForScheduledItem(input: {
         severity: "error",
         title: "Automated replies are halted",
         message,
-        metadata: { leadId: lead.id, postId: item.post.id },
+        metadata: {
+          leadId: lead.id,
+          postId: item.post.id,
+          ...(error instanceof ConnectorError ? { code: error.code } : {}),
+        },
       });
       return { kind: "global_error", message };
     }
@@ -672,8 +792,14 @@ export async function handleScheduledAnalysisItem(input: {
     return;
   }
   if (!item.analysis?.isRelevant) return;
-  if (detectNonBuyerGuard(item.post.content)) return;
-  if (!matchesScheduleGoalStrictly(history, item)) return;
+  if (
+    !analysisMatchesScheduleGoal(
+      item.analysis,
+      effectiveGoalForSchedule(schedule),
+    )
+  ) {
+    return;
+  }
 
   // Durable analysis dispatch job: tracks bounded attempts/retries for the
   // save-lead-and-auto-reply stage that follows classification.

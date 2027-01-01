@@ -17,7 +17,6 @@ use crate::lead_service;
 use crate::learning;
 use crate::models::{Post, SearchHistoryRecord, SearchResultItem};
 use crate::reply_quality;
-use crate::search_plan::SearchPlanCriteria;
 
 pub const DEFAULT_ANALYSIS_BATCH_BUDGET_MS: f64 = 45_000.0;
 pub const ANALYSIS_ITEM_LEASE_MS: f64 = 120_000.0;
@@ -157,21 +156,6 @@ pub fn apply_analysis_filters(
             });
         }
         _ => {}
-    }
-    let scheduled = parameters
-        .get("schedule")
-        .map(|value| value == &Value::Bool(true))
-        .unwrap_or(false);
-    if scheduled {
-        if let Some(criteria_value) = parameters
-            .get("plan")
-            .and_then(|plan| plan.get("criteria"))
-        {
-            if let Ok(criteria) = serde_json::from_value::<SearchPlanCriteria>(criteria_value.clone())
-            {
-                results = crate::search_plan::filter_search_results_by_criteria(results, &criteria);
-            }
-        }
     }
     results
 }
@@ -333,30 +317,35 @@ async fn process_claimed_inner(
 ) -> Result<bool, ClaimFailure> {
     let existing = db::get_analysis_by_post(db, user_id, &post.id).await?;
     if let Some(existing) = existing {
-        if let Some(context) = automation {
-            let item = claimed_automation_item(post, existing, attempts);
-            let _ =
-                automation_reply::handle_scheduled_analysis_item(env, db, user_id, &item, context)
-                    .await;
+        let needs_reanalysis = goal_context
+            .map(|ctx| ai::analysis_needs_reanalysis(&existing, &ctx.goal))
+            .unwrap_or(false);
+        if !needs_reanalysis {
+            if let Some(context) = automation {
+                let item = claimed_automation_item(post, existing, attempts);
+                let _ = automation_reply::handle_scheduled_analysis_item(
+                    env, db, user_id, &item, context,
+                )
+                .await;
+            }
+            db::update_search_result_status(
+                db,
+                user_id,
+                history_id,
+                &post.id,
+                "completed",
+                None,
+                None,
+                attempts,
+                None,
+            )
+            .await?;
+            db::mark_post_seen(db, user_id, &post.id).await?;
+            return Ok(false);
         }
-        db::update_search_result_status(
-            db,
-            user_id,
-            history_id,
-            &post.id,
-            "completed",
-            None,
-            None,
-            attempts,
-            None,
-        )
-        .await?;
-        db::mark_post_seen(db, user_id, &post.id).await?;
-        return Ok(false);
     }
 
-    let is_general_goal = goal_context.map(|c| c.is_general_goal).unwrap_or(false);
-    let prefiltered = if is_general_goal {
+    let prefiltered = if goal_context.is_some() {
         None
     } else {
         prefilter_non_relevant(&post.content, post.author_identifier.as_deref())
@@ -595,26 +584,44 @@ pub async fn process_search_analysis_batch(
     let current = db::get_search_history_results(db, user_id, history_id).await?;
     let mut reconciled_post_ids: Vec<String> = Vec::new();
     for item in &current {
-        if item.analysis.is_some() && effective_analysis_status(item) != "completed" {
-            db::update_search_result_status(
-                db,
-                user_id,
-                history_id,
-                &item.post.id,
-                "completed",
-                None,
-                None,
-                item.analysis_attempts,
-                None,
-            )
-            .await?;
-            reconciled_post_ids.push(item.post.id.clone());
+        if let Some(analysis) = item.analysis.as_ref() {
+            if let Some(ctx) = goal_context.as_ref() {
+                if ai::analysis_needs_reanalysis(analysis, &ctx.goal) {
+                    db::update_search_result_status(
+                        db,
+                        user_id,
+                        history_id,
+                        &item.post.id,
+                        "pending",
+                        None,
+                        None,
+                        item.analysis_attempts,
+                        None,
+                    )
+                    .await?;
+                    continue;
+                }
+            }
+            if effective_analysis_status(item) != "completed" {
+                db::update_search_result_status(
+                    db,
+                    user_id,
+                    history_id,
+                    &item.post.id,
+                    "completed",
+                    None,
+                    None,
+                    item.analysis_attempts,
+                    None,
+                )
+                .await?;
+                reconciled_post_ids.push(item.post.id.clone());
+            }
         }
     }
     for post_id in &reconciled_post_ids {
         db::mark_post_seen(db, user_id, post_id).await?;
     }
-
     let mut processed = 0i64;
     let mut deferred = false;
     let requested_concurrency = if automation_context.is_some() {

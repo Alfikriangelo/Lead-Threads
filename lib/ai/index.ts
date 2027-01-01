@@ -12,6 +12,7 @@ import { calibrateAnalysisWithLearning } from "@/lib/learning";
 import { recordMetric } from "@/lib/observability";
 import { THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 import { AiError } from "./errors";
+import { normalizeGoalText, type GoalAnalysisContext } from "./goal";
 import {
   analyzeWithGroq,
   generateLocalOutreachMessageWithGroq,
@@ -172,6 +173,9 @@ function finalizeAnalysis(
   content: string,
   learningPreferences: LearnedPreferences | null,
 ): AiAnalysis {
+  // Semantic goal verdicts come straight from the LLM; deterministic guards
+  // must never override or gate an explicit goal_match.
+  if (analysis.goalMatch !== null) return analysis;
   const guarded = applyContentAwareGuards(
     calibrateAnalysisWithLearning(analysis, content, learningPreferences),
     content,
@@ -209,11 +213,32 @@ export async function analyzePost(
     learningPreferences?: LearnedPreferences | null;
     /** Optional real-world reply outcome guidance appended after the post. */
     qualityContext?: string | null;
+    /** Saved search goal (or keyword-derived goal) for semantic goal matching. */
+    goalContext?: GoalAnalysisContext | null;
   } = {},
 ): Promise<AnalyzePostResult> {
   const provider = getAiProviderInfo();
   const learningPreferences = options.learningPreferences ?? null;
-  if (provider.kind === "heuristic" || options.forceHeuristic) {
+  const goalContext = options.goalContext ?? null;
+  if (options.forceHeuristic) {
+    return {
+      analysis: finalizeAnalysis(
+        analyzeHeuristic(input),
+        input.content,
+        learningPreferences,
+      ),
+      modelProvider: "demo-heuristic",
+      modelName: "heuristic",
+      promptVersion: AI_PROMPT_VERSION,
+    };
+  }
+  if (provider.kind === "heuristic") {
+    if (goalContext) {
+      throw new AiError(
+        "not_configured",
+        "The AI service is not configured.",
+      );
+    }
     return {
       analysis: finalizeAnalysis(
         analyzeHeuristic(input),
@@ -234,6 +259,7 @@ export async function analyzePost(
         ...input,
         learningPreferences,
         qualityContext: options.qualityContext,
+        goalContext,
       },
       config.apiKeys,
       config.model,
@@ -246,9 +272,23 @@ export async function analyzePost(
         },
       },
     );
+    const normalized = normalizeAiAnalysis(raw);
+    if (goalContext) {
+      if (typeof normalized.goalMatch !== "boolean") {
+        throw new AiError(
+          "invalid_response",
+          "The AI did not return a goal match verdict. Please try again.",
+        );
+      }
+      normalized.goalText = normalizeGoalText(goalContext.goal) || null;
+    } else {
+      normalized.goalMatch = null;
+      normalized.goalMatchReason = null;
+      normalized.goalText = null;
+    }
     return {
       analysis: finalizeAnalysis(
-        normalizeAiAnalysis(raw),
+        normalized,
         input.content,
         learningPreferences,
       ),
@@ -264,7 +304,7 @@ export async function analyzePost(
     if (error instanceof AiError && error.deadlineExhausted) throw error;
     const fallbackEnabled =
       options.fallbackHeuristicOnRateLimit ?? isAiHeuristicFallbackEnabled();
-    if (fallbackEnabled && error instanceof AiError) {
+    if (!goalContext && fallbackEnabled && error instanceof AiError) {
       recordMetric("ai_heuristic_fallbacks_total");
       recordMetric(`ai_heuristic_fallback_${error.code}_total`);
       return {

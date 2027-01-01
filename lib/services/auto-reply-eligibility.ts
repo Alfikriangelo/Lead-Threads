@@ -1,6 +1,9 @@
 import "server-only";
 import { ApiError } from "@/lib/api";
-import { detectNonBuyerGuard } from "@/lib/ai/heuristic";
+import {
+  analysisMatchesScheduleGoal,
+  effectiveGoalForSchedule,
+} from "@/lib/ai/goal";
 import {
   AUTO_REPLY_MIN_SCORE,
   type AutomationReplyClaim,
@@ -18,7 +21,6 @@ import {
   isInScheduleFreshnessWindow,
   isSendableLeadStatus,
   loadScheduledAutomationSendState,
-  matchesScheduleGoalStrictly,
   sendAutomatedReplyForScheduledItem,
   type AutomatedReplyOutcome,
 } from "./automation-reply";
@@ -100,14 +102,11 @@ async function evaluateLeadAutoReplyEligibility(
       for (const link of links) {
         const history = scopedById.get(link.historyId);
         if (!history) continue;
-        const candidate: SearchResultItem = {
-          post: lead.post,
-          analysis: lead.analysis,
-          leadId: lead.id,
-        };
         if (
-          matchesScheduleGoalStrictly(history, candidate) &&
-          !detectNonBuyerGuard(lead.post.content)
+          analysisMatchesScheduleGoal(
+            lead.analysis,
+            effectiveGoalForSchedule(schedule),
+          )
         ) {
           matchingHistory = history;
           goalMatched = true;
@@ -197,7 +196,7 @@ async function evaluateLeadAutoReplyEligibility(
       label: "Post matches the saved goal",
       passed: goalMatched,
       detail: goalMatched
-        ? "The post satisfies the saved schedule goal's search plan."
+        ? "The AI verified that the post satisfies the saved schedule goal."
         : "This post does not match the saved schedule goal, so auto-send will not reply to it.",
     },
     {

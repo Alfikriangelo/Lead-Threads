@@ -36,6 +36,9 @@ pub async fn save_post_analysis(
             model_provider: &output.model_provider,
             model_name: Some(output.model_name.as_str()),
             prompt_version: Some(output.prompt_version.as_str()),
+            goal_match: a.goal_match,
+            goal_match_reason: a.goal_match_reason.as_deref(),
+            goal_text: a.goal_text.as_deref(),
         },
     )
     .await

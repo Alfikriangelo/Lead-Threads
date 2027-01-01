@@ -333,6 +333,44 @@ export function getAiRetryBaseDelayMs(): number {
   );
 }
 
+export const DEFAULT_AUTO_REPLY_MIN_INTERVAL_MS = 60_000;
+export const DEFAULT_AUTO_REPLY_RATE_LIMIT_BACKOFF_MS = 5 * 60_000;
+export const DEFAULT_AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS = 15 * 60_000;
+const MAX_REPLY_PACING_MS = 24 * 60 * 60_000;
+
+export type ReplyPacingConfig = {
+  /** Minimum delay between two automated Threads replies. 0 disables spacing. */
+  minIntervalMs: number;
+  /** Cooldown after a Threads `rate_limited` send failure. */
+  rateLimitBackoffMs: number;
+  /** Auto-resolve window for other global reply alerts. */
+  globalErrorCooldownMs: number;
+};
+
+/** Server-side persisted pacing/backoff between automated Threads replies. */
+export function getReplyPacingConfig(): ReplyPacingConfig {
+  return {
+    minIntervalMs: readPositiveInt(
+      "AUTO_REPLY_MIN_INTERVAL_MS",
+      DEFAULT_AUTO_REPLY_MIN_INTERVAL_MS,
+      0,
+      MAX_REPLY_PACING_MS,
+    ),
+    rateLimitBackoffMs: readPositiveInt(
+      "AUTO_REPLY_RATE_LIMIT_BACKOFF_MS",
+      DEFAULT_AUTO_REPLY_RATE_LIMIT_BACKOFF_MS,
+      0,
+      MAX_REPLY_PACING_MS,
+    ),
+    globalErrorCooldownMs: readPositiveInt(
+      "AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS",
+      DEFAULT_AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS,
+      0,
+      MAX_REPLY_PACING_MS,
+    ),
+  };
+}
+
 /**
  * When the AI provider fails (rate limit, provider error, timeout, or an
  * invalid response), fall back to the deterministic local heuristic and label

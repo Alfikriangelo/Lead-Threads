@@ -16,6 +16,30 @@ where
     })
 }
 
+pub fn de_opt_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(match value {
+        Value::Bool(v) => Some(v),
+        Value::Number(n) => Some(n.as_i64().unwrap_or(0) != 0 || n.as_f64().unwrap_or(0.0) != 0.0),
+        Value::String(s) => {
+            let lowered = s.trim().to_lowercase();
+            if lowered.is_empty() {
+                None
+            } else if ["true", "1", "t", "yes"].contains(&lowered.as_str()) {
+                Some(true)
+            } else if ["false", "0", "f", "no"].contains(&lowered.as_str()) {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    })
+}
+
 /// JSON columns are stored as TEXT in the engine schema. Parse them into real
 /// JSON values so API responses keep the same shape as the Supabase/Postgres API.
 pub fn de_json_value<'de, D>(deserializer: D) -> Result<Value, D::Error>
@@ -126,6 +150,12 @@ pub struct LeadAnalysis {
     pub model_provider: String,
     pub model_name: Option<String>,
     pub prompt_version: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_bool")]
+    pub goal_match: Option<bool>,
+    #[serde(default)]
+    pub goal_match_reason: Option<String>,
+    #[serde(default)]
+    pub goal_text: Option<String>,
     pub post_intent: Option<String>,
     #[serde(deserialize_with = "de_json_array")]
     pub topics: Value,

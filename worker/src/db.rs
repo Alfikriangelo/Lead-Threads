@@ -26,7 +26,8 @@ const ANALYSIS_COLUMNS: &str = "id, post_id AS postId, user_id AS userId, \
     requirements, intent_score AS intentScore, relevance_score AS relevanceScore, \
     specificity_score AS specificityScore, opportunity_score AS opportunityScore, score, priority, \
     explanation, suggested_reply AS suggestedReply, model_provider AS modelProvider, \
-    model_name AS modelName, prompt_version AS promptVersion, post_intent AS postIntent, topics, \
+    model_name AS modelName, prompt_version AS promptVersion, goal_match AS goalMatch, \
+    goal_match_reason AS goalMatchReason, goal_text AS goalText, post_intent AS postIntent, topics, \
     feedback, feedback_updated_at AS feedbackUpdatedAt, created_at AS createdAt";
 const REPLY_COLUMNS: &str = "id, lead_id AS leadId, user_id AS userId, \
     generated_content AS generatedContent, model_provider AS modelProvider, sent_at AS sentAt, \
@@ -46,6 +47,13 @@ fn js_opt(value: Option<&str>) -> JsValue {
 
 fn js_int(value: i64) -> JsValue {
     JsValue::from_f64(value as f64)
+}
+
+fn js_opt_bool(value: Option<bool>) -> JsValue {
+    match value {
+        Some(value) => js_int(if value { 1 } else { 0 }),
+        None => JsValue::null(),
+    }
 }
 
 pub async fn query_all<T: DeserializeOwned>(
@@ -1948,6 +1956,9 @@ pub struct AnalysisUpsert<'a> {
     pub model_provider: &'a str,
     pub model_name: Option<&'a str>,
     pub prompt_version: Option<&'a str>,
+    pub goal_match: Option<bool>,
+    pub goal_match_reason: Option<&'a str>,
+    pub goal_text: Option<&'a str>,
 }
 
 /// Persists a fresh AI analysis for a post, replacing any previous analysis
@@ -1982,6 +1993,9 @@ pub async fn upsert_analysis(
         js_str(&requirements),
         js_opt(input.model_name),
         js_opt(input.prompt_version),
+        js_opt_bool(input.goal_match),
+        js_opt(input.goal_match_reason),
+        js_opt(input.goal_text),
         js_opt(input.post_intent),
         js_str(&topics),
     ];
@@ -1989,8 +2003,8 @@ pub async fn upsert_analysis(
         (id, post_id, user_id, is_relevant, classification, intent, intent_score, relevance_score, \
          specificity_score, opportunity_score, score, priority, explanation, suggested_reply, \
          model_provider, created_at, business_context, requirements, model_name, prompt_version, \
-         post_intent, topics) \
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         goal_match, goal_match_reason, goal_text, post_intent, topics) \
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
         ON CONFLICT(post_id) DO UPDATE SET \
          user_id = excluded.user_id, is_relevant = excluded.is_relevant, \
          classification = excluded.classification, intent = excluded.intent, \
@@ -2000,7 +2014,8 @@ pub async fn upsert_analysis(
          suggested_reply = excluded.suggested_reply, model_provider = excluded.model_provider, \
          business_context = excluded.business_context, requirements = excluded.requirements, \
          model_name = excluded.model_name, prompt_version = excluded.prompt_version, \
-         post_intent = excluded.post_intent, topics = excluded.topics, \
+         goal_match = excluded.goal_match, goal_match_reason = excluded.goal_match_reason, \
+         goal_text = excluded.goal_text, post_intent = excluded.post_intent, topics = excluded.topics, \
          feedback = NULL, feedback_updated_at = NULL";
     execute(db, sql, &values).await?;
     get_analysis_by_post(db, user_id, &input.post.id)

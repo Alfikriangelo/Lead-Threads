@@ -14,7 +14,7 @@ import {
 /** Scores must be finite numbers within 0-100; out-of-range values fail validation. */
 const rawScore = z.coerce.number().finite().min(0).max(100);
 
-export const AI_PROMPT_VERSION = "v3.0";
+export const AI_PROMPT_VERSION = "v3.1";
 
 export const rawAiAnalysisSchema = z
   .object({
@@ -39,6 +39,8 @@ export const rawAiAnalysisSchema = z
     opportunity_score: rawScore,
     explanation: z.string().trim().min(3).max(800),
     suggested_reply: z.string().max(1200).nullable().optional(),
+    goal_match: z.boolean().nullable().optional(),
+    goal_match_reason: z.string().trim().max(240).nullable().optional(),
   })
   .strict();
 
@@ -60,6 +62,11 @@ export type AiAnalysis = {
   priority: Priority;
   explanation: string;
   suggestedReply: string | null;
+  /** LLM semantic verdict tied to the canonical saved goal. */
+  goalMatch: boolean | null;
+  goalMatchReason: string | null;
+  /** Canonical goal text the verdict was made against. */
+  goalText: string | null;
 };
 
 export function clampScore(value: number): number {
@@ -157,5 +164,10 @@ export function normalizeAiAnalysis(raw: RawAiAnalysis): AiAnalysis {
       isRelevant && suggested
         ? ensurePortfolioLink(suggested, THREADS_REPLY_MAX_CHARS)
         : null,
+    goalMatch: typeof raw.goal_match === "boolean" ? raw.goal_match : null,
+    goalMatchReason: raw.goal_match_reason
+      ? cleanText(raw.goal_match_reason, 200)
+      : null,
+    goalText: null,
   };
 }

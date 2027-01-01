@@ -10,7 +10,7 @@ use worker::{EngineDatabase, Env};
 use crate::api::{date_iso_from_ms, now_ms, ApiError, ApiResult};
 use crate::automation_reply::{
     history_matches_schedule_scope, is_in_schedule_freshness_window, is_sendable_lead_status,
-    load_scheduled_automation_send_state, matches_schedule_goal_strictly,
+    analysis_matches_schedule_goal, load_scheduled_automation_send_state,
     send_automated_reply_for_scheduled_item, AutomatedReplyOutcome, AUTO_REPLY_MIN_SCORE,
 };
 use crate::db;
@@ -127,10 +127,7 @@ async fn evaluate_lead_auto_reply_eligibility(
                 let Some(history) = scoped_by_id.get(&link.history_id) else {
                     continue;
                 };
-                let candidate = candidate_item(&lead);
-                if matches_schedule_goal_strictly(history, &candidate)
-                    && crate::heuristic::detect_non_buyer_guard(&lead.post.content).is_none()
-                {
+                if analysis_matches_schedule_goal(&lead.analysis, schedule) {
                     matching_history = Some(history.clone());
                     goal_matched = true;
                     break;
@@ -228,7 +225,7 @@ async fn evaluate_lead_auto_reply_eligibility(
             "Post matches the saved goal",
             goal_matched,
             if goal_matched {
-                "The post satisfies the saved schedule goal's search plan."
+                "The AI verified that the post satisfies the saved schedule goal."
             } else {
                 "This post does not match the saved schedule goal, so auto-send will not reply to it."
             },

@@ -1,12 +1,15 @@
 import "server-only";
 import type { SearchSchedule, SearchScheduleRunTrigger } from "@/lib/domain";
+import {
+  analysisMatchesScheduleGoal,
+  effectiveGoalForSchedule,
+} from "@/lib/ai/goal";
 import type { DataStore, RecoverOrphanedAutomationJobsResult } from "@/lib/store/types";
 import {
   createAutomationSendState,
   handleScheduledAnalysisItem,
   isInScheduleFreshnessWindow,
   loadScheduledAutomationSendState,
-  matchesScheduleGoalStrictly,
   type AutomationSendState,
 } from "./automation-reply";
 import {
@@ -155,7 +158,10 @@ export async function recoverOrphanedAutomationJobsForUser(input: {
         !item.analysis ||
         !item.analysis.isRelevant ||
         !isInScheduleFreshnessWindow(item.post.publishedAt, now()) ||
-        !matchesScheduleGoalStrictly(history, item)
+        !analysisMatchesScheduleGoal(
+          item.analysis,
+          effectiveGoalForSchedule(schedule),
+        )
       ) {
         await completeOrFailSafely(store, userId, job.id);
         continue;

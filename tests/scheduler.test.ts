@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, afterEach, before, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import {
   AuthorizedDataConnector,
   emptyConnectorStatus,
@@ -44,12 +44,13 @@ const originalFetch = globalThis.fetch;
 before(async () => {
   process.env.APP_MODE = "demo";
   process.env.DEMO_DATA_FILE = dbFile;
-  process.env.GROQ_API_KEY = " ";
+  process.env.GROQ_API_KEY = "test-key";
   process.env.AI_ANALYSIS_CAP_PER_SEARCH = "25";
   process.env.AI_REQUESTS_PER_MIN = "120";
   process.env.AI_TOKEN_BUDGET_PER_MIN = "200000";
   process.env.AI_MIN_REQUEST_INTERVAL_MS = "0";
   process.env.AI_RETRY_BASE_DELAY_MS = "0";
+  process.env.AUTO_REPLY_MIN_INTERVAL_MS = "0";
   process.env.GROQ_FALLBACK_MODELS = "";
   await fs.rm(tempDir, { recursive: true, force: true });
 });
@@ -58,6 +59,10 @@ after(async () => {
   globalThis.fetch = originalFetch;
   for (const key of ENV_KEYS) delete process.env[key];
   await fs.rm(tempDir, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  globalThis.fetch = withGroqMock(originalFetch);
 });
 
 afterEach(() => {
@@ -79,8 +84,93 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+
+function groqChatMock(init?: RequestInit): Response {
+  const body = JSON.parse(String(init?.body ?? "{}")) as {
+    messages?: Array<{ content?: string }>;
+  };
+  const system = String(body.messages?.[0]?.content ?? "");
+  const user = String(body.messages?.[1]?.content ?? "");
+  if (/search plan/i.test(system)) {
+    return jsonResponse({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              summary: "Find business owners who need a website.",
+              queries: [
+                "butuh website",
+                "need a website",
+                "cari jasa website",
+                "website untuk bisnis",
+              ],
+              criteria: {
+                intents: ["needs_service"],
+                include_keywords: ["website"],
+                exclude_keywords: [],
+                relevant_only: true,
+              },
+            }),
+          },
+        },
+      ],
+    });
+  }
+  if (/one Threads reply draft/i.test(system)) {
+    return jsonResponse({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              reply:
+                "Halo kak! Kebetulan saya bisa bantu buatkan website untuk toko kue kakak.\nSaya bisa buatkan free demo dulu sesuai kebutuhan bisnis kakak. Kalau tertarik, boleh DM ya kak 😊\nPortfolio: https://alfikriportfolio.vercel.app/",
+            }),
+          },
+        },
+      ],
+    });
+  }
+  const post =
+    /\[POST_CONTENT_START\]([\s\S]*?)\[POST_CONTENT_END\]/.exec(user)?.[1] ??
+    "";
+  const detailed = /budget|deadline/i.test(post);
+  const isJob = /lowongan|kirim cv/i.test(post);
+  const analysis = {
+    is_relevant: !isJob,
+    category: isJob ? "Not Relevant" : "Website Development Needed",
+    post_intent: isJob ? "hiring" : "needs_service",
+    topics: ["website"],
+    intent: isJob ? "Hiring a web developer" : "Needs a business website",
+    business_context: "A local bakery",
+    requirements: ["Menu page"],
+    intent_score: detailed ? 85 : 65,
+    relevance_score: detailed ? 85 : 65,
+    specificity_score: detailed ? 80 : 60,
+    opportunity_score: detailed ? 80 : 60,
+    explanation: "The post asks for website help.",
+    suggested_reply: "Halo, siap bantu buat website-nya.",
+    goal_match: !isJob,
+    goal_match_reason: isJob
+      ? "The author is hiring, not buying a website."
+      : "The author is a business owner who needs a website.",
+  };
+  return jsonResponse({
+    choices: [{ message: { content: JSON.stringify(analysis) } }],
+  });
+}
+
+function withGroqMock(handler: typeof fetch): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("https://api.groq.com/")) {
+      return groqChatMock(init);
+    }
+    return handler(input, init);
+  }) as typeof fetch;
+}
+
 function connectorPosts(count: number): ConnectorPost[] {
-  const base = Date.parse("2026-12-25T09:00:00.000Z");
+  const base = Date.parse("2099-12-25T09:00:00.000Z");
   return Array.from({ length: count }, (_, index) => ({
     externalPostId: String(1000 + index),
     authorIdentifier: `buyer_${index}`,
@@ -88,7 +178,7 @@ function connectorPosts(count: number): ConnectorPost[] {
       "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan. Rekomendasi ada?",
     permalink: null,
     publishedAt: new Date(base - index * 60_000).toISOString(),
-    retrievedAt: "2026-12-25T09:30:00.000Z",
+    retrievedAt: "2099-12-25T09:30:00.000Z",
   }));
 }
 
@@ -147,7 +237,7 @@ async function seedConnection(store: DemoStore, userId: string): Promise<void> {
     providerUserId: "threads-user-1",
     username: "owner_threads",
     accessTokenEncrypted: encryptSecret("access-token-123", ENCRYPTION_KEY),
-    tokenExpiresAt: "2030-01-01T00:00:00.000Z",
+    tokenExpiresAt: "2101-01-01T00:00:00.000Z",
   });
 }
 
@@ -170,8 +260,8 @@ function scheduleFor(
     lastRunError: null,
     lastFetchedCount: 0,
     lastRepliedCount: 0,
-    createdAt: "2026-12-25T00:00:00.000Z",
-    updatedAt: "2026-12-25T00:00:00.000Z",
+    createdAt: "2099-12-25T00:00:00.000Z",
+    updatedAt: "2099-12-25T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -186,7 +276,7 @@ describe("hourly search scheduler", () => {
     const connector = new PoolConnector(connectorPosts(3), "threads");
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input, init) => {
+    globalThis.fetch = withGroqMock((async (input, init) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.endsWith("/threads")) {
@@ -196,9 +286,9 @@ describe("hourly search scheduler", () => {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
-    let currentTime = "2026-12-25T10:00:00.000Z";
+    let currentTime = "2099-12-25T10:00:00.000Z";
     const first = await runScheduledSearches({
       store,
       connector,
@@ -221,10 +311,10 @@ describe("hourly search scheduler", () => {
     assert.ok(firstHistory);
     assert.equal(firstHistory.parameters.schedule, true);
     assert.equal(firstHistory.parameters.keywords?.join(","), "website");
-    assert.equal(firstHistory.parameters.dateFrom, "2026-12-19");
-    assert.equal(firstHistory.parameters.dateTo, "2026-12-25");
-    assert.equal(connector.requestedInputs[0].dateFrom, "2026-12-19");
-    assert.equal(connector.requestedInputs[0].dateTo, "2026-12-25");
+    assert.equal(firstHistory.parameters.dateFrom, "2099-12-19");
+    assert.equal(firstHistory.parameters.dateTo, "2099-12-25");
+    assert.equal(connector.requestedInputs[0].dateFrom, "2099-12-19");
+    assert.equal(connector.requestedInputs[0].dateTo, "2099-12-25");
 
     const leads = await store.listLeads(userId);
     assert.equal(leads.length, 3);
@@ -297,7 +387,7 @@ describe("hourly search scheduler", () => {
 
     // Next hour: the same posts are skipped as already seen, and the third
     // eligible lead is sent without double-sending the first two.
-    currentTime = "2026-12-25T11:00:00.000Z";
+    currentTime = "2099-12-25T11:00:00.000Z";
     const second = await runScheduledSearches({
       store,
       connector,
@@ -324,7 +414,7 @@ describe("hourly search scheduler", () => {
     assert.equal(allInsights[0].sentAt, currentTime);
 
     // Third hour: nothing left to send, so no Meta API calls happen.
-    currentTime = "2026-12-25T12:00:00.000Z";
+    currentTime = "2099-12-25T12:00:00.000Z";
     const third = await runScheduledSearches({
       store,
       connector,
@@ -364,14 +454,14 @@ describe("hourly search scheduler", () => {
           externalPostId: "fresh-post",
           content:
             "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan. Rekomendasi ada?",
-          publishedAt: "2026-12-24T02:00:00.000Z",
+          publishedAt: "2099-12-24T02:00:00.000Z",
         },
         {
           ...base,
           externalPostId: "stale-post",
           content:
             "Need a landing page. If anyone interested message me. thanks -low budget",
-          publishedAt: "2025-01-10T12:00:00.000Z",
+          publishedAt: "2098-01-10T12:00:00.000Z",
         },
       ],
       "threads",
@@ -381,17 +471,17 @@ describe("hourly search scheduler", () => {
       store,
       connector,
       schedules: [schedule],
-      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      now: () => new Date("2099-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });
 
     assert.equal(summary.totalFetched, 1);
-    assert.equal(connector.requestedInputs[0].dateFrom, "2026-12-19");
-    assert.equal(connector.requestedInputs[0].dateTo, "2026-12-25");
+    assert.equal(connector.requestedInputs[0].dateFrom, "2099-12-19");
+    assert.equal(connector.requestedInputs[0].dateTo, "2099-12-25");
     const histories = await store.listSearchHistory(userId, 10, 0);
     assert.equal(histories.length, 1);
-    assert.equal(histories[0].parameters.dateFrom, "2026-12-19");
-    assert.equal(histories[0].parameters.dateTo, "2026-12-25");
+    assert.equal(histories[0].parameters.dateFrom, "2099-12-19");
+    assert.equal(histories[0].parameters.dateTo, "2099-12-25");
     const results = await store.getSearchHistoryResults(
       userId,
       histories[0].id,
@@ -419,16 +509,16 @@ describe("hourly search scheduler", () => {
     );
     const connector = new PoolConnector(connectorPosts(1), "threads");
     let fetchCalls = 0;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = withGroqMock((async () => {
       fetchCalls += 1;
       return jsonResponse({ id: `unexpected-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const first = await runScheduledSearches({
       store,
       connector,
       schedules: [freshSchedule],
-      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      now: () => new Date("2099-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });
     assert.equal(first.totalFetched, 1);
@@ -454,7 +544,7 @@ describe("hourly search scheduler", () => {
       store,
       connector,
       schedules: [await store.getSearchSchedule(userId) as SearchSchedule],
-      now: () => new Date("2027-01-15T10:00:00.000Z"),
+      now: () => new Date("2100-01-15T10:00:00.000Z"),
       budgetMs: 30_000,
     });
     assert.equal(staleRun.totalFetched, 0);
@@ -488,19 +578,19 @@ describe("hourly search scheduler", () => {
     const connector = new PoolConnector(posts, "threads");
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.endsWith("/threads_publish")) {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const summary = await runScheduledSearches({
       store,
       connector,
-      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      now: () => new Date("2099-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });
 
@@ -566,15 +656,15 @@ describe("hourly search scheduler", () => {
       "ckelepel_threads",
     );
     let fetchCalls = 0;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = withGroqMock((async () => {
       fetchCalls += 1;
       return jsonResponse({ id: "unexpected" });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const summary = await runScheduledSearches({
       store,
       connector,
-      now: () => new Date("2026-12-25T10:00:00.000Z"),
+      now: () => new Date("2099-12-25T10:00:00.000Z"),
       budgetMs: 30_000,
     });
 
@@ -627,14 +717,14 @@ describe("hourly search scheduler", () => {
     const availablePosts: ConnectorPost[] = [oldPost];
     const connector = new PoolConnector(availablePosts, "threads");
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.endsWith("/threads_publish")) {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const runThisSchedule = async (time: string) => {
       const schedule = await store.getSearchSchedule(userId);
@@ -648,7 +738,7 @@ describe("hourly search scheduler", () => {
       });
     };
 
-    const seedRun = await runThisSchedule("2026-12-25T10:00:00.000Z");
+    const seedRun = await runThisSchedule("2099-12-25T10:00:00.000Z");
     assert.equal(seedRun.schedulesSucceeded, 1);
     assert.equal(seedRun.totalFetched, 1);
     assert.equal(seedRun.totalReplied, 0);
@@ -669,7 +759,7 @@ describe("hourly search scheduler", () => {
       }),
     );
     availablePosts.splice(0, availablePosts.length, newPost);
-    const newRun = await runThisSchedule("2026-12-25T11:00:00.000Z");
+    const newRun = await runThisSchedule("2099-12-25T11:00:00.000Z");
     assert.equal(newRun.totalFetched, 1);
     assert.equal(newRun.totalReplied, 1);
     assert.equal(fetchCalls, 3);
@@ -703,7 +793,7 @@ describe("hourly search scheduler", () => {
 
     // The following hour keeps searching with the same goal sentence and does
     // not resend the reply that was already published.
-    const repeatRun = await runThisSchedule("2026-12-25T12:00:00.000Z");
+    const repeatRun = await runThisSchedule("2099-12-25T12:00:00.000Z");
     assert.equal(repeatRun.totalFetched, 0);
     assert.equal(repeatRun.totalReplied, 0);
     assert.equal(fetchCalls, 3);
@@ -737,8 +827,8 @@ describe("hourly search scheduler", () => {
       content:
         "Butuh jasa pembuatan website untuk toko kue saya. Budget 5 juta, deadline minggu depan.",
       permalink: null,
-      publishedAt: "2026-12-25T09:00:00.000Z",
-      retrievedAt: "2026-12-25T09:30:00.000Z",
+      publishedAt: "2099-12-25T09:00:00.000Z",
+      retrievedAt: "2099-12-25T09:30:00.000Z",
     });
     const history = await store.createSearchHistory({
       userId,
@@ -766,7 +856,7 @@ describe("hourly search scheduler", () => {
       {
         analysisStatus: "running",
         analysisAttempts: 1,
-        leaseExpiresAt: "2026-12-25T14:00:00.000Z",
+        leaseExpiresAt: "2099-12-25T14:00:00.000Z",
       },
     );
 
@@ -774,7 +864,7 @@ describe("hourly search scheduler", () => {
     const result = await runSearchSchedule(schedule, {
       store,
       connector,
-      now: () => new Date("2026-12-25T13:59:00.000Z"),
+      now: () => new Date("2099-12-25T13:59:00.000Z"),
       budgetMs: 10_000,
     });
 
@@ -793,7 +883,7 @@ describe("hourly search scheduler", () => {
     assert.ok(runs[0].finishedAt);
     const updatedSchedule = await store.getSearchSchedule(userId);
     assert.equal(updatedSchedule?.lastRunStatus, "partial");
-    assert.equal(updatedSchedule?.lastRunAt, "2026-12-25T13:59:00.000Z");
+    assert.equal(updatedSchedule?.lastRunAt, "2099-12-25T13:59:00.000Z");
 
     // Analysis-only deferrals are info-level, concise, and include real
     // completed/total progress plus a backlog ETA instead of the long notes.
@@ -833,7 +923,7 @@ describe("hourly search scheduler", () => {
     const result = await runSearchSchedule(schedule, {
       store,
       connector,
-      now: () => new Date("2026-12-25T13:15:00.000Z"),
+      now: () => new Date("2099-12-25T13:15:00.000Z"),
       budgetMs: 30_000,
       trigger: "manual",
     });
@@ -846,8 +936,8 @@ describe("hourly search scheduler", () => {
     assert.equal(runs[0].status, "success");
     assert.equal(runs[0].goal, "Find website buyers");
     assert.equal(runs[0].autoReply, false);
-    assert.equal(runs[0].startedAt, "2026-12-25T13:15:00.000Z");
-    assert.equal(runs[0].finishedAt, "2026-12-25T13:15:00.000Z");
+    assert.equal(runs[0].startedAt, "2099-12-25T13:15:00.000Z");
+    assert.equal(runs[0].finishedAt, "2099-12-25T13:15:00.000Z");
     assert.equal(runs[0].fetchedCount, 2);
     assert.equal(runs[0].leadsSavedCount, 2);
     assert.ok(runs[0].searchHistoryId);
@@ -884,14 +974,14 @@ describe("hourly search scheduler", () => {
     );
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.endsWith("/threads_publish")) {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const outcome = await runSearch(
       userId,
@@ -961,7 +1051,7 @@ describe("hourly search scheduler", () => {
     );
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.includes("/conversation?")) return jsonResponse({ data: [] });
@@ -969,7 +1059,7 @@ describe("hourly search scheduler", () => {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const outcome = await runSearch(
       userId,
@@ -1071,7 +1161,7 @@ describe("hourly search scheduler", () => {
     );
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.includes("/conversation?")) return jsonResponse({ data: [] });
@@ -1079,7 +1169,7 @@ describe("hourly search scheduler", () => {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const outcome = await runSearch(
       userId,
@@ -1180,7 +1270,7 @@ describe("hourly search scheduler", () => {
     );
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.includes("/conversation?")) return jsonResponse({ data: [] });
@@ -1188,7 +1278,7 @@ describe("hourly search scheduler", () => {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const outcome = await runSearch(
       userId,
@@ -1284,13 +1374,13 @@ describe("hourly search scheduler", () => {
     );
 
     const calls: string[] = [];
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       const url = String(input);
       calls.push(url);
       return jsonResponse({
         data: [{ id: "own-comment-1", is_reply_owned_by_me: true }],
       });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const outcome = await runSearch(
       userId,
@@ -1345,14 +1435,14 @@ describe("hourly search scheduler", () => {
     const connector = new PoolConnector(connectorPosts(1), "threads");
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.endsWith("/threads_publish")) {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const schedule = await store.getSearchSchedule(userId);
     assert.ok(schedule);
@@ -1360,7 +1450,7 @@ describe("hourly search scheduler", () => {
       store,
       connector,
       trigger: "manual",
-      now: () => new Date("2026-12-25T13:15:00.000Z"),
+      now: () => new Date("2099-12-25T13:15:00.000Z"),
       budgetMs: 30_000,
     });
 
@@ -1379,7 +1469,7 @@ describe("hourly search scheduler", () => {
     });
     assert.equal(insights.length, 1);
     assert.equal(insights[0].sendSource, "manual_automation");
-    assert.equal(insights[0].sentAt, "2026-12-25T13:15:00.000Z");
+    assert.equal(insights[0].sentAt, "2099-12-25T13:15:00.000Z");
   });
 
   it("minute worker retries and sends a qualifying lead whose immediate send ran out of budget", async () => {
@@ -1414,7 +1504,7 @@ describe("hourly search scheduler", () => {
     );
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.includes("/conversation?")) return jsonResponse({ data: [] });
@@ -1422,7 +1512,7 @@ describe("hourly search scheduler", () => {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const outcome = await runSearch(
       userId,
@@ -1519,7 +1609,7 @@ describe("hourly search scheduler", () => {
     );
 
     let fetchCalls = 0;
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = withGroqMock((async (input) => {
       fetchCalls += 1;
       const url = String(input);
       if (url.includes("/conversation?")) return jsonResponse({ data: [] });
@@ -1527,7 +1617,7 @@ describe("hourly search scheduler", () => {
         return jsonResponse({ id: `remote-reply-${fetchCalls}` });
       }
       return jsonResponse({ id: `creation-${fetchCalls}` });
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     const outcome = await runSearch(
       userId,
@@ -1620,6 +1710,9 @@ describe("hourly search scheduler", () => {
       modelProvider: "groq:test-model",
       modelName: "test-model",
       promptVersion: "v9-test",
+      goalMatch: true,
+      goalMatchReason: "The author needs a business website.",
+      goalText: "website",
     });
     const history = await store.createSearchHistory({
       userId,

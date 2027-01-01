@@ -14,9 +14,9 @@ use crate::api::{date_iso_from_ms, now_ms, ApiError, ApiResult};
 use crate::automation_job_recovery;
 use crate::automation_reply::{
     self, history_matches_schedule_scope, is_in_schedule_freshness_window,
-    is_sendable_lead_status, load_scheduled_automation_send_state, matches_schedule_goal_strictly,
-    record_automation_outcome, send_automated_reply_for_scheduled_item, AutomationSendStateRef,
-    AUTO_REPLY_MIN_SCORE,
+    analysis_matches_schedule_goal, is_sendable_lead_status,
+    load_scheduled_automation_send_state, record_automation_outcome,
+    send_automated_reply_for_scheduled_item, AutomationSendStateRef, AUTO_REPLY_MIN_SCORE,
 };
 use crate::automation_run_reconcile::{
     reconcile_pending_schedule_runs_for_user, reconcile_schedule_runs_for_history,
@@ -27,7 +27,7 @@ use crate::automation_run_status::{
 };
 use crate::db;
 use crate::domain;
-use crate::models::{SearchHistoryRecord, SearchResultItem, SearchSchedule, SearchScheduleRun};
+use crate::models::{SearchHistoryRecord, SearchSchedule, SearchScheduleRun};
 use crate::observability::{
     raise_alert_safe, record_event_safe, resolve_alert_safe, safe_error_from_api, AlertInput,
 };
@@ -237,11 +237,15 @@ async fn save_schedule_run(
 }
 
 async fn alert_for_queue_health(
+    env: &Env,
     db: &EngineDatabase,
     user_id: &str,
     now_value: f64,
 ) {
-    crate::automation_reply::reconcile_recurring_reply_error_alert(db, user_id, now_value).await;
+    crate::automation_reply::reconcile_recurring_reply_error_alert(
+        env, db, user_id, now_value,
+    )
+    .await;
     // Older permanent reply-target failures were dead-lettered. Retrying
     // cannot fix them, so complete them quietly and clear stale alerts.
     if let Ok(jobs) = db::list_automation_jobs(db, user_id, 200).await {
@@ -464,6 +468,7 @@ struct EnsureLeadsResult {
 async fn ensure_relevant_leads(
     db: &EngineDatabase,
     user_id: &str,
+    schedule: &SearchSchedule,
     histories: &[SearchHistoryRecord],
     deadline_ms: f64,
 ) -> EnsureLeadsResult {
@@ -510,13 +515,7 @@ async fn ensure_relevant_leads(
             let Some(analysis) = item.analysis.as_ref() else {
                 continue;
             };
-            if !analysis.is_relevant {
-                continue;
-            }
-            if crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some() {
-                continue;
-            }
-            if !matches_schedule_goal_strictly(history, &item) {
+            if !analysis_matches_schedule_goal(analysis, schedule) {
                 continue;
             }
             if known_lead_post_ids.contains(&item.post.id) {
@@ -575,16 +574,13 @@ async fn find_pending_automation_reply_scope(
         if !is_sendable_lead_status(&lead.lead.status) {
             continue;
         }
-        if !lead.analysis.is_relevant {
+        if !analysis_matches_schedule_goal(&lead.analysis, schedule) {
             continue;
         }
         if lead.analysis.score < AUTO_REPLY_MIN_SCORE {
             continue;
         }
         if !is_in_schedule_freshness_window(lead.post.published_at.as_deref(), now_value) {
-            continue;
-        }
-        if crate::heuristic::detect_non_buyer_guard(&lead.post.content).is_some() {
             continue;
         }
         if !crate::threads::is_threads_reply_target(&lead.post.source, &lead.post.external_post_id)
@@ -620,18 +616,8 @@ async fn find_pending_automation_reply_scope(
         let Some(lead) = lead_by_post.get(&link.post_id) else {
             continue;
         };
-        let item = SearchResultItem {
-            post: lead.post.clone(),
-            analysis: Some(lead.analysis.clone()),
-            analysis_error: None,
-            analysis_error_code: None,
-            analysis_status: "completed".to_string(),
-            analysis_attempts: 0,
-            analysis_deferred: false,
-            analysis_lease_expires_at: None,
-            lead_id: Some(lead.lead.id.clone()),
-        };
-        if !matches_schedule_goal_strictly(history, &item) {
+        let _ = history;
+        if !analysis_matches_schedule_goal(&lead.analysis, schedule) {
             continue;
         }
         post_ids.insert(link.post_id);
@@ -741,13 +727,7 @@ async fn send_scheduled_replies(
             let Some(analysis) = item.analysis.as_ref() else {
                 continue;
             };
-            if !analysis.is_relevant {
-                continue;
-            }
-            if crate::heuristic::detect_non_buyer_guard(&item.post.content).is_some() {
-                continue;
-            }
-            if !matches_schedule_goal_strictly(history, &item) {
+            if !analysis_matches_schedule_goal(analysis, schedule) {
                 continue;
             }
             if analysis.score < AUTO_REPLY_MIN_SCORE {
@@ -913,7 +893,8 @@ async fn run_one_schedule_inner(
             deadline_ms
         };
         let lead_result =
-            ensure_relevant_leads(db, user_id, &scoped_histories, lead_deadline_ms).await;
+            ensure_relevant_leads(db, user_id, schedule, &scoped_histories, lead_deadline_ms)
+                .await;
         lead_result_new_leads = lead_result.new_leads;
         errors.extend(lead_result.errors.clone());
         if lead_result.incomplete {
@@ -1524,7 +1505,7 @@ pub async fn run_scheduled_analysis_queue(env: &Env) -> ApiResult<ScheduledQueue
         }
         let replied_since = date_iso_from_ms(now_ms());
 
-        alert_for_queue_health(&db, &schedule.user_id, now_ms()).await;
+        alert_for_queue_health(env, &db, &schedule.user_id, now_ms()).await;
         let recovery = automation_job_recovery::recover_orphaned_automation_jobs_for_user(
             env,
             &db,

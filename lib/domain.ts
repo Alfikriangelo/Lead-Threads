@@ -559,6 +559,12 @@ export type LeadAnalysisRecord = {
   modelProvider: string;
   modelName?: string | null;
   promptVersion?: string | null;
+  /** LLM verdict on whether the post's actual meaning matches the saved goal. */
+  goalMatch?: boolean | null;
+  /** Short rationale for the semantic goal verdict. */
+  goalMatchReason?: string | null;
+  /** Canonical saved goal text the verdict was made against. */
+  goalText?: string | null;
   /** Universal author intent; null/undefined on analyses created before v2.4. */
   postIntent?: PostIntent | null;
   /** Short topic tags extracted from the post. */

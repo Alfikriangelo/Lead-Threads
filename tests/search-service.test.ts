@@ -87,6 +87,76 @@ function chatResponse(content: string): Response {
   );
 }
 
+/**
+ * Mocks Groq for goal-aware searches: planner calls get a valid plan and
+ * analysis calls return a semantic goal verdict inferred from post content.
+ */
+function goalAwareGroqFetch(options: {
+  analysis?: Record<string, unknown>;
+  goalMatch?: (postContent: string) => boolean;
+} = {}) {
+  return (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as {
+      messages?: Array<{ content?: string }>;
+    };
+    const system = String(body.messages?.[0]?.content ?? "");
+    const user = String(body.messages?.[1]?.content ?? "");
+    if (/search plan/i.test(system)) {
+      const isIndonesian = /butuh|jasa|website/i.test(user);
+      const queries = isIndonesian
+        ? ["butuh website", "cari jasa website", "butuh jasa website", "bikin website"]
+        : ["need a website", "butuh website", "looking for web developer", "need a web app"];
+      return chatResponse(
+        JSON.stringify({
+          summary: "Find business owners who need a website.",
+          queries,
+          criteria: {
+            intents: ["needs_service"],
+            include_keywords: ["website"],
+            exclude_keywords: [],
+            relevant_only: true,
+          },
+        }),
+      );
+    }
+    const post =
+      /\[POST_CONTENT_START\]([\s\S]*?)\[POST_CONTENT_END\]/.exec(user)?.[1] ??
+      "";
+    const matches =
+      options.goalMatch?.(post) ?? !/lowongan|recruiter|job opening/i.test(post);
+    return chatResponse(
+      JSON.stringify(
+        groqAnalysis({
+          ...(matches
+            ? { goal_match: true, goal_match_reason: "The author needs a website." }
+            : { goal_match: false, goal_match_reason: "Job posting, not a buyer request." }),
+          ...options.analysis,
+        }),
+      ),
+    );
+  }) as typeof fetch;
+}
+
+function goalPlannerResponse(): Response {
+  return chatResponse(
+    JSON.stringify({
+      summary: "Find business owners who need a website.",
+      queries: [
+        "butuh website",
+        "cari jasa website",
+        "butuh jasa website",
+        "bikin website",
+      ],
+      criteria: {
+        intents: ["needs_service"],
+        include_keywords: ["website"],
+        exclude_keywords: [],
+        relevant_only: true,
+      },
+    }),
+  );
+}
+
 async function withAiEnv(
   options: {
     key?: string;
@@ -255,7 +325,7 @@ describe("search orchestration", () => {
       assert.ok(item.analysis);
       assert.equal(item.analysis.modelProvider, "demo-heuristic");
       assert.equal(item.analysis.modelName, "heuristic");
-      assert.equal(item.analysis.promptVersion, "v3.0");
+      assert.equal(item.analysis.promptVersion, "v3.1");
       assert.equal(item.analysisStatus, "completed");
       assert.equal(item.analysisError, null);
       assert.equal(item.analysisAttempts, 1);
@@ -326,102 +396,349 @@ describe("search orchestration", () => {
     );
   });
 
-  it("plans a goal search and stores the plan while keeping manual results visible", async () => {
-    const input = searchSchema.parse({
-      goal: "saya ingin mencari customer yang butuh website",
-      source: "demo",
-      limit: 10,
-    });
-    const outcome = await runSearch("search-user-goal", input);
-    assert.equal(
-      outcome.history.parameters.goal,
-      "saya ingin mencari customer yang butuh website",
-    );
-    assert.ok(outcome.history.parameters.plan);
-    assert.equal(outcome.history.parameters.plan.source, "rules");
-    assert.deepEqual(
-      outcome.history.parameters.keywords,
-      outcome.history.parameters.plan.queries,
-    );
-    assert.ok(
-      outcome.history.parameters.plan.queries.includes("need a website"),
-    );
-    assert.ok(outcome.items.length > 0);
-    assert.ok(outcome.items.every((item) => item.analysisStatus === "pending"));
-    assert.equal(outcome.history.status, "queued");
+  it("plans a goal search, asks the LLM for a goal verdict, and keeps manual results visible", async () => {
+    await withAiEnv({ key: "test-key" }, async () => {
+      globalThis.fetch = goalAwareGroqFetch();
+      const input = searchSchema.parse({
+        goal: "saya ingin mencari customer yang butuh website",
+        source: "demo",
+        limit: 10,
+      });
+      const outcome = await runSearch("search-user-goal", input);
+      assert.equal(
+        outcome.history.parameters.goal,
+        "saya ingin mencari customer yang butuh website",
+      );
+      assert.ok(outcome.history.parameters.plan);
+      assert.equal(outcome.history.parameters.plan.source, "ai");
+      assert.deepEqual(
+        outcome.history.parameters.keywords,
+        outcome.history.parameters.plan.queries,
+      );
+      assert.ok(
+        outcome.history.parameters.plan.queries.some((query) =>
+          /website/i.test(query),
+        ),
+      );
+      assert.ok(outcome.items.length > 0);
+      assert.ok(outcome.items.every((item) => item.analysisStatus === "pending"));
+      assert.equal(outcome.history.status, "queued");
 
-    const summary = await runSearchAnalysis(
-      "search-user-goal",
-      outcome.history.id,
-    );
-    assert.ok(summary);
-    assert.equal(summary.history.status, "completed");
-    assert.ok(summary.items.length > 0);
-    assert.equal(summary.items.length, outcome.items.length);
-    for (const item of summary.items) {
-      assert.equal(item.analysisStatus, "completed");
-      assert.equal(item.analysis?.promptVersion, "v3.0");
-    }
-    const plan = outcome.history.parameters.plan;
-    assert.ok(plan);
-    assert.ok(
-      summary.items.some((item) =>
-        matchesSearchItemCriteria(item, plan.criteria),
-      ),
-    );
-    assert.ok(
-      summary.items.some(
-        (item) => !matchesSearchItemCriteria(item, plan.criteria),
-      ),
-      "manual goal searches keep analyzed non-matching posts visible",
-    );
+      const summary = await runSearchAnalysis(
+        "search-user-goal",
+        outcome.history.id,
+      );
+      assert.ok(summary);
+      assert.equal(summary.history.status, "completed");
+      assert.ok(summary.items.length > 0);
+      assert.equal(summary.items.length, outcome.items.length);
+      for (const item of summary.items) {
+        assert.equal(item.analysisStatus, "completed");
+        assert.equal(item.analysis?.promptVersion, "v3.1");
+        assert.equal(
+          item.analysis?.goalText,
+          "saya ingin mencari customer yang butuh website",
+        );
+        assert.equal(typeof item.analysis?.goalMatch, "boolean");
+      }
+      const plan = outcome.history.parameters.plan;
+      assert.ok(plan);
+      assert.ok(
+        summary.items.some((item) =>
+          matchesSearchItemCriteria(item, plan.criteria),
+        ),
+      );
+      assert.ok(
+        summary.items.some(
+          (item) => !matchesSearchItemCriteria(item, plan.criteria),
+        ),
+        "manual goal searches keep analyzed non-matching posts visible",
+      );
+    });
   });
 
-  it("filters scheduled goal results strictly while manual goal searches keep all analyzed posts", async () => {
-    const store = new DemoStore();
-    const connector = new FixedPostsConnector(fixedPosts());
-    const input = searchSchema.parse({
-      goal: "saya ingin mencari customer yang butuh website",
-      source: "demo",
-      limit: 10,
-    });
+  it("keeps all analyzed goal results visible while binding LLM goal verdicts to the saved goal", async () => {
+    await withAiEnv({ key: "test-key" }, async () => {
+      globalThis.fetch = goalAwareGroqFetch({
+        goalMatch: (content) => !/lowongan/i.test(content),
+      });
+      const store = new DemoStore();
+      const connector = new FixedPostsConnector(fixedPosts());
+      const goal = "saya ingin mencari customer yang butuh website";
+      const input = searchSchema.parse({
+        goal,
+        source: "demo",
+        limit: 10,
+      });
 
-    const manual = await runSearch("goal-manual-user", input, {
-      store,
-      connector,
-    });
-    const manualSummary = await runSearchAnalysis(
-      "goal-manual-user",
-      manual.history.id,
-      { store },
-    );
-    assert.ok(manualSummary);
-    assert.deepEqual(
-      manualSummary.items.map((item) => item.post.externalPostId).sort(),
-      ["fixed-buyer", "fixed-job"],
-      "manual goal search keeps analyzed posts visible for review",
-    );
+      const manual = await runSearch("goal-manual-user", input, {
+        store,
+        connector,
+      });
+      const manualSummary = await runSearchAnalysis(
+        "goal-manual-user",
+        manual.history.id,
+        { store },
+      );
+      assert.ok(manualSummary);
+      assert.deepEqual(
+        manualSummary.items.map((item) => item.post.externalPostId).sort(),
+        ["fixed-buyer", "fixed-job"],
+        "manual goal search keeps analyzed posts visible for review",
+      );
+      const manualBuyer = manualSummary.items.find(
+        (item) => item.post.externalPostId === "fixed-buyer",
+      );
+      const manualJob = manualSummary.items.find(
+        (item) => item.post.externalPostId === "fixed-job",
+      );
+      assert.equal(manualBuyer?.analysis?.goalMatch, true);
+      assert.equal(manualBuyer?.analysis?.goalText, goal);
+      assert.equal(manualJob?.analysis?.goalMatch, false);
+      assert.equal(manualJob?.analysis?.goalText, goal);
 
-    const scheduled = await runSearch("goal-scheduled-user", input, {
-      store,
-      connector,
-      scheduled: true,
+      const scheduled = await runSearch("goal-scheduled-user", input, {
+        store,
+        connector,
+        scheduled: true,
+      });
+      const scheduledSummary = await runSearchAnalysis(
+        "goal-scheduled-user",
+        scheduled.history.id,
+        { store },
+      );
+      assert.ok(scheduledSummary);
+      assert.deepEqual(
+        scheduledSummary.items.map((item) => item.post.externalPostId).sort(),
+        ["fixed-buyer", "fixed-job"],
+        "scheduled goal searches keep LLM-judged mismatches visible for review",
+      );
     });
-    const scheduledSummary = await runSearchAnalysis(
-      "goal-scheduled-user",
-      scheduled.history.id,
-      { store },
-    );
-    assert.ok(scheduledSummary);
-    assert.deepEqual(
-      scheduledSummary.items.map((item) => item.post.externalPostId),
-      ["fixed-buyer"],
-      "scheduled goal search stays strictly filtered so auto-send only sees matching posts",
-    );
+  });
+
+  it("re-analyzes stored heuristic, unverified, and goal-mismatched analyses against the current goal", async () => {
+    await withAiEnv({ key: "test-key" }, async () => {
+      globalThis.fetch = goalAwareGroqFetch();
+      const goal = "saya ingin mencari customer yang butuh website";
+      const store = new DemoStore();
+      const cases: Array<{
+        label: string;
+        modelProvider: string;
+        goalMatch: boolean | null;
+        goalText: string;
+      }> = [
+        {
+          label: "heuristic",
+          modelProvider: "demo-heuristic",
+          goalMatch: true,
+          goalText: goal,
+        },
+        {
+          label: "missing-verdict",
+          modelProvider: "groq:test-model",
+          goalMatch: null,
+          goalText: goal,
+        },
+        {
+          label: "goal-mismatch",
+          modelProvider: "groq:test-model",
+          goalMatch: true,
+          goalText: "butuh desain logo",
+        },
+      ];
+      for (const testCase of cases) {
+        const userId = `goal-reanalysis-${testCase.label}-${crypto.randomUUID()}`;
+        const connector = new FixedPostsConnector([
+          fixedPosts().find((post) => post.externalPostId === "fixed-buyer")!,
+        ]);
+        const outcome = await runSearch(
+          userId,
+          searchSchema.parse({ goal, source: "demo", limit: 5 }),
+          { store, connector },
+        );
+        const initial = await store.getSearchHistoryResults(
+          userId,
+          outcome.history.id,
+        );
+        const post = initial[0].post;
+        await store.upsertAnalysis({
+          userId,
+          postId: post.id,
+          isRelevant: true,
+          classification: "Website Development Needed",
+          intent: "Stale analysis",
+          businessContext: "A local bakery",
+          requirements: ["Menu page"],
+          intentScore: 90,
+          relevanceScore: 90,
+          specificityScore: 85,
+          opportunityScore: 90,
+          score: 95,
+          priority: "High",
+          explanation: "Stale explanation.",
+          suggestedReply: "Stale draft.",
+          modelProvider: testCase.modelProvider,
+          modelName: "stale-model",
+          promptVersion: "v3.0",
+          goalMatch: testCase.goalMatch,
+          goalMatchReason: "Stale verdict.",
+          goalText: testCase.goalText,
+        });
+
+        const summary = await runSearchAnalysis(userId, outcome.history.id, {
+          store,
+        });
+        assert.ok(summary, testCase.label);
+        assert.equal(summary.history.status, "completed", testCase.label);
+        const item = summary.items.find(
+          (candidate) => candidate.post.id === post.id,
+        );
+        assert.ok(item, testCase.label);
+        assert.equal(item.analysisStatus, "completed", testCase.label);
+        assert.match(
+          item.analysis?.modelProvider ?? "",
+          /^groq:/,
+          testCase.label,
+        );
+        assert.equal(item.analysis?.goalMatch, true, testCase.label);
+        assert.equal(item.analysis?.goalText, goal, testCase.label);
+        assert.equal(item.analysis?.promptVersion, "v3.1", testCase.label);
+        assert.notEqual(item.analysis?.intent, "Stale analysis", testCase.label);
+        assert.notEqual(item.analysis?.explanation, "Stale explanation.", testCase.label);
+      }
+    });
+  });
+
+  it("persists stale goal re-analysis failures instead of storing another heuristic fallback", async () => {
+    await withAiEnv({ key: "test-key", fallback: "true" }, async () => {
+      const goal = "saya ingin mencari customer yang butuh website";
+      const store = new DemoStore();
+      const connector = new FixedPostsConnector([
+        fixedPosts().find((post) => post.externalPostId === "fixed-buyer")!,
+      ]);
+      let analysisCalls = 0;
+      globalThis.fetch = (async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages?: Array<{ content?: string }>;
+        };
+        const system = String(body.messages?.[0]?.content ?? "");
+        if (/search plan/i.test(system)) return goalPlannerResponse();
+        analysisCalls += 1;
+        return new Response(
+          JSON.stringify({ error: { message: "rate limited" } }),
+          { status: 429 },
+        );
+      }) as typeof fetch;
+
+      const userId = `goal-failure-${crypto.randomUUID()}`;
+      const outcome = await runSearch(
+        userId,
+        searchSchema.parse({ goal, source: "demo", limit: 5 }),
+        { store, connector },
+      );
+      const initial = await store.getSearchHistoryResults(
+        userId,
+        outcome.history.id,
+      );
+      const post = initial[0].post;
+      await store.upsertAnalysis({
+        userId,
+        postId: post.id,
+        isRelevant: true,
+        classification: "Website Development Needed",
+        intent: "Stale heuristic analysis",
+        businessContext: null,
+        requirements: [],
+        intentScore: 80,
+        relevanceScore: 80,
+        specificityScore: 70,
+        opportunityScore: 75,
+        score: 82,
+        priority: "High",
+        explanation: "Stale heuristic explanation.",
+        suggestedReply: "Stale draft.",
+        modelProvider: "demo-heuristic",
+        modelName: "heuristic",
+        promptVersion: "v3.0",
+        goalMatch: null,
+        goalMatchReason: null,
+        goalText: goal,
+      });
+
+      const summary = await runSearchAnalysis(userId, outcome.history.id, {
+        store,
+      });
+      assert.ok(summary);
+      assert.ok(analysisCalls > 0);
+      assert.equal(summary.history.status, "partial");
+      assert.equal(summary.history.errorCode, "AI_RATE_LIMIT");
+      assert.equal(
+        summary.metrics.heuristic,
+        1,
+        "the stale heuristic row remains visible until a successful LLM re-analysis replaces it",
+      );
+      const failed = summary.items.find((item) => item.post.id === post.id);
+      assert.ok(failed);
+      assert.equal(failed.analysisStatus, "failed");
+      assert.equal(failed.analysisErrorCode, "AI_RATE_LIMIT");
+      assert.equal(failed.analysisAttempts, 1);
+      assert.equal(
+        failed.analysis?.modelProvider,
+        "demo-heuristic",
+        "the failed re-analysis must not overwrite or replace the stale row with another heuristic",
+      );
+      const stored = await store.getAnalysisByPost(userId, post.id);
+      assert.equal(stored?.modelProvider, "demo-heuristic");
+      assert.equal(stored?.intent, "Stale heuristic analysis");
+    });
+  });
+
+  it("fails a goal analysis that omits the boolean goal verdict instead of falling back", async () => {
+    await withAiEnv({ key: "test-key", fallback: "true" }, async () => {
+      const goal = "saya ingin mencari customer yang butuh website";
+      const store = new DemoStore();
+      const connector = new FixedPostsConnector([
+        fixedPosts().find((post) => post.externalPostId === "fixed-buyer")!,
+      ]);
+      let analysisCalls = 0;
+      globalThis.fetch = (async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages?: Array<{ content?: string }>;
+        };
+        const system = String(body.messages?.[0]?.content ?? "");
+        if (/search plan/i.test(system)) return goalPlannerResponse();
+        analysisCalls += 1;
+        return chatResponse(JSON.stringify(groqAnalysis()));
+      }) as typeof fetch;
+
+      const userId = `goal-missing-verdict-${crypto.randomUUID()}`;
+      const outcome = await runSearch(
+        userId,
+        searchSchema.parse({ goal, source: "demo", limit: 5 }),
+        { store, connector },
+      );
+      const summary = await runSearchAnalysis(userId, outcome.history.id, {
+        store,
+      });
+      assert.ok(summary);
+      assert.ok(analysisCalls > 0);
+      assert.equal(summary.history.status, "partial");
+      assert.equal(summary.history.errorCode, "AI_ANALYSIS_PARTIAL");
+      assert.equal(summary.metrics.heuristic, 0);
+      assert.equal(summary.items.length, 1);
+      assert.equal(summary.items[0].analysis, null);
+      assert.equal(summary.items[0].analysisStatus, "failed");
+      assert.equal(summary.items[0].analysisErrorCode, "AI_INVALID_RESPONSE");
+      assert.match(
+        summary.items[0].analysisError ?? "",
+        /goal match verdict/i,
+      );
+    });
   });
 
   it("prioritizes promising candidates when the analysis cap is smaller than the result page", async () => {
-    await withAiEnv({ cap: "1" }, async () => {
+    await withAiEnv({ key: "test-key", cap: "1" }, async () => {
+      globalThis.fetch = goalAwareGroqFetch();
       const store = new DemoStore();
       const connector = new FixedPostsConnector(fixedPosts());
       const outcome = await runSearch(
@@ -525,88 +842,95 @@ describe("search orchestration", () => {
   });
 
   it("ranks scheduled candidates with learned preferences before applying the limit", async () => {
-    const store = new DemoStore();
-    const userId = "goal-learned-scheduled-user";
-    await saveLearningProfile(store, userId, (preferences) => {
-      preferences.relevantCount = 1;
-      preferences.preferredTopics = ["kasir"];
-      preferences.preferredKeywords = ["qris"];
+    await withAiEnv({ key: "test-key" }, async () => {
+      globalThis.fetch = goalAwareGroqFetch();
+      const store = new DemoStore();
+      const userId = "goal-learned-scheduled-user";
+      await saveLearningProfile(store, userId, (preferences) => {
+        preferences.relevantCount = 1;
+        preferences.preferredTopics = ["kasir"];
+        preferences.preferredKeywords = ["qris"];
+      });
+      const base = Date.parse("2026-12-25T09:00:00.000Z");
+      const connector = new FixedPostsConnector([
+        {
+          externalPostId: "plain-buyer",
+          authorIdentifier: "plain_owner",
+          content: "Butuh jasa pembuatan website untuk toko kue saya.",
+          permalink: null,
+          publishedAt: new Date(base).toISOString(),
+          retrievedAt: "2026-12-25T09:30:00.000Z",
+        },
+        {
+          externalPostId: "learned-buyer",
+          authorIdentifier: "kasir_owner",
+          content: "Butuh website kasir custom dengan QRIS untuk toko saya.",
+          permalink: null,
+          publishedAt: new Date(base - 60_000).toISOString(),
+          retrievedAt: "2026-12-25T09:30:00.000Z",
+        },
+      ]);
+      const outcome = await runSearch(
+        userId,
+        searchSchema.parse({
+          goal: "saya ingin mencari customer yang butuh website",
+          source: "demo",
+          limit: 1,
+        }),
+        { store, connector, scheduled: true },
+      );
+      assert.deepEqual(
+        outcome.items.map((item) => item.post.externalPostId),
+        ["learned-buyer"],
+      );
+      const summary = await runSearchAnalysis(userId, outcome.history.id, {
+        store,
+      });
+      assert.ok(summary);
+      assert.deepEqual(
+        summary.items.map((item) => item.post.externalPostId),
+        ["learned-buyer"],
+      );
+      assert.equal(summary.items[0]?.analysisStatus, "completed");
+      assert.equal(summary.items[0]?.analysis?.goalMatch, true);
     });
-    const base = Date.parse("2026-12-25T09:00:00.000Z");
-    const connector = new FixedPostsConnector([
-      {
-        externalPostId: "plain-buyer",
-        authorIdentifier: "plain_owner",
-        content: "Butuh jasa pembuatan website untuk toko kue saya.",
-        permalink: null,
-        publishedAt: new Date(base).toISOString(),
-        retrievedAt: "2026-12-25T09:30:00.000Z",
-      },
-      {
-        externalPostId: "learned-buyer",
-        authorIdentifier: "kasir_owner",
-        content: "Butuh website kasir custom dengan QRIS untuk toko saya.",
-        permalink: null,
-        publishedAt: new Date(base - 60_000).toISOString(),
-        retrievedAt: "2026-12-25T09:30:00.000Z",
-      },
-    ]);
-    const outcome = await runSearch(
-      userId,
-      searchSchema.parse({
-        goal: "saya ingin mencari customer yang butuh website",
-        source: "demo",
-        limit: 1,
-      }),
-      { store, connector, scheduled: true },
-    );
-    assert.deepEqual(
-      outcome.items.map((item) => item.post.externalPostId),
-      ["learned-buyer"],
-    );
-    const summary = await runSearchAnalysis(userId, outcome.history.id, {
-      store,
-    });
-    assert.ok(summary);
-    assert.deepEqual(
-      summary.items.map((item) => item.post.externalPostId),
-      ["learned-buyer"],
-    );
-    assert.equal(summary.items[0]?.analysisStatus, "completed");
   });
 
   it("applies the selected post language to planning and results", async () => {
-    const input = searchSchema.parse({
-      goal: "saya ingin mencari orang yang butuh website",
-      source: "demo",
-      limit: 10,
-      language: "id",
-    });
-    const outcome = await runSearch("search-user-language-id", input);
-    assert.equal(outcome.history.parameters.language, "id");
-    assert.ok(outcome.history.parameters.plan);
-    assert.ok(
-      outcome.history.parameters.plan.queries.every(hasIndonesianQuery),
-    );
-    assert.ok(outcome.items.length > 0);
-    for (const item of outcome.items) {
-      assert.equal(detectPostLanguage(item.post.content), "id");
-    }
+    await withAiEnv({ key: "test-key" }, async () => {
+      globalThis.fetch = goalAwareGroqFetch();
+      const input = searchSchema.parse({
+        goal: "saya ingin mencari orang yang butuh website",
+        source: "demo",
+        limit: 10,
+        language: "id",
+      });
+      const outcome = await runSearch("search-user-language-id", input);
+      assert.equal(outcome.history.parameters.language, "id");
+      assert.ok(outcome.history.parameters.plan);
+      assert.ok(
+        outcome.history.parameters.plan.queries.every(hasIndonesianQuery),
+      );
+      assert.ok(outcome.items.length > 0);
+      for (const item of outcome.items) {
+        assert.equal(detectPostLanguage(item.post.content), "id");
+      }
 
-    const summary = await runSearchAnalysis(
-      "search-user-language-id",
-      outcome.history.id,
-    );
-    assert.ok(summary);
-    assert.equal(summary.history.status, "completed");
-    assert.ok(summary.items.length > 0);
-    for (const item of summary.items) {
-      assert.equal(item.analysisStatus, "completed");
-      assert.equal(detectPostLanguage(item.post.content), "id");
-    }
-    assert.ok(
-      summary.items.some((item) => item.analysis?.postIntent === "needs_service"),
-    );
+      const summary = await runSearchAnalysis(
+        "search-user-language-id",
+        outcome.history.id,
+      );
+      assert.ok(summary);
+      assert.equal(summary.history.status, "completed");
+      assert.ok(summary.items.length > 0);
+      for (const item of summary.items) {
+        assert.equal(item.analysisStatus, "completed");
+        assert.equal(detectPostLanguage(item.post.content), "id");
+      }
+      assert.ok(
+        summary.items.some((item) => item.analysis?.postIntent === "needs_service"),
+      );
+    });
   });
 
   it("filters keyword search results by the selected post language", async () => {
@@ -794,7 +1118,7 @@ describe("search orchestration", () => {
       );
       assert.ok(detail);
       assert.equal(detail.analysis.modelProvider, "demo-heuristic");
-      assert.equal(detail.analysis.promptVersion, "v3.0");
+      assert.equal(detail.analysis.promptVersion, "v3.1");
       assert.equal(typeof detail.analysis.isRelevant, "boolean");
       assert.ok(detail.analysis.classification.length > 0);
       if (!detail.analysis.isRelevant) {

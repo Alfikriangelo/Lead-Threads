@@ -955,6 +955,9 @@ export function analyzeHeuristic(input: AnalyzeInput): AiAnalysis {
     priority,
     explanation,
     suggestedReply: isRelevant ? generateHeuristicReply({ category, input }) : null,
+    goalMatch: null,
+    goalMatchReason: null,
+    goalText: null,
   };
   return applyContentAwareGuards(analysis, text);
 }

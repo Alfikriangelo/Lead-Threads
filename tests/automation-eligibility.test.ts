@@ -21,6 +21,7 @@ import {
 import {
   createAutomationSendState,
   handleScheduledAnalysisItem,
+  reconcileRecurringReplyErrorAlert,
   sendAutomatedReplyForScheduledItem,
 } from "@/lib/services/automation-reply";
 import { DemoStore } from "@/lib/store/demo-store";
@@ -41,6 +42,9 @@ const ENV_KEYS = [
   "GROQ_API_KEY",
   "GROQ_API_KEYS",
   "GROQ_FALLBACK_MODELS",
+  "AUTO_REPLY_MIN_INTERVAL_MS",
+  "AUTO_REPLY_RATE_LIMIT_BACKOFF_MS",
+  "AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS",
 ] as const;
 const originalEnv = new Map<string, string | undefined>();
 const originalFetch = globalThis.fetch;
@@ -56,6 +60,9 @@ before(async () => {
   process.env.TOKEN_ENCRYPTION_KEY = ENCRYPTION_KEY;
   process.env.GROQ_API_KEY = " ";
   process.env.GROQ_FALLBACK_MODELS = "";
+  process.env.AUTO_REPLY_MIN_INTERVAL_MS = "0";
+  delete process.env.AUTO_REPLY_RATE_LIMIT_BACKOFF_MS;
+  delete process.env.AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS;
   delete process.env.GROQ_API_KEYS;
   await fs.rm(tempDir, { recursive: true, force: true });
 });
@@ -152,6 +159,9 @@ async function seedLead(
     modelProvider: "groq:test-model",
     modelName: "test-model",
     promptVersion: "v9-test",
+    goalMatch: true,
+    goalMatchReason: "The author asks for a business website.",
+    goalText: "butuh website",
     ...options.analysisOverrides,
   });
   const lead = await store.createLead(userId, post.id, analysis.id);
@@ -236,6 +246,26 @@ async function seedLead(
   };
 }
 
+async function withPacingEnv(
+  overrides: Record<string, string | undefined>,
+  fn: () => Promise<void>,
+): Promise<void> {
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(overrides)) {
+    previous.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    await fn();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 function installPublishFetch(onCall?: (url: string) => void): {
   calls: string[];
 } {
@@ -256,7 +286,7 @@ function installPublishFetch(onCall?: (url: string) => void): {
 }
 
 describe("lead auto-reply eligibility checklist", () => {
-  it("blocks non-buyer posts even when a stored analysis still rates them high", async () => {
+  it("blocks posts whose LLM goal verdict is false and never trusts heuristic provenance", async () => {
     const store = new DemoStore();
     const offenders = [
       "Butuh website portofolio kaya gini? Cek link di bio 😉",
@@ -268,7 +298,11 @@ describe("lead auto-reply eligibility checklist", () => {
       const seeded = await seedLead(store, {
         content,
         score: 92,
-        analysisOverrides: { priority: "High" },
+        analysisOverrides: {
+          priority: "High",
+          goalMatch: false,
+          goalMatchReason: "Not a business owner buying a website.",
+        },
       });
       const eligibility = await getLeadAutoReplyEligibility(
         seeded.userId,
@@ -279,7 +313,7 @@ describe("lead auto-reply eligibility checklist", () => {
       assert.equal(
         checkById(eligibility, "goal_match").passed,
         false,
-        `non-buyer must fail goal_match: ${content}`,
+        `goal mismatch must fail goal_match: ${content}`,
       );
 
       const outcome = await sendAutomatedReplyForScheduledItem({
@@ -304,96 +338,161 @@ describe("lead auto-reply eligibility checklist", () => {
         content,
       );
     }
+
+    // Heuristic rows can never auto-send even if they carry a legacy goal flag.
+    const heuristic = await seedLead(store, {
+      analysisOverrides: {
+        modelProvider: "demo-heuristic",
+        modelName: "heuristic",
+        goalMatch: true,
+      },
+    });
+    const heuristicEligibility = await getLeadAutoReplyEligibility(
+      heuristic.userId,
+      heuristic.lead.id,
+      { store, now: () => heuristic.now },
+    );
+    assert.equal(heuristicEligibility.eligible, false);
+    assert.equal(
+      checkById(heuristicEligibility, "goal_match").passed,
+      false,
+    );
+
+    // A stored LLM verdict bound to a different saved goal is stale and blocks.
+    const staleGoal = await seedLead(store, {
+      analysisOverrides: { goalText: "butuh desain logo" },
+    });
+    const staleGoalEligibility = await getLeadAutoReplyEligibility(
+      staleGoal.userId,
+      staleGoal.lead.id,
+      { store, now: () => staleGoal.now },
+    );
+    assert.equal(staleGoalEligibility.eligible, false);
+    assert.equal(
+      checkById(staleGoalEligibility, "goal_match").passed,
+      false,
+    );
+
+    // An explicit LLM true verdict is authoritative; removed keyword guards
+    // must not override it.
+    const authoritative = await seedLead(store, {
+      content: "I’m looking for a volunteer developer for our academy’s website.",
+      analysisOverrides: {
+        goalMatch: true,
+        goalMatchReason: "The academy explicitly needs a developer for its website.",
+      },
+    });
+    const authoritativeEligibility = await getLeadAutoReplyEligibility(
+      authoritative.userId,
+      authoritative.lead.id,
+      { store, now: () => authoritative.now },
+    );
+    assert.equal(authoritativeEligibility.eligible, true);
   });
 
-  it("does not save a non-buyer post as a scheduled lead", async () => {
+  it("does not save a scheduled post whose LLM goal verdict is false or heuristic", async () => {
     const store = new DemoStore();
-    const userId = `guard-${randomUUID()}`;
-    const post = await store.upsertPost({
-      userId,
-      source: "threads",
-      externalPostId: nextExternalPostId(),
-      authorIdentifier: "swdigitall",
-      content: "Butuh website portofolio kaya gini? Cek link di bio 😉",
-      permalink: null,
-      publishedAt: "2026-12-24T02:00:00.000Z",
-      retrievedAt: "2026-12-25T09:00:00.000Z",
-    });
-    const analysis = await store.upsertAnalysis({
-      userId,
-      postId: post.id,
-      isRelevant: true,
-      classification: "Website Development Needed",
-      intent: "Needs a new website",
-      businessContext: "A local bakery",
-      requirements: ["Portfolio page"],
-      intentScore: 90,
-      relevanceScore: 90,
-      specificityScore: 85,
-      opportunityScore: 90,
-      score: 92,
-      priority: "High",
-      explanation: "The author asks for a website.",
-      suggestedReply: "Halo, siap bantu buat website-nya.",
-      modelProvider: "groq:test-model",
-      modelName: "test-model",
-      promptVersion: "v9-test",
-    });
-    const schedule = {
-      userId,
-      enabled: true,
-      goal: "butuh website",
-      keywords: ["website"],
-      source: "threads" as const,
-      language: "all" as const,
-      limit: 3,
-      autoReply: true,
-      maxRepliesPerRun: 2,
-      lastRunAt: null,
-      lastRunStatus: null,
-      lastRunError: null,
-      lastFetchedCount: 0,
-      lastRepliedCount: 0,
-      createdAt: "2026-12-20T00:00:00.000Z",
-      updatedAt: "2026-12-20T00:00:00.000Z",
-    };
-    const history = await store.createSearchHistory({
-      userId,
-      dataSource: "threads",
-      keyword: schedule.goal,
-      parameters: {
-        schedule: true,
-        goal: schedule.goal,
-        keywords: schedule.keywords,
-      },
-      status: "completed",
-      resultCount: 1,
-      errorMessage: null,
-    });
-    await store.setSearchHistoryResults(userId, history.id, [
-      { postId: post.id, analysisStatus: "completed" },
-    ]);
+    const cases = [
+      { modelProvider: "groq:test-model", goalMatch: false },
+      { modelProvider: "demo-heuristic", goalMatch: true },
+      { modelProvider: "groq:test-model", goalMatch: null },
+    ];
+    for (const [index, analysisCase] of cases.entries()) {
+      const userId = `guard-${randomUUID()}`;
+      const post = await store.upsertPost({
+        userId,
+        source: "threads",
+        externalPostId: nextExternalPostId(),
+        authorIdentifier: "swdigitall",
+        content: "Butuh website portofolio kaya gini? Cek link di bio 😉",
+        permalink: null,
+        publishedAt: "2026-12-24T02:00:00.000Z",
+        retrievedAt: "2026-12-25T09:00:00.000Z",
+      });
+      const analysis = await store.upsertAnalysis({
+        userId,
+        postId: post.id,
+        isRelevant: true,
+        classification: "Website Development Needed",
+        intent: "Needs a new website",
+        businessContext: "A local bakery",
+        requirements: ["Portfolio page"],
+        intentScore: 90,
+        relevanceScore: 90,
+        specificityScore: 85,
+        opportunityScore: 90,
+        score: 92,
+        priority: "High",
+        explanation: "The author asks for a website.",
+        suggestedReply: "Halo, siap bantu buat website-nya.",
+        modelProvider: analysisCase.modelProvider,
+        modelName: "test-model",
+        promptVersion: "v9-test",
+        goalMatch: analysisCase.goalMatch,
+        goalMatchReason: "Test verdict.",
+        goalText: "butuh website",
+      });
+      const schedule = {
+        userId,
+        enabled: true,
+        goal: "butuh website",
+        keywords: ["website"],
+        source: "threads" as const,
+        language: "all" as const,
+        limit: 3,
+        autoReply: true,
+        maxRepliesPerRun: 2,
+        lastRunAt: null,
+        lastRunStatus: null,
+        lastRunError: null,
+        lastFetchedCount: 0,
+        lastRepliedCount: 0,
+        createdAt: "2026-12-20T00:00:00.000Z",
+        updatedAt: "2026-12-20T00:00:00.000Z",
+      };
+      const history = await store.createSearchHistory({
+        userId,
+        dataSource: "threads",
+        keyword: schedule.goal,
+        parameters: {
+          schedule: true,
+          goal: schedule.goal,
+          keywords: schedule.keywords,
+        },
+        status: "completed",
+        resultCount: 1,
+        errorMessage: null,
+      });
+      await store.setSearchHistoryResults(userId, history.id, [
+        { postId: post.id, analysisStatus: "completed" },
+      ]);
 
-    await handleScheduledAnalysisItem({
-      store,
-      userId,
-      item: { post, analysis, leadId: null },
-      context: {
-        history,
-        schedule,
-        trigger: "hourly",
-        allowDisabledSchedule: true,
-        now: () => NOW,
-        deadlineAt: NOW.getTime() + 30_000,
-        state: createAutomationSendState(2),
-      },
-    });
+      await handleScheduledAnalysisItem({
+        store,
+        userId,
+        item: { post, analysis, leadId: null },
+        context: {
+          history,
+          schedule,
+          trigger: "hourly",
+          allowDisabledSchedule: true,
+          now: () => NOW,
+          deadlineAt: NOW.getTime() + 30_000,
+          state: createAutomationSendState(2),
+        },
+      });
 
-    assert.equal(await store.findLeadByPost(userId, post.id), null);
-    assert.equal(
-      (await store.listAutomationJobs(userId, { type: "analysis" })).length,
-      0,
-    );
+      assert.equal(
+        await store.findLeadByPost(userId, post.id),
+        null,
+        `case ${index} must not save lead`,
+      );
+      assert.equal(
+        (await store.listAutomationJobs(userId, { type: "analysis" })).length,
+        0,
+        `case ${index} must not enqueue analysis job`,
+      );
+    }
   });
 
   it("reports ten passing checks for a compliant scheduled lead", async () => {
@@ -505,19 +604,13 @@ describe("lead auto-reply eligibility checklist", () => {
     );
     assert.equal(checkById(noHistoryEligibility, "goal_match").passed, false);
 
-    // Strict goal plan criteria fails.
+    // The LLM goal verdict is false even though the post was found by a
+    // scheduled search.
     const goalMismatch = await seedLead(store, {
       content: "Butuh jasa desain logo untuk toko kue saya.",
-      historyPlan: {
-        summary: "Find website buyers",
-        queries: ["butuh website"],
-        criteria: {
-          intents: [],
-          includeKeywords: [],
-          excludeKeywords: ["logo"],
-          relevantOnly: true,
-        },
-        source: "rules",
+      analysisOverrides: {
+        goalMatch: false,
+        goalMatchReason: "The author needs a logo, not a website.",
       },
     });
     const goalMismatchEligibility = await getLeadAutoReplyEligibility(
@@ -1248,6 +1341,352 @@ describe("manual retry auto-reply service", () => {
     assert.ok(
       all.find((alert) => alert.alertKey === "auto_reply_recurring_error")
         ?.resolvedAt,
+    );
+  });
+
+  it("paces automated replies between sends and blocks manual retry during the interval", async () => {
+    await withPacingEnv(
+      {
+        AUTO_REPLY_MIN_INTERVAL_MS: "60000",
+        AUTO_REPLY_RATE_LIMIT_BACKOFF_MS: "300000",
+        AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS: "900000",
+      },
+      async () => {
+        const store = new DemoStore();
+        const base = new Date();
+        const publishedAt = new Date(base.getTime() - 60 * 60_000).toISOString();
+        const first = await seedLead(store, { now: base, publishedAt });
+        const { calls } = installPublishFetch();
+        const firstDetail = await store.getLeadDetail(
+          first.userId,
+          first.lead.id,
+        );
+        assert.ok(firstDetail);
+        const firstOutcome = await sendAutomatedReplyForScheduledItem({
+          store,
+          userId: first.userId,
+          history: first.history!,
+          item: {
+            post: firstDetail.post,
+            analysis: firstDetail.analysis,
+            leadId: firstDetail.id,
+          },
+          schedule: first.schedule,
+          trigger: "hourly",
+          now: () => base,
+          deadlineAt: base.getTime() + 30_000,
+        });
+        assert.equal(firstOutcome.kind, "sent");
+        assert.equal(calls.length, 3);
+
+        const second = await seedLead(store, {
+          userId: first.userId,
+          now: base,
+          publishedAt,
+        });
+        const secondDetail = await store.getLeadDetail(
+          second.userId,
+          second.lead.id,
+        );
+        assert.ok(secondDetail);
+        const early = await sendAutomatedReplyForScheduledItem({
+          store,
+          userId: second.userId,
+          history: second.history!,
+          item: {
+            post: secondDetail.post,
+            analysis: secondDetail.analysis,
+            leadId: secondDetail.id,
+          },
+          schedule: second.schedule,
+          trigger: "hourly",
+          now: () => base,
+          deadlineAt: base.getTime() + 30_000,
+        });
+        assert.equal(early.kind, "incomplete");
+        assert.equal(calls.length, 3);
+
+        await assert.rejects(
+          retryAutomatedReplyForLead(second.userId, second.lead.id, {
+            store,
+            now: () => base,
+            deadlineAt: base.getTime() + 30_000,
+          }),
+          (error: unknown) =>
+            error instanceof ApiError &&
+            error.code === "AUTO_REPLY_BLOCKED" &&
+            /pacing|Next allowed/i.test(error.message),
+        );
+        assert.equal(calls.length, 3);
+        const stillUnsent = await store.getLeadDetail(
+          second.userId,
+          second.lead.id,
+        );
+        assert.equal(
+          stillUnsent?.replies.filter((reply) => Boolean(reply.sentAt)).length,
+          0,
+        );
+
+        const later = new Date(base.getTime() + 61_000);
+        const laterOutcome = await sendAutomatedReplyForScheduledItem({
+          store,
+          userId: second.userId,
+          history: second.history!,
+          item: {
+            post: secondDetail.post,
+            analysis: secondDetail.analysis,
+            leadId: secondDetail.id,
+          },
+          schedule: second.schedule,
+          trigger: "hourly",
+          now: () => later,
+          deadlineAt: later.getTime() + 30_000,
+        });
+        assert.equal(laterOutcome.kind, "sent");
+        assert.equal(calls.length, 6);
+        const secondAfterSend = await store.getLeadDetail(
+          second.userId,
+          second.lead.id,
+        );
+        assert.equal(
+          secondAfterSend?.replies.filter((reply) => Boolean(reply.sentAt))
+            .length,
+          1,
+        );
+      },
+    );
+  });
+
+  it("persists rate-limit backoff, clears it after a later send, and resolves the global alert on success", async () => {
+    await withPacingEnv(
+      {
+        AUTO_REPLY_MIN_INTERVAL_MS: "0",
+        AUTO_REPLY_RATE_LIMIT_BACKOFF_MS: "300000",
+        AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS: "900000",
+      },
+      async () => {
+        const store = new DemoStore();
+        const base = new Date();
+        const publishedAt = new Date(base.getTime() - 60 * 60_000).toISOString();
+        const seeded = await seedLead(store, { now: base, publishedAt });
+        await store.recordAutomationEvent({
+          userId: seeded.userId,
+          kind: "auto_reply_global_error",
+          level: "error",
+          message: "Threads rate limit reached.",
+          metadata: { code: "rate_limited", permanent: false },
+        });
+        await store.recordAutomationAlert({
+          userId: seeded.userId,
+          alertKey: "auto_reply_global_error",
+          severity: "error",
+          title: "Automated replies are halted",
+          message: "Threads rate limit reached.",
+          metadata: { code: "rate_limited" },
+        });
+        const { calls } = installPublishFetch();
+        const detail = await store.getLeadDetail(
+          seeded.userId,
+          seeded.lead.id,
+        );
+        assert.ok(detail);
+
+        const blockedAt = new Date(Date.now() + 1_000);
+        const blocked = await sendAutomatedReplyForScheduledItem({
+          store,
+          userId: seeded.userId,
+          history: seeded.history!,
+          item: {
+            post: detail.post,
+            analysis: detail.analysis,
+            leadId: detail.id,
+          },
+          schedule: seeded.schedule,
+          trigger: "hourly",
+          now: () => blockedAt,
+          deadlineAt: blockedAt.getTime() + 30_000,
+        });
+        assert.equal(blocked.kind, "incomplete");
+        assert.equal(calls.length, 0);
+        const activeDuringBackoff = await store.listAutomationAlerts(
+          seeded.userId,
+        );
+        assert.ok(
+          activeDuringBackoff.some(
+            (alert) => alert.alertKey === "auto_reply_global_error",
+          ),
+        );
+
+        const afterBackoff = new Date(blockedAt.getTime() + 301_000);
+        const sent = await sendAutomatedReplyForScheduledItem({
+          store,
+          userId: seeded.userId,
+          history: seeded.history!,
+          item: {
+            post: detail.post,
+            analysis: detail.analysis,
+            leadId: detail.id,
+          },
+          schedule: seeded.schedule,
+          trigger: "hourly",
+          now: () => afterBackoff,
+          deadlineAt: afterBackoff.getTime() + 30_000,
+        });
+        assert.equal(sent.kind, "sent");
+        assert.equal(calls.length, 3);
+        const remainingAlerts = await store.listAutomationAlerts(
+          seeded.userId,
+        );
+        assert.equal(
+          remainingAlerts.some(
+            (alert) => alert.alertKey === "auto_reply_global_error",
+          ),
+          false,
+        );
+        const allAlerts = await store.listAutomationAlerts(seeded.userId, {
+          includeResolved: true,
+        });
+        assert.ok(
+          allAlerts.find(
+            (alert) => alert.alertKey === "auto_reply_global_error",
+          )?.resolvedAt,
+        );
+
+        // A success after the rate-limit event clears the stale backoff for
+        // the next automated reply on this account.
+        const second = await seedLead(store, {
+          userId: seeded.userId,
+          now: afterBackoff,
+          publishedAt,
+        });
+        const secondDetail = await store.getLeadDetail(
+          second.userId,
+          second.lead.id,
+        );
+        assert.ok(secondDetail);
+        const secondNow = new Date(afterBackoff.getTime() + 1_000);
+        const secondSent = await sendAutomatedReplyForScheduledItem({
+          store,
+          userId: second.userId,
+          history: second.history!,
+          item: {
+            post: secondDetail.post,
+            analysis: secondDetail.analysis,
+            leadId: secondDetail.id,
+          },
+          schedule: second.schedule,
+          trigger: "hourly",
+          now: () => secondNow,
+          deadlineAt: secondNow.getTime() + 30_000,
+        });
+        assert.equal(secondSent.kind, "sent");
+        assert.equal(calls.length, 6);
+      },
+    );
+  });
+
+  it("auto-resolves a global reply error alert after its cooldown expires", async () => {
+    await withPacingEnv(
+      {
+        AUTO_REPLY_MIN_INTERVAL_MS: "0",
+        AUTO_REPLY_RATE_LIMIT_BACKOFF_MS: "300000",
+        AUTO_REPLY_GLOBAL_ERROR_COOLDOWN_MS: "900000",
+      },
+      async () => {
+        const store = new DemoStore();
+        const rateLimitedUser = `global-cooldown-rate-${randomUUID()}`;
+        await store.recordAutomationEvent({
+          userId: rateLimitedUser,
+          kind: "auto_reply_global_error",
+          level: "error",
+          message: "Threads rate limit reached.",
+          metadata: { code: "rate_limited", permanent: false },
+        });
+        await store.recordAutomationAlert({
+          userId: rateLimitedUser,
+          alertKey: "auto_reply_global_error",
+          severity: "error",
+          title: "Automated replies are halted",
+          message: "Threads rate limit reached.",
+          metadata: { code: "rate_limited" },
+        });
+        const rateLimitedAlert = await store.listAutomationAlerts(
+          rateLimitedUser,
+          { includeResolved: true },
+        );
+        const rateLimitedAt = Math.max(
+          ...rateLimitedAlert.map((alert) =>
+            Date.parse(alert.lastSeenAt ?? alert.createdAt),
+          ),
+        );
+        await reconcileRecurringReplyErrorAlert(
+          store,
+          rateLimitedUser,
+          rateLimitedAt + 299_000,
+        );
+        assert.ok(
+          (await store.listAutomationAlerts(rateLimitedUser)).some(
+            (alert) => alert.alertKey === "auto_reply_global_error",
+          ),
+        );
+        await reconcileRecurringReplyErrorAlert(
+          store,
+          rateLimitedUser,
+          rateLimitedAt + 300_000,
+        );
+        assert.equal(
+          (await store.listAutomationAlerts(rateLimitedUser)).some(
+            (alert) => alert.alertKey === "auto_reply_global_error",
+          ),
+          false,
+        );
+
+        const otherGlobalUser = `global-cooldown-auth-${randomUUID()}`;
+        await store.recordAutomationEvent({
+          userId: otherGlobalUser,
+          kind: "auto_reply_global_error",
+          level: "error",
+          message: "Your Threads connection is not authorized.",
+          metadata: { code: "not_authorized", permanent: false },
+        });
+        await store.recordAutomationAlert({
+          userId: otherGlobalUser,
+          alertKey: "auto_reply_global_error",
+          severity: "error",
+          title: "Automated replies are halted",
+          message: "Your Threads connection is not authorized.",
+          metadata: { code: "not_authorized" },
+        });
+        const authAlert = await store.listAutomationAlerts(otherGlobalUser, {
+          includeResolved: true,
+        });
+        const authAt = Math.max(
+          ...authAlert.map((alert) =>
+            Date.parse(alert.lastSeenAt ?? alert.createdAt),
+          ),
+        );
+        await reconcileRecurringReplyErrorAlert(
+          store,
+          otherGlobalUser,
+          authAt + 300_000,
+        );
+        assert.ok(
+          (await store.listAutomationAlerts(otherGlobalUser)).some(
+            (alert) => alert.alertKey === "auto_reply_global_error",
+          ),
+        );
+        await reconcileRecurringReplyErrorAlert(
+          store,
+          otherGlobalUser,
+          authAt + 900_000,
+        );
+        assert.equal(
+          (await store.listAutomationAlerts(otherGlobalUser)).some(
+            (alert) => alert.alertKey === "auto_reply_global_error",
+          ),
+          false,
+        );
+      },
     );
   });
 });
