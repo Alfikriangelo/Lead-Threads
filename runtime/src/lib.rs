@@ -807,10 +807,38 @@ impl Env {
             .or_else(|_| self.var("POSTGRES_URL"))
             .or_else(|_| self.var("SUPABASE_DATABASE_URL"))
             .map_err(|_| Error::new("database connection URL is not configured"))?;
-        let db = EngineDatabase::new(url);
+        let db = shared_engine_database(&url);
         let _ = self.inner.db.set(db.clone());
         Ok(db)
     }
+}
+
+/// Process-global connection cache shared across requests.
+///
+/// Serverless runtimes create a fresh `Env` per invocation, so caching the
+/// database handle inside each `Env` opened a brand-new Postgres connection
+/// for every request. Hosted poolers (for example Supavisor session mode)
+/// cap concurrent clients far below the request rate, which exhausted the
+/// pool and failed unrelated requests with `database connection failed`.
+/// Keying on the connection URL lets warm instances reuse one connection
+/// while still honoring tests that point `Env::new` at another database.
+fn shared_engine_database(url: &str) -> EngineDatabase {
+    static SHARED_DBS: OnceLock<std::sync::Mutex<HashMap<String, EngineDatabase>>> =
+        OnceLock::new();
+    let shared = SHARED_DBS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(guard) = shared.lock() {
+        if let Some(db) = guard.get(url) {
+            return db.clone();
+        }
+    }
+    let db = EngineDatabase::new(url.to_string());
+    if let Ok(mut guard) = shared.lock() {
+        // Keep the first handle created for a URL so all callers share it.
+        guard
+            .entry(url.to_string())
+            .or_insert_with(|| db.clone());
+    }
+    db
 }
 
 struct PgState {
@@ -1071,7 +1099,16 @@ async fn ensure_connected(state: &PgState, slot: &mut Option<Client>) -> Result<
     config.connect_timeout(Duration::from_secs(15));
     let tls = make_rustls_connector()?;
     let (client, connection) = config.connect(tls).await.map_err(|error| {
-        Error::new(format!("database connection failed: {error}"))
+        // tokio_postgres collapses server FATAL errors (pool limits, auth,
+        // pause) into the opaque Display "db error"; include the source chain
+        // so production logs show the real Postgres message.
+        let mut message = format!("database connection failed: {error}");
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            message.push_str(&format!(" | caused by: {cause}"));
+            source = cause.source();
+        }
+        Error::new(message)
     })?;
     tokio::spawn(async move {
         if let Err(error) = connection.await {

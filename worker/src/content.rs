@@ -3476,7 +3476,7 @@ async fn mark_slot_skipped(
           topic, content, rationale, model_provider, status, error_message, \
           created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, 'skipped', 'skipped', ?, '', ?, 'system', \
-                 'skipped', ?, ?, ?) \
+                 'skipped', NULL, ?, ?) \
          ON CONFLICT (user_id, slot_key) DO NOTHING",
         &[
             js_str(&id),
