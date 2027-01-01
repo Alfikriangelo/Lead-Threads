@@ -1279,7 +1279,7 @@ describe("Threads home-feed supplemental search", () => {
           "owner-access-token",
           ENCRYPTION_KEY,
         ),
-        tokenExpiresAt: "2027-01-01T00:00:00.000Z",
+        tokenExpiresAt: "2030-01-01T00:00:00.000Z",
       });
       await store.saveSearchSchedule({
         userId: ownerUser.id,

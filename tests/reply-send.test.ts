@@ -126,7 +126,7 @@ async function seedReply(
       username: "owner_threads",
       accessTokenEncrypted: encryptSecret("access-token-123", ENCRYPTION_KEY),
       tokenExpiresAt:
-        options.tokenExpiresAt ?? "2027-01-01T00:00:00.000Z",
+        options.tokenExpiresAt ?? "2030-01-01T00:00:00.000Z",
     });
   }
   return { store, post, analysis, lead, reply };

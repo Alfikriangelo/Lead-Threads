@@ -147,7 +147,7 @@ async function seedConnection(store: DemoStore, userId: string): Promise<void> {
     providerUserId: "threads-user-1",
     username: "owner_threads",
     accessTokenEncrypted: encryptSecret("access-token-123", ENCRYPTION_KEY),
-    tokenExpiresAt: "2027-01-01T00:00:00.000Z",
+    tokenExpiresAt: "2030-01-01T00:00:00.000Z",
   });
 }
 
