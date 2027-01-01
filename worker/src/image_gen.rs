@@ -13,7 +13,7 @@ use worker::{Env, Method};
 use crate::api::{ApiError, ApiResult};
 use crate::http_client;
 
-pub const DEFAULT_IMAGE_MODEL: &str = "@cf/black-forest-labs/flux-1-schnell";
+pub const DEFAULT_IMAGE_MODEL: &str = "@cf/black-forest-labs/flux-2-klein-4b";
 pub const IMAGE_STORAGE_BUCKET: &str = "content-images";
 
 pub struct ImageGenConfig {
@@ -81,6 +81,29 @@ pub fn image_api_error(status: u16, payload: &Value) -> ApiError {
     ApiError::internal("Image generation failed. Please try again.")
 }
 
+/// FLUX.2 models take `multipart/form-data` with a `prompt` field; the older
+/// FLUX.1 schnell takes JSON. Build the right request body for the configured
+/// model so `WORKERS_AI_IMAGE_MODEL` can be swapped freely.
+fn build_image_request(config: &ImageGenConfig, prompt: &str) -> (String, String) {
+    if config.model.contains("flux-2") {
+        const BOUNDARY: &str = "----LeadThreadsBoundary7MA4YWxkTrZu0gW";
+        let mut body = String::new();
+        body.push_str(&format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n{prompt}\r\n"
+        ));
+        body.push_str(&format!("--{BOUNDARY}--\r\n"));
+        (
+            body,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+    } else {
+        (
+            json!({ "prompt": prompt, "steps": 4 }).to_string(),
+            "application/json".to_string(),
+        )
+    }
+}
+
 /// Generates a JPEG via the Workers AI REST endpoint.
 pub async fn generate_image(
     env: &Env,
@@ -99,13 +122,14 @@ pub async fn generate_image(
         url_escape(&config.account_id),
         encode_path_segment(&config.model)
     );
-    let body = json!({ "prompt": prompt, "steps": 4 }).to_string();
+    let (body, content_type) = build_image_request(&config, prompt);
+    let authorization = format!("Bearer {}", config.api_token);
     let response = http_client::request_with_timeout(
         Method::Post,
         &url,
         &[
-            ("Authorization", &format!("Bearer {}", config.api_token)),
-            ("Content-Type", "application/json"),
+            ("Authorization", &authorization),
+            ("Content-Type", &content_type),
             ("Accept", "application/json"),
         ],
         Some(body),
