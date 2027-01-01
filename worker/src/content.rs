@@ -31,6 +31,28 @@ const TREND_CACHE_MINUTES: i64 = 60;
 const MIN_SLOT_SAMPLES: i64 = 4;
 const LEARNED_SLOT_SAMPLES: i64 = 8;
 const SLOT_PRIOR_WEIGHT: f64 = 2.0;
+/// Minimum circular separation (WIB hours) between the two selected slots so
+/// two posts never land in back-to-back hours with the same audience.
+const MIN_SLOT_SEPARATION: i64 = 5;
+
+/// Relative Threads-audience demand per WIB hour (1.0 = average). Peaks line
+/// up with Indonesian usage patterns: morning commute, lunch break, and the
+/// 19:00-22:00 evening prime window. Insight data is blended on top of this
+/// prior, so real account performance always has the final say once enough
+/// samples exist.
+const DEMAND_WEIGHTS_WIB: [f64; 24] = [
+    0.50, 0.45, 0.40, 0.40, 0.45, 0.50, 0.70, 1.20, 1.30, 1.20, 1.00, 1.10, 1.45, 1.40, 1.00,
+    0.95, 1.05, 1.15, 1.25, 1.55, 1.60, 1.55, 1.35, 0.90,
+];
+
+fn demand_weight(hour: i64) -> f64 {
+    DEMAND_WEIGHTS_WIB[hour.rem_euclid(24) as usize]
+}
+
+fn circular_hour_distance(a: i64, b: i64) -> i64 {
+    let diff = (a - b).abs() % 24;
+    diff.min(24 - diff)
+}
 const MAX_INSIGHT_ATTEMPTS: i64 = 4;
 const MAX_INSIGHTS_PER_USER_TICK: usize = 4;
 const MAX_RECENT_POSTS_FOR_GENERATION: i64 = 30;
@@ -609,9 +631,11 @@ fn post_score(insight: &ContentPostInsight) -> f64 {
     insight.views as f64 + 5.0 * insight.engagement as f64
 }
 
-/// Chooses the two WIB publication hours. Uses actual per-post insight data
-/// grouped by WIB publish hour once at least `MIN_SLOT_SAMPLES` published posts
-/// have fetched insights; otherwise returns the 09:00/19:00 defaults.
+/// Chooses the two WIB publication hours. Ranks every hour by
+/// `smoothed insight score × audience demand weight`, so posting lands in
+/// high-demand windows even before the account has insight history, then
+/// shifts to real per-hour performance once at least `MIN_SLOT_SAMPLES`
+/// published posts have fetched insights across 2+ distinct hours.
 pub fn select_slot_hours(posts: &[ContentPost], insights: &[ContentPostInsight]) -> SlotSelection {
     let mut insights_by_post: HashMap<&str, Vec<&ContentPostInsight>> = HashMap::new();
     for insight in insights.iter().filter(|item| item.fetched_at.is_some()) {
@@ -673,21 +697,45 @@ pub fn select_slot_hours(posts: &[ContentPost], insights: &[ContentPostInsight])
 
     if sample_size < MIN_SLOT_SAMPLES || grouped.len() < 2 {
         let explanation = if sample_size == 0 {
-            "Using the 09:00 and 19:00 WIB defaults. Publish a few posts and collect insights so schedule times can be learned from actual performance.".to_string()
+            "Selected the two highest-demand WIB windows for a Threads audience. Publish posts and collect insights so your account's real performance takes over the schedule.".to_string()
         } else {
             format!(
-                "Using the 09:00 and 19:00 WIB defaults. {} of {} published posts with insights are available across {} hours; need at least {} samples across 2+ hours before learning.",
-                sample_size,
-                MIN_SLOT_SAMPLES,
-                grouped.len(),
-                MIN_SLOT_SAMPLES
+                "Selected the highest-demand WIB windows, blended with {} of {} published posts with insights; need at least {} samples across 2+ hours before your account's performance fully drives the schedule.",
+                sample_size, MIN_SLOT_SAMPLES, MIN_SLOT_SAMPLES
             )
         };
-        return SlotSelection::defaults(explanation, sample_size, hour_stats);
+        let confidence = if sample_size > 0 {
+            "learning"
+        } else {
+            "default"
+        };
+        let mut hours = top_demand_hours(&hour_stats, global_mean, false);
+        hours.sort_unstable();
+        hours.dedup();
+        return SlotSelection {
+            hours: if hours.len() == 2 {
+                hours
+            } else {
+                DEFAULT_SLOT_HOURS_WIB.to_vec()
+            },
+            source: "demand_prior".to_string(),
+            confidence: confidence.to_string(),
+            sample_size,
+            distinct_hours: grouped.len() as i64,
+            minimum_samples: MIN_SLOT_SAMPLES,
+            explanation,
+            hour_stats,
+        };
     }
 
-    let top_two = hour_stats.iter().take(2).map(|stat| stat.hour).collect::<Vec<_>>();
+    let top_two = top_demand_hours(&hour_stats, global_mean, true);
     let mut hours = top_two;
+    if hours.len() < 2 {
+        // Fewer than two well-separated sampled hours: fill the remaining
+        // slot from the demand prior instead of clustering both posts into
+        // adjacent hours.
+        hours = top_demand_hours(&hour_stats, global_mean, false);
+    }
     hours.sort_unstable();
     hours.dedup();
     if hours.len() < 2 {
@@ -703,7 +751,7 @@ pub fn select_slot_hours(posts: &[ContentPost], insights: &[ContentPostInsight])
         "learning"
     };
     let explanation = format!(
-        "Selected {:02}:00 and {:02}:00 WIB from {} published posts with insights, weighted toward views and engagement with smoothing so small samples do not overfit.",
+        "Selected {:02}:00 and {:02}:00 WIB from {} published posts with insights, weighted toward views and engagement plus audience demand so posts land in high-traffic windows.",
         hours[0], hours[1], sample_size
     );
     SlotSelection {
@@ -716,6 +764,46 @@ pub fn select_slot_hours(posts: &[ContentPost], insights: &[ContentPostInsight])
         explanation,
         hour_stats,
     }
+}
+
+/// Ranks WIB hours by demand-adjusted performance and greedily picks two
+/// hours that are far enough apart. With `sampled_only`, only hours that
+/// actually have insight samples compete (the learned path); otherwise
+/// unsampled hours inherit the smoothed global mean so the audience-demand
+/// prior decides the ranking until real insight data accumulates.
+fn top_demand_hours(hour_stats: &[HourStat], global_mean: f64, sampled_only: bool) -> Vec<i64> {
+    let mut ranked: Vec<(f64, f64, i64)> = (0..24)
+        .map(|hour| {
+            let stat = hour_stats.iter().find(|stat| stat.hour == hour);
+            let adjusted = match stat {
+                Some(stat) => stat.smoothed_score * demand_weight(hour),
+                None if sampled_only => f64::NEG_INFINITY,
+                None => global_mean * demand_weight(hour),
+            };
+            (adjusted, demand_weight(hour), hour)
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    let mut picked: Vec<i64> = Vec::new();
+    for (_, _, hour) in ranked {
+        if picked
+            .iter()
+            .any(|picked_hour| circular_hour_distance(*picked_hour, hour) < MIN_SLOT_SEPARATION)
+        {
+            continue;
+        }
+        picked.push(hour);
+        if picked.len() == 2 {
+            break;
+        }
+    }
+    picked
 }
 
 fn pick_pillar(posts: &[ContentPost]) -> &'static str {
@@ -4470,16 +4558,31 @@ mod tests {
     }
 
     #[test]
-    fn slot_selection_uses_defaults_until_enough_samples() {
+    fn slot_selection_falls_back_to_demand_peaks_until_enough_samples() {
         let posts = vec![sample_post("a", 9), sample_post("b", 19)];
         let insights = vec![
             sample_insight("a", 1000, 10),
             sample_insight("b", 100, 1),
         ];
         let selection = select_slot_hours(&posts, &insights);
-        assert_eq!(selection.hours, vec![9, 19]);
-        assert_eq!(selection.source, "default");
+        // Blended: the strongly-performing sampled hour (09:00) keeps its
+        // slot, while the weak hour is replaced by the evening demand peak.
+        assert_eq!(selection.hours, vec![9, 20]);
+        assert_eq!(selection.source, "demand_prior");
+        assert_eq!(selection.confidence, "learning");
         assert_eq!(selection.sample_size, 2);
+        // The insight sample for 09:00 still shows up in the hour stats.
+        assert!(selection.hour_stats.iter().any(|stat| stat.hour == 9));
+    }
+
+    #[test]
+    fn slot_selection_without_insights_uses_demand_peaks() {
+        let posts = vec![sample_post("a", 3)];
+        let selection = select_slot_hours(&posts, &[]);
+        assert_eq!(selection.hours, vec![12, 20]);
+        assert_eq!(selection.source, "demand_prior");
+        assert_eq!(selection.confidence, "default");
+        assert_eq!(selection.sample_size, 0);
     }
 
     #[test]

@@ -620,8 +620,12 @@ export default function ContentAutomationPanel({
                   {slotSelection.confidence === "learned"
                     ? `Learned · ${slotSelection.sampleSize} samples`
                     : slotSelection.confidence === "learning"
-                      ? `Learning · ${slotSelection.sampleSize} samples`
-                      : `Default · ${slotSelection.sampleSize}/${slotSelection.minimumSamples} samples`}
+                      ? slotSelection.source === "demand_prior"
+                        ? `Demand-aware · ${slotSelection.sampleSize}/${slotSelection.minimumSamples} samples`
+                        : `Learning · ${slotSelection.sampleSize} samples`
+                      : slotSelection.source === "demand_prior"
+                        ? "Demand-aware · waiting for insights"
+                        : `Default · ${slotSelection.sampleSize}/${slotSelection.minimumSamples} samples`}
                 </span>
               </div>
               <p className="mt-2 font-display text-xl font-semibold text-ink">
