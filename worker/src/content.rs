@@ -88,6 +88,20 @@ pub struct ContentSchedule {
     pub region: String,
     pub language: String,
     pub topic_focus: String,
+    pub tone: String,
+    pub writing_style: String,
+    pub technical_depth: String,
+    pub max_characters: i64,
+    #[serde(deserialize_with = "de_bool")]
+    pub auto_revision: bool,
+    pub max_revision: i64,
+    #[serde(deserialize_with = "de_bool")]
+    pub duplicate_detection: bool,
+    #[serde(deserialize_with = "de_bool")]
+    pub human_approval: bool,
+    pub primary_audience: String,
+    pub secondary_audience: String,
+    pub writing_personality: String,
     pub last_run_at: Option<String>,
     pub last_run_status: Option<String>,
     pub last_run_error: Option<String>,
@@ -103,8 +117,21 @@ impl ContentSchedule {
             enabled: false,
             auto_publish: false,
             region: "US".to_string(),
-            language: "en".to_string(),
+            language: "id".to_string(),
             topic_focus: String::new(),
+            tone: "casual".to_string(),
+            writing_style: "conversational".to_string(),
+            technical_depth: "intermediate".to_string(),
+            max_characters: 500,
+            auto_revision: true,
+            max_revision: 2,
+            duplicate_detection: true,
+            human_approval: true,
+            primary_audience: "Software developers".to_string(),
+            secondary_audience:
+                "Tech enthusiasts, freelancers, startup founders, business owners, digital product builders"
+                    .to_string(),
+            writing_personality: "Hands-on builder sharing practical observations".to_string(),
             last_run_at: None,
             last_run_status: None,
             last_run_error: None,
@@ -129,6 +156,8 @@ pub struct ContentPost {
     pub content: String,
     pub rationale: String,
     pub model_provider: String,
+    pub model_name: String,
+    pub prompt_version: String,
     pub source_trend_id: Option<String>,
     pub source_trend_title: Option<String>,
     pub status: String,
@@ -140,6 +169,25 @@ pub struct ContentPost {
     pub delete_error: Option<String>,
     pub deleted_at: Option<String>,
     pub publish_claimed_at: Option<String>,
+    pub topic_category: String,
+    pub audience: String,
+    pub content_angle: String,
+    pub angle_type: String,
+    pub objective: String,
+    pub key_message: String,
+    pub pain_point: String,
+    pub content_brief: String,
+    pub brief_id: Option<String>,
+    pub generation_id: Option<String>,
+    pub hook: String,
+    pub hook_type: String,
+    pub hooks_json: String,
+    pub quality_score: Option<f64>,
+    pub quality_tier: String,
+    pub revision_count: i64,
+    pub duplicate_info: String,
+    #[serde(deserialize_with = "de_bool")]
+    pub is_publishable: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -190,6 +238,9 @@ pub struct ContentPostView {
     pub post: ContentPost,
     pub insights: Vec<ContentPostInsight>,
     pub latest_insight: Option<ContentPostInsight>,
+    pub brief: Option<crate::content_ai::ContentBrief>,
+    pub reviews: Vec<crate::content_ai::ContentReview>,
+    pub duplicate_matches: Vec<crate::content_ai::DuplicateMatch>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -274,6 +325,10 @@ pub struct ContentPerformanceSummary {
     pub scheduled_posts: i64,
     pub failed_posts: i64,
     pub deleted_posts: i64,
+    pub approved_posts: i64,
+    pub needs_review_posts: i64,
+    pub average_quality_score: f64,
+    pub generation_success_rate: f64,
     pub insights_collected: i64,
     pub total_views: i64,
     pub total_engagement: i64,
@@ -305,6 +360,17 @@ pub struct ContentSettingsInput {
     pub region: String,
     pub language: String,
     pub topic_focus: String,
+    pub tone: String,
+    pub writing_style: String,
+    pub technical_depth: String,
+    pub max_characters: i64,
+    pub auto_revision: bool,
+    pub max_revision: i64,
+    pub duplicate_detection: bool,
+    pub human_approval: bool,
+    pub primary_audience: String,
+    pub secondary_audience: String,
+    pub writing_personality: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -487,7 +553,7 @@ fn strip_line_list_marker(line: &str) -> &str {
     trimmed
 }
 
-pub fn sanitize_content_text(value: &str) -> String {
+pub fn sanitize_content_text_with_limit(value: &str, max_chars: usize) -> String {
     let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
     let cleaned = normalized
         .lines()
@@ -501,7 +567,11 @@ pub fn sanitize_content_text(value: &str) -> String {
         .join("\n")
         .trim()
         .to_string();
-    truncate_content_naturally(&cleaned, CONTENT_MAX_CHARS)
+    truncate_content_naturally(&cleaned, max_chars.clamp(120, CONTENT_MAX_CHARS))
+}
+
+pub fn sanitize_content_text(value: &str) -> String {
+    sanitize_content_text_with_limit(value, CONTENT_MAX_CHARS)
 }
 
 // ---------------------------------------------------------------------------
@@ -777,19 +847,32 @@ fn curated_topics(language: &str) -> Vec<TrendingTopic> {
 // ---------------------------------------------------------------------------
 
 const SCHEDULE_COLUMNS: &str = "user_id AS userId, enabled, auto_publish AS autoPublish, \
-    region, language, topic_focus AS topicFocus, last_run_at AS lastRunAt, \
+    region, language, topic_focus AS topicFocus, tone, writing_style AS writingStyle, \
+    technical_depth AS technicalDepth, max_characters AS maxCharacters, \
+    auto_revision AS autoRevision, max_revision AS maxRevision, \
+    duplicate_detection AS duplicateDetection, human_approval AS humanApproval, \
+    primary_audience AS primaryAudience, secondary_audience AS secondaryAudience, \
+    writing_personality AS writingPersonality, last_run_at AS lastRunAt, \
     last_run_status AS lastRunStatus, last_run_error AS lastRunError, \
     created_at AS createdAt, updated_at AS updatedAt";
 
 const POST_COLUMNS: &str = "id, user_id AS userId, slot_key AS slotKey, \
     scheduled_for AS scheduledFor, wib_date AS wibDate, wib_hour AS wibHour, \
     pillar, format, topic, content, rationale, model_provider AS modelProvider, \
+    model_name AS modelName, prompt_version AS promptVersion, \
     source_trend_id AS sourceTrendId, source_trend_title AS sourceTrendTitle, \
     status, attempts, remote_post_id AS remotePostId, permalink, \
     published_at AS publishedAt, error_message AS errorMessage, \
     delete_error AS deleteError, deleted_at AS deletedAt, \
-    publish_claimed_at AS publishClaimedAt, created_at AS createdAt, \
-    updated_at AS updatedAt";
+    publish_claimed_at AS publishClaimedAt, topic_category AS topicCategory, \
+    audience, content_angle AS contentAngle, angle_type AS angleType, \
+    objective, key_message AS keyMessage, pain_point AS painPoint, \
+    content_brief AS contentBrief, brief_id AS briefId, \
+    generation_id AS generationId, hook, hook_type AS hookType, \
+    hooks_json AS hooksJson, quality_score AS qualityScore, \
+    quality_tier AS qualityTier, revision_count AS revisionCount, \
+    duplicate_info AS duplicateInfo, is_publishable AS isPublishable, \
+    created_at AS createdAt, updated_at AS updatedAt";
 
 const INSIGHT_COLUMNS: &str = "id, user_id AS userId, content_post_id AS contentPostId, \
     remote_post_id AS remotePostId, stage, views, likes, replies, reposts, quotes, \
@@ -828,11 +911,23 @@ pub async fn save_schedule(
     db::execute(
         db,
         "INSERT INTO content_schedules \
-         (user_id, enabled, auto_publish, region, language, topic_focus, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+         (user_id, enabled, auto_publish, region, language, topic_focus, tone, \
+          writing_style, technical_depth, max_characters, auto_revision, max_revision, \
+          duplicate_detection, human_approval, primary_audience, secondary_audience, \
+          writing_personality, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, \
          auto_publish = excluded.auto_publish, region = excluded.region, \
          language = excluded.language, topic_focus = excluded.topic_focus, \
+         tone = excluded.tone, writing_style = excluded.writing_style, \
+         technical_depth = excluded.technical_depth, \
+         max_characters = excluded.max_characters, \
+         auto_revision = excluded.auto_revision, max_revision = excluded.max_revision, \
+         duplicate_detection = excluded.duplicate_detection, \
+         human_approval = excluded.human_approval, \
+         primary_audience = excluded.primary_audience, \
+         secondary_audience = excluded.secondary_audience, \
+         writing_personality = excluded.writing_personality, \
          updated_at = excluded.updated_at",
         &[
             js_str(user_id),
@@ -841,6 +936,17 @@ pub async fn save_schedule(
             js_str(&input.region),
             js_str(&input.language),
             js_str(&input.topic_focus),
+            js_str(&input.tone),
+            js_str(&input.writing_style),
+            js_str(&input.technical_depth),
+            js_int(input.max_characters),
+            js_int(if input.auto_revision { 1 } else { 0 }),
+            js_int(input.max_revision),
+            js_int(if input.duplicate_detection { 1 } else { 0 }),
+            js_int(if input.human_approval { 1 } else { 0 }),
+            js_str(&input.primary_audience),
+            js_str(&input.secondary_audience),
+            js_str(&input.writing_personality),
             js_str(&now),
             js_str(&now),
         ],
@@ -1017,13 +1123,39 @@ fn attach_insights(
                 a_time.cmp(&b_time).then_with(|| a.stage.cmp(&b.stage))
             });
             let latest_insight = best_insight_for_post(&items).cloned();
+            let brief = serde_json::from_str::<crate::content_ai::ContentBrief>(&post.content_brief).ok();
+            let duplicate_matches = serde_json::from_str::<Vec<crate::content_ai::DuplicateMatch>>(
+                &post.duplicate_info,
+            )
+            .unwrap_or_default();
             ContentPostView {
                 post,
                 insights: items,
                 latest_insight,
+                brief,
+                reviews: Vec::new(),
+                duplicate_matches,
             }
         })
         .collect()
+}
+
+fn attach_reviews_to_views(
+    mut views: Vec<ContentPostView>,
+    reviews: &[crate::content_ai::ContentReview],
+) -> Vec<ContentPostView> {
+    let mut by_post: HashMap<&str, Vec<crate::content_ai::ContentReview>> = HashMap::new();
+    for review in reviews {
+        if let Some(post_id) = review.content_post_id.as_deref() {
+            by_post.entry(post_id).or_default().push(review.clone());
+        }
+    }
+    for view in &mut views {
+        if let Some(items) = by_post.remove(view.post.id.as_str()) {
+            view.reviews = items;
+        }
+    }
+    views
 }
 
 pub async fn get_post_view(
@@ -1036,10 +1168,24 @@ pub async fn get_post_view(
     };
     let insights = list_insights_for_post(db, user_id, post_id).await?;
     let latest_insight = best_insight_for_post(&insights).cloned();
+    let brief = serde_json::from_str::<crate::content_ai::ContentBrief>(&post.content_brief).ok();
+    let duplicate_matches = serde_json::from_str::<Vec<crate::content_ai::DuplicateMatch>>(
+        &post.duplicate_info,
+    )
+    .unwrap_or_default();
+    let reviews = crate::content_ai::list_reviews_for_user(db, user_id)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|review| review.content_post_id.as_deref() == Some(post_id))
+        .collect();
     Ok(Some(ContentPostView {
         post,
         insights,
         latest_insight,
+        brief,
+        reviews,
+        duplicate_matches,
     }))
 }
 
@@ -1053,60 +1199,11 @@ pub async fn list_post_views(
     let posts = list_posts(db, user_id, limit, offset, status).await?;
     let total = count_posts(db, user_id, status).await?;
     let insights = list_insights_for_user(db, user_id).await?;
-    Ok((attach_insights(posts, &insights), total))
-}
-
-struct NewPostInput<'a> {
-    user_id: &'a str,
-    slot_key: &'a str,
-    scheduled_for: &'a str,
-    wib_date: &'a str,
-    wib_hour: i64,
-    pillar: &'a str,
-    format: &'a str,
-    topic: &'a str,
-    content: &'a str,
-    rationale: &'a str,
-    model_provider: &'a str,
-    source_trend_id: Option<&'a str>,
-    source_trend_title: Option<&'a str>,
-    status: &'a str,
-}
-
-async fn insert_post(db: &EngineDatabase, input: &NewPostInput<'_>) -> ApiResult<ContentPost> {
-    let id = new_id();
-    let now = now_iso();
-    db::execute(
-        db,
-        "INSERT INTO content_posts \
-         (id, user_id, slot_key, scheduled_for, wib_date, wib_hour, pillar, format, \
-          topic, content, rationale, model_provider, source_trend_id, \
-          source_trend_title, status, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        &[
-            js_str(&id),
-            js_str(input.user_id),
-            js_str(input.slot_key),
-            js_str(input.scheduled_for),
-            js_str(input.wib_date),
-            js_int(input.wib_hour),
-            js_str(input.pillar),
-            js_str(input.format),
-            js_str(input.topic),
-            js_str(input.content),
-            js_str(input.rationale),
-            js_str(input.model_provider),
-            js_opt(input.source_trend_id),
-            js_opt(input.source_trend_title),
-            js_str(input.status),
-            js_str(&now),
-            js_str(&now),
-        ],
-    )
-    .await?;
-    get_post(db, input.user_id, &id)
-        .await?
-        .ok_or_else(|| ApiError::internal("content post missing after insert"))
+    let reviews = crate::content_ai::list_reviews_for_user(db, user_id)
+        .await
+        .unwrap_or_default();
+    let views = attach_reviews_to_views(attach_insights(posts, &insights), &reviews);
+    Ok((views, total))
 }
 
 pub async fn update_post_content(
@@ -1118,7 +1215,10 @@ pub async fn update_post_content(
     let Some(post) = get_post(db, user_id, post_id).await? else {
         return Err(ApiError::not_found("Content post not found."));
     };
-    if !matches!(post.status.as_str(), "draft" | "approved" | "failed") {
+    if !matches!(
+        post.status.as_str(),
+        "draft" | "needs_review" | "approved" | "scheduled" | "failed"
+    ) {
         return Err(ApiError::conflict(
             "CONTENT_NOT_EDITABLE",
             "Only drafts waiting to be published can be edited.",
@@ -1142,7 +1242,7 @@ pub async fn update_post_content(
     let result = db::execute(
         db,
         "UPDATE content_posts SET content = ?, updated_at = ? \
-         WHERE id = ? AND user_id = ? AND status IN ('draft', 'approved', 'failed')",
+         WHERE id = ? AND user_id = ? AND status IN ('draft', 'needs_review', 'approved', 'scheduled', 'failed')",
         &[
             js_str(trimmed),
             js_str(&now),
@@ -1177,22 +1277,22 @@ pub async fn approve_post(
     let Some(post) = get_post(db, user_id, post_id).await? else {
         return Err(ApiError::not_found("Content post not found."));
     };
-    if post.status == "approved" {
+    if matches!(post.status.as_str(), "approved" | "scheduled") {
         return get_post_view(db, user_id, post_id)
             .await?
             .ok_or_else(|| ApiError::not_found("Content post not found."));
     }
-    if post.status != "draft" {
+    if !matches!(post.status.as_str(), "draft" | "needs_review" | "failed") {
         return Err(ApiError::conflict(
             "CONTENT_NOT_APPROVABLE",
-            "Only draft posts can be approved.",
+            "Only draft, failed, or needs-review posts can be approved.",
         ));
     }
     let now = now_iso();
     db::execute(
         db,
         "UPDATE content_posts SET status = 'approved', updated_at = ? \
-         WHERE id = ? AND user_id = ? AND status = 'draft'",
+         WHERE id = ? AND user_id = ? AND status IN ('draft', 'needs_review', 'failed')",
         &[js_str(&now), js_str(post_id), js_str(user_id)],
     )
     .await?;
@@ -1370,17 +1470,6 @@ pub async fn refresh_trends(
 // Content generation
 // ---------------------------------------------------------------------------
 
-struct GeneratedDraft {
-    topic: String,
-    content: String,
-    rationale: String,
-    model_provider: String,
-    pillar: String,
-    format: String,
-    source_trend_id: Option<String>,
-    source_trend_title: Option<String>,
-}
-
 fn pick_trend_candidate(
     trends: &[ContentTrend],
     recent_posts: &[ContentPost],
@@ -1425,23 +1514,112 @@ impl ContentTrend {
     }
 }
 
+async fn insert_generated_post(
+    db: &EngineDatabase,
+    user_id: &str,
+    slot_key: &str,
+    scheduled_for: &str,
+    wib_date: &str,
+    wib_hour: i64,
+    draft: &GeneratedDraft,
+) -> ApiResult<ContentPost> {
+    let id = new_id();
+    let now = now_iso();
+    let pipeline = &draft.pipeline;
+    let brief_json = serde_json::to_string(&pipeline.brief).unwrap_or_else(|_| "{}".to_string());
+    let hooks_json = serde_json::to_string(&pipeline.hooks).unwrap_or_else(|_| "[]".to_string());
+    let duplicates_json =
+        serde_json::to_string(&pipeline.duplicates).unwrap_or_else(|_| "[]".to_string());
+    let insert_result = db::execute(
+        db,
+        "INSERT INTO content_posts \
+         (id, user_id, slot_key, scheduled_for, wib_date, wib_hour, pillar, format, \
+          topic, content, rationale, model_provider, model_name, prompt_version, \
+          source_trend_id, source_trend_title, status, created_at, updated_at, \
+          topic_category, audience, content_angle, angle_type, objective, key_message, \
+          pain_point, content_brief, brief_id, generation_id, hook, hook_type, \
+          hooks_json, quality_score, quality_tier, revision_count, duplicate_info, \
+          is_publishable) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        &[
+            js_str(&id),
+            js_str(user_id),
+            js_str(slot_key),
+            js_str(scheduled_for),
+            js_str(wib_date),
+            js_int(wib_hour),
+            js_str(&pipeline.brief.pillar),
+            js_str(&pipeline.brief.format),
+            js_str(&pipeline.topic),
+            js_str(&pipeline.content),
+            js_str(&pipeline.rationale),
+            js_str(&pipeline.model_provider),
+            js_str(&pipeline.model_name),
+            js_str(&pipeline.prompt_version),
+            js_opt(draft.source_trend_id.as_deref()),
+            js_opt(draft.source_trend_title.as_deref()),
+            js_str(&pipeline.status),
+            js_str(&now),
+            js_str(&now),
+            js_str(&pipeline.topic_analysis.category),
+            js_str(&pipeline.brief.audience),
+            js_str(&pipeline.selected_angle.angle),
+            js_str(&pipeline.selected_angle.angle_type),
+            js_str(&pipeline.brief.objective),
+            js_str(&pipeline.brief.key_message),
+            js_str(&pipeline.brief.pain_point),
+            js_str(&brief_json),
+            js_opt(Some(&pipeline.brief_id)),
+            js_opt(Some(&pipeline.generation_id)),
+            js_str(&pipeline.hook),
+            js_str(&pipeline.hook_type),
+            js_str(&hooks_json),
+            JsValue::from_f64(pipeline.quality_score),
+            js_str(&pipeline.quality_tier),
+            js_int(pipeline.revision_count),
+            js_str(&duplicates_json),
+            js_int(if pipeline.is_publishable { 1 } else { 0 }),
+        ],
+    )
+    .await;
+    if let Err(error) = insert_result {
+        crate::content_ai::mark_generation_failed_after_pipeline(
+            db,
+            user_id,
+            &pipeline.generation_id,
+            &error.code,
+            &error.message,
+        )
+        .await;
+        return Err(error);
+    }
+    crate::content_ai::attach_pipeline_to_post(db, user_id, &id, pipeline).await?;
+    get_post(db, user_id, &id)
+        .await?
+        .ok_or_else(|| ApiError::internal("content post missing after insert"))
+}
+
+struct GeneratedDraft {
+    pipeline: crate::content_ai::PipelineResult,
+    source_trend_id: Option<String>,
+    source_trend_title: Option<String>,
+}
+
 async fn generate_draft_content(
     env: &Env,
     db: &EngineDatabase,
     schedule: &ContentSchedule,
     recent_posts: &[ContentPost],
     deadline_at: f64,
+    trigger: &str,
+    slot_key: Option<&str>,
+    request_id: Option<&str>,
 ) -> ApiResult<GeneratedDraft> {
     let recent_topics = recent_posts
         .iter()
         .filter(|post| post.status != "skipped")
         .map(|post| post.topic.clone())
-        .collect::<Vec<_>>();
-    let recent_content = recent_posts
-        .iter()
-        .filter(|post| !post.content.trim().is_empty())
-        .map(|post| post.content.clone())
-        .take(8)
         .collect::<Vec<_>>();
     let snapshot = refresh_trends(
         env,
@@ -1474,7 +1652,7 @@ async fn generate_draft_content(
             })
             .collect();
     }
-    let (mut topic, mut trend_description, trend_id, trend_title) =
+    let (mut topic, trend_description, trend_id, trend_title) =
         pick_trend_candidate(&trends, recent_posts, &recent_topics).unwrap_or_else(|| {
             let focus = schedule.topic_focus.trim();
             (
@@ -1495,150 +1673,39 @@ async fn generate_draft_content(
         };
         topic = format!("{} ({})", truncate_chars(&topic, 90), angle);
     }
-    let language = schedule.language.clone();
-    let initial_pillar = pick_pillar(recent_posts).to_string();
-    let initial_format = pick_format(recent_posts, &initial_pillar).to_string();
-    let initial_pillar_index = PILLARS
-        .iter()
-        .position(|item| *item == initial_pillar)
-        .unwrap_or(0);
-    let initial_format_index = FORMATS
-        .iter()
-        .position(|item| *item == initial_format)
-        .unwrap_or(0);
-    let mut prompt_recent_content = recent_content.iter().take(4).cloned().collect::<Vec<_>>();
-    let mut last_validation_error: Option<String> = None;
-    let mut timed_out = false;
-
-    // Drafts are AI-only. If the AI writer fails or returns unusable text,
-    // surface the failure and retry later instead of persisting a deterministic
-    // template post.
-    for attempt in 0..MAX_AI_DRAFT_ATTEMPTS {
-        if now_ms() >= deadline_at {
-            timed_out = true;
-            break;
-        }
-        let pillar = if attempt == 0 {
-            initial_pillar.clone()
+    // Drafts are AI-only. The pipeline runs Topic Intelligence -> Angles ->
+    // Brief -> Writer/Hooks -> Reviewer -> bounded automatic revision ->
+    // duplicate detection. Failures are surfaced and audited instead of
+    // persisting deterministic template posts.
+    let options = crate::content_ai::GenerationOptions {
+        topic,
+        description: trend_description,
+        trend_id: trend_id.clone(),
+        trend_title: trend_title.clone(),
+        allow_reused_topic: false,
+        trigger: if trigger.is_empty() {
+            "manual".to_string()
         } else {
-            PILLARS[(initial_pillar_index + attempt) % PILLARS.len()].to_string()
-        };
-        let format = if attempt == 0 {
-            initial_format.clone()
-        } else {
-            FORMATS[(initial_format_index + attempt) % FORMATS.len()].to_string()
-        };
-        let result = crate::ai::generate_tech_post(
-            env,
-            &language,
-            &pillar,
-            &format,
-            &trend_title.clone().unwrap_or_else(|| topic.clone()),
-            &trend_description,
-            &schedule.topic_focus,
-            &recent_topics
-                .iter()
-                .take(12)
-                .cloned()
-                .collect::<Vec<_>>(),
-            &prompt_recent_content,
-            Some(deadline_at),
-        )
-        .await;
-        match result {
-            Ok((content, ai_topic, rationale, provider)) => {
-                let content = sanitize_content_text(&content);
-                let reject_reason = if content.chars().count() < 40 {
-                    Some("AI draft was too short after normalization.")
-                } else if is_duplicate_content(&content, &recent_content) {
-                    Some("AI draft duplicated a recent post.")
-                } else if is_hard_sell_content(&content) {
-                    Some("AI draft contained hard-selling wording.")
-                } else {
-                    None
-                };
-                if let Some(reason) = reject_reason {
-                    last_validation_error = Some(reason.to_string());
-                    prompt_recent_content.insert(0, content);
-                    prompt_recent_content.truncate(4);
-                    continue;
-                }
-                let topic_label =
-                    if ai_topic.trim().is_empty() || topic_recently_used(&ai_topic, &recent_topics) {
-                        topic.clone()
-                    } else {
-                        truncate_chars(ai_topic.trim(), 120)
-                    };
-                return Ok(GeneratedDraft {
-                    topic: topic_label,
-                    content,
-                    rationale,
-                    model_provider: provider,
-                    pillar,
-                    format,
-                    source_trend_id: trend_id.clone(),
-                    source_trend_title: trend_title.clone(),
-                });
-            }
-            Err(error) => {
-                let code = error.code();
-                let message = truncate_chars(&error.message(), 240);
-                let api_error = crate::ai::ai_error_to_api(error);
-                record_event_safe(
-                    db,
-                    &schedule.user_id,
-                    "content_draft_failed",
-                    "error",
-                    "AI content draft generation failed.",
-                    Some(&json!({
-                        "code": code,
-                        "error": message,
-                        "pillar": pillar,
-                        "format": format,
-                        "topic": topic,
-                        "attempt": attempt + 1,
-                    })),
-                )
-                .await;
-                return Err(api_error);
-            }
-        }
-    }
-
-    let (code, message, status) = if timed_out {
-        (
-            "AI_TIMEOUT",
-            "AI writer did not finish before the generation deadline. Please try again.",
-            504,
-        )
-    } else {
-        (
-            "AI_INVALID_RESPONSE",
-            "AI writer could not produce a valid draft. Please try again.",
-            502,
-        )
+            trigger.to_string()
+        },
+        slot_key: slot_key.map(str::to_string),
+        request_id: request_id.map(str::to_string),
+        ..Default::default()
     };
-    let reason = if timed_out {
-        "AI writer did not finish before the generation deadline.".to_string()
-    } else {
-        last_validation_error
-            .unwrap_or_else(|| "AI writer did not produce a valid draft.".to_string())
-    };
-    record_event_safe(
+    let pipeline = crate::content_ai::run_content_pipeline(
+        env,
         db,
-        &schedule.user_id,
-        "content_draft_failed",
-        "error",
-        "AI content draft generation failed.",
-        Some(&json!({
-            "code": code,
-            "error": reason,
-            "topic": topic,
-            "attempts": MAX_AI_DRAFT_ATTEMPTS,
-        })),
+        schedule,
+        recent_posts,
+        &options,
+        deadline_at,
     )
-    .await;
-    Err(ApiError::new(code, message, status))
+    .await?;
+    Ok(GeneratedDraft {
+        pipeline,
+        source_trend_id: trend_id,
+        source_trend_title: trend_title,
+    })
 }
 
 async fn generate_post_for_slot(
@@ -1663,26 +1730,26 @@ async fn generate_post_for_slot(
         None,
     )
     .await?;
-    let draft = generate_draft_content(env, db, schedule, &recent_posts, deadline_at).await?;
-    let scheduled_for = date_iso_from_ms(scheduled_for_ms);
-    let post = insert_post(
+    let draft = generate_draft_content(
+        env,
         db,
-        &NewPostInput {
-            user_id: &schedule.user_id,
-            slot_key: &slot_key,
-            scheduled_for: &scheduled_for,
-            wib_date,
-            wib_hour: hour,
-            pillar: &draft.pillar,
-            format: &draft.format,
-            topic: &draft.topic,
-            content: &draft.content,
-            rationale: &draft.rationale,
-            model_provider: &draft.model_provider,
-            source_trend_id: draft.source_trend_id.as_deref(),
-            source_trend_title: draft.source_trend_title.as_deref(),
-            status: "draft",
-        },
+        schedule,
+        &recent_posts,
+        deadline_at,
+        "scheduled",
+        Some(&slot_key),
+        None,
+    )
+    .await?;
+    let scheduled_for = date_iso_from_ms(scheduled_for_ms);
+    let post = insert_generated_post(
+        db,
+        &schedule.user_id,
+        &slot_key,
+        &scheduled_for,
+        wib_date,
+        hour,
+        &draft,
     )
     .await?;
     record_event_safe(
@@ -1697,6 +1764,9 @@ async fn generate_post_for_slot(
             "pillar": post.pillar,
             "format": post.format,
             "scheduledFor": scheduled_for,
+            "qualityScore": post.quality_score,
+            "qualityTier": post.quality_tier,
+            "status": post.status,
         })),
     )
     .await;
@@ -1708,6 +1778,15 @@ pub async fn generate_manual_draft(
     db: &EngineDatabase,
     user_id: &str,
 ) -> ApiResult<ContentPostView> {
+    generate_manual_draft_with_request(env, db, user_id, None).await
+}
+
+pub async fn generate_manual_draft_with_request(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    request_id: Option<&str>,
+) -> ApiResult<ContentPostView> {
     let schedule = get_effective_schedule(db, user_id).await?;
     let recent_posts = list_posts(
         db,
@@ -1717,8 +1796,19 @@ pub async fn generate_manual_draft(
         None,
     )
     .await?;
-    let deadline = now_ms() + 35_000.0;
-    let draft = generate_draft_content(env, db, &schedule, &recent_posts, deadline).await?;
+    let deadline = now_ms() + 110_000.0;
+    let slot_key = format!("manual|{}", new_id());
+    let draft = generate_draft_content(
+        env,
+        db,
+        &schedule,
+        &recent_posts,
+        deadline,
+        "manual",
+        Some(&slot_key),
+        request_id,
+    )
+    .await?;
     let now_ms_value = now_ms();
     let (wib_date, wib_hour) = wib_parts_from_ms(now_ms_value).unwrap_or_else(|| {
         (
@@ -1726,26 +1816,15 @@ pub async fn generate_manual_draft(
             0,
         )
     });
-    let slot_key = format!("manual|{}", new_id());
     let scheduled_for = now_iso();
-    let post = insert_post(
+    let post = insert_generated_post(
         db,
-        &NewPostInput {
-            user_id,
-            slot_key: &slot_key,
-            scheduled_for: &scheduled_for,
-            wib_date: &wib_date,
-            wib_hour,
-            pillar: &draft.pillar,
-            format: &draft.format,
-            topic: &draft.topic,
-            content: &draft.content,
-            rationale: &draft.rationale,
-            model_provider: &draft.model_provider,
-            source_trend_id: draft.source_trend_id.as_deref(),
-            source_trend_title: draft.source_trend_title.as_deref(),
-            status: "draft",
-        },
+        user_id,
+        &slot_key,
+        &scheduled_for,
+        &wib_date,
+        wib_hour,
+        &draft,
     )
     .await?;
     record_event_safe(
@@ -1754,10 +1833,785 @@ pub async fn generate_manual_draft(
         "content_draft_generated",
         "info",
         "Generated a manual tech content draft.",
-        Some(&json!({ "postId": post.id, "trigger": "manual" })),
+        Some(&json!({
+            "postId": post.id,
+            "trigger": "manual",
+            "qualityScore": post.quality_score,
+            "qualityTier": post.quality_tier,
+            "status": post.status,
+        })),
     )
     .await;
     get_post_view(db, user_id, &post.id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Content post not found."))
+}
+
+pub async fn analyze_topic_for_user(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    topic: &str,
+    description: &str,
+) -> ApiResult<Value> {
+    let schedule = get_effective_schedule(db, user_id).await?;
+    let posts = list_posts(db, user_id, MAX_RECENT_POSTS_FOR_GENERATION, 0, None).await?;
+    let recent_topics: Vec<String> = posts
+        .iter()
+        .filter(|post| post.status != "deleted")
+        .map(|post| post.topic.clone())
+        .take(12)
+        .collect();
+    let deadline = now_ms() + 45_000.0;
+    let (analysis, meta) = crate::content_ai::analyze_topic_endpoint(
+        env,
+        &schedule,
+        topic,
+        description,
+        &recent_topics,
+        deadline,
+    )
+    .await?;
+    Ok(json!({
+        "analysis": analysis,
+        "modelProvider": "groq",
+        "modelName": meta.model,
+        "promptTokens": meta.usage.prompt_tokens,
+        "completionTokens": meta.usage.completion_tokens,
+        "totalTokens": meta.usage.total(),
+        "estimatedCostUsd": crate::content_ai::estimate_post_cost_usd(env, meta.usage),
+        "promptVersion": crate::content_ai::CONTENT_PROMPT_VERSION,
+    }))
+}
+
+pub async fn generate_angles_for_user(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    analysis: crate::content_ai::TopicAnalysis,
+    topic: Option<&str>,
+    description: &str,
+) -> ApiResult<Value> {
+    let schedule = get_effective_schedule(db, user_id).await?;
+    let posts = list_posts(db, user_id, MAX_RECENT_POSTS_FOR_GENERATION, 0, None).await?;
+    let recent_angles: Vec<String> = posts
+        .iter()
+        .filter(|post| post.status != "deleted" && !post.content_angle.trim().is_empty())
+        .map(|post| post.content_angle.clone())
+        .take(12)
+        .collect();
+    let recent_angle_types: Vec<String> = posts
+        .iter()
+        .filter(|post| post.status != "deleted" && !post.angle_type.trim().is_empty())
+        .map(|post| post.angle_type.clone())
+        .take(12)
+        .collect();
+    let deadline = now_ms() + 45_000.0;
+    let (angles, meta) = crate::content_ai::generate_angles_endpoint(
+        env,
+        &schedule,
+        &analysis,
+        &recent_angles,
+        &recent_angle_types,
+        deadline,
+    )
+    .await?;
+    let _ = (topic, description);
+    Ok(json!({
+        "angles": angles,
+        "modelProvider": "groq",
+        "modelName": meta.model,
+        "totalTokens": meta.usage.total(),
+        "estimatedCostUsd": crate::content_ai::estimate_post_cost_usd(env, meta.usage),
+        "promptVersion": crate::content_ai::CONTENT_PROMPT_VERSION,
+    }))
+}
+
+pub async fn generate_brief_for_user(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    analysis: crate::content_ai::TopicAnalysis,
+    angle: crate::content_ai::ContentAngle,
+) -> ApiResult<Value> {
+    let schedule = get_effective_schedule(db, user_id).await?;
+    let posts = list_posts(db, user_id, MAX_RECENT_POSTS_FOR_GENERATION, 0, None).await?;
+    let recent_pillars: Vec<String> = posts
+        .iter()
+        .filter(|post| post.status != "deleted")
+        .map(|post| post.pillar.clone())
+        .take(10)
+        .collect();
+    let recent_formats: Vec<String> = posts
+        .iter()
+        .filter(|post| post.status != "deleted")
+        .map(|post| post.format.clone())
+        .take(10)
+        .collect();
+    let recent_topics: Vec<String> = posts
+        .iter()
+        .filter(|post| post.status != "deleted")
+        .map(|post| post.topic.clone())
+        .take(12)
+        .collect();
+    let deadline = now_ms() + 45_000.0;
+    let (mut brief, meta) = crate::content_ai::generate_brief_endpoint(
+        env,
+        &schedule,
+        &analysis,
+        &angle,
+        &recent_pillars,
+        &recent_formats,
+        &recent_topics,
+        deadline,
+    )
+    .await?;
+    brief.angle = angle.angle.clone();
+    brief.angle_type = angle.angle_type.clone();
+    if let Err(message) = crate::content_ai::validate_content_brief(&brief) {
+        return Err(ApiError::new(
+            "AI_INVALID_RESPONSE",
+            format!("AI could not produce a valid content brief: {message}"),
+            502,
+        ));
+    }
+    Ok(json!({
+        "brief": brief,
+        "modelProvider": "groq",
+        "modelName": meta.model,
+        "totalTokens": meta.usage.total(),
+        "estimatedCostUsd": crate::content_ai::estimate_post_cost_usd(env, meta.usage),
+        "promptVersion": crate::content_ai::CONTENT_PROMPT_VERSION,
+    }))
+}
+
+pub async fn check_duplicates_for_user(
+    db: &EngineDatabase,
+    user_id: &str,
+    content: &str,
+    topic: &str,
+    angle: &str,
+    angle_type: &str,
+    exclude_post_id: Option<&str>,
+) -> ApiResult<Value> {
+    let posts = list_posts(db, user_id, 60, 0, None).await?;
+    let recent: Vec<(String, String, String, String, String, String, String)> = posts
+        .iter()
+        .filter(|post| post.status != "deleted" && post.status != "skipped")
+        .filter(|post| exclude_post_id.map(|id| id != post.id).unwrap_or(true))
+        .filter(|post| !post.content.trim().is_empty())
+        .take(40)
+        .map(|post| {
+            (
+                post.id.clone(),
+                post.topic.clone(),
+                post.content.clone(),
+                post.pillar.clone(),
+                post.format.clone(),
+                post.content_angle.clone(),
+                post.angle_type.clone(),
+            )
+        })
+        .collect();
+    let matches = crate::content_ai::detect_duplicates(
+        content,
+        topic,
+        angle,
+        angle_type,
+        &recent,
+        exclude_post_id,
+    );
+    let high = crate::content_ai::has_high_duplicate(&matches);
+    Ok(json!({
+        "duplicate": high,
+        "highSimilarity": high,
+        "matches": matches,
+        "checkedPosts": recent.len(),
+        "note": "Duplicate detection never deletes content; you can still continue with generation.",
+    }))
+}
+
+pub async fn get_content_insights_for_user(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+) -> ApiResult<Value> {
+    let posts = list_posts(db, user_id, 200, 0, None).await?;
+    let insights = list_insights_for_user(db, user_id).await?;
+    let mut performance = compute_performance(&posts, &insights);
+    #[derive(Deserialize)]
+    struct GenerationSuccessRow {
+        total: i64,
+        completed: i64,
+    }
+    if let Ok(Some(row)) = db::query_first::<GenerationSuccessRow>(
+        db,
+        "SELECT COUNT(*) AS total, \
+         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed \
+         FROM content_generations WHERE user_id = ?",
+        &[js_str(user_id)],
+    )
+    .await
+    {
+        if row.total > 0 {
+            performance.generation_success_rate =
+                (row.completed as f64 / row.total as f64 * 1000.0).round() / 10.0;
+        }
+    }
+    let intelligence = compute_content_insights(&posts, &insights);
+    let _ = env;
+    Ok(json!({
+        "performance": performance,
+        "insights": intelligence,
+        "generatedAt": now_iso(),
+    }))
+}
+
+fn review_status_for_post(current_status: &str, publishable: bool, score: f64) -> String {
+    if matches!(current_status, "draft" | "needs_review") {
+        if publishable && score >= crate::content_ai::QUALITY_PUBLISH_THRESHOLD {
+            "draft".to_string()
+        } else {
+            "needs_review".to_string()
+        }
+    } else {
+        current_status.to_string()
+    }
+}
+
+pub async fn review_content_for_user(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    post_id: Option<&str>,
+    content: Option<&str>,
+    brief_value: Option<&Value>,
+    analysis_value: Option<&Value>,
+) -> ApiResult<Value> {
+    let schedule = get_effective_schedule(db, user_id).await?;
+    if let Some(post_id) = post_id {
+        let Some(post) = get_post(db, user_id, post_id).await? else {
+            return Err(ApiError::not_found("Content post not found."));
+        };
+        let content = content.map(str::trim).filter(|value| !value.is_empty()).unwrap_or(post.content.trim());
+        if content.is_empty() {
+            return Err(ApiError::validation("Post content cannot be empty."));
+        }
+        if content.chars().count() > CONTENT_MAX_CHARS {
+            return Err(ApiError::validation(format!(
+                "Keep the post under {CONTENT_MAX_CHARS} characters."
+            )));
+        }
+        let deadline = now_ms() + 45_000.0;
+        let (review, meta) = crate::content_ai::review_existing_content(
+            env,
+            &schedule,
+            &post,
+            content,
+            deadline,
+        )
+        .await?;
+        crate::content_ai::persist_review(db, user_id, post_id, post.generation_id.as_deref(), &review)
+            .await;
+        let status = review_status_for_post(&post.status, review.is_publishable, review.quality_score);
+        let now = now_iso();
+        let _ = db::execute(
+            db,
+            "UPDATE content_posts SET quality_score = ?, quality_tier = ?, is_publishable = ?, \
+             status = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+            &[
+                JsValue::from_f64(review.quality_score),
+                js_str(&review.quality_tier),
+                js_int(if review.is_publishable { 1 } else { 0 }),
+                js_str(&status),
+                js_str(&now),
+                js_str(post_id),
+                js_str(user_id),
+            ],
+        )
+        .await;
+        let post_view = get_post_view(db, user_id, post_id).await?;
+        return Ok(json!({
+            "review": review,
+            "post": post_view,
+            "modelProvider": "groq",
+            "modelName": meta.model,
+            "promptVersion": crate::content_ai::CONTENT_PROMPT_VERSION,
+        }));
+    }
+    let Some(content) = content.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Err(ApiError::validation("Provide content or a postId to review."));
+    };
+    if content.chars().count() > CONTENT_MAX_CHARS {
+        return Err(ApiError::validation(format!(
+            "Keep the post under {CONTENT_MAX_CHARS} characters."
+        )));
+    }
+    let brief = match brief_value {
+        Some(value) => serde_json::from_value::<crate::content_ai::ContentBrief>(value.clone())
+            .map_err(|_| ApiError::validation("Provide a valid content brief."))?,
+        None => {
+            return Err(ApiError::validation(
+                "Provide a brief (or a postId) to review content.",
+            ))
+        }
+    };
+    crate::content_ai::validate_content_brief(&brief)
+        .map_err(|message| ApiError::validation(message))?;
+    let analysis = match analysis_value {
+        Some(value) => serde_json::from_value::<crate::content_ai::TopicAnalysis>(value.clone())
+            .map_err(|_| ApiError::validation("Provide a valid topic analysis."))?,
+        None => crate::content_ai::TopicAnalysis {
+            topic: brief.topic.clone(),
+            category: brief.category.clone(),
+            context: brief.angle.clone(),
+            target_audience: vec![brief.audience.clone()],
+            pain_points: vec![brief.pain_point.clone()],
+            content_opportunities: vec![brief.key_message.clone()],
+        },
+    };
+    let deadline = now_ms() + 45_000.0;
+    let (review, meta) = crate::content_ai::review_ad_hoc_content(
+        env,
+        &schedule,
+        &brief,
+        &analysis,
+        content,
+        deadline,
+    )
+    .await?;
+    Ok(json!({
+        "review": review,
+        "modelProvider": "groq",
+        "modelName": meta.model,
+        "totalTokens": meta.usage.total(),
+        "promptVersion": crate::content_ai::CONTENT_PROMPT_VERSION,
+    }))
+}
+
+pub async fn revise_content_for_user(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    post_id: &str,
+    instructions: Option<&str>,
+) -> ApiResult<Value> {
+    let schedule = get_effective_schedule(db, user_id).await?;
+    let Some(post) = get_post(db, user_id, post_id).await? else {
+        return Err(ApiError::not_found("Content post not found."));
+    };
+    if matches!(post.status.as_str(), "published" | "publishing" | "deleted") {
+        return Err(ApiError::conflict(
+            "CONTENT_NOT_REVISABLE",
+            "Published or deleted posts cannot be revised.",
+        ));
+    }
+    let Some(brief) = crate::content_ai::parse_brief_from_post(&post) else {
+        return Err(ApiError::conflict(
+            "CONTENT_BRIEF_MISSING",
+            "This post has no content brief to revise against.",
+        ));
+    };
+    let audience = crate::content_ai::AudienceContext {
+        language: schedule.language.clone(),
+        tone: schedule.tone.clone(),
+        writing_style: schedule.writing_style.clone(),
+        technical_depth: schedule.technical_depth.clone(),
+        max_characters: schedule.max_characters.clamp(120, 500),
+        primary_audience: schedule.primary_audience.clone(),
+        secondary_audience: schedule.secondary_audience.clone(),
+        writing_personality: schedule.writing_personality.clone(),
+        topic_focus: schedule.topic_focus.clone(),
+    };
+    let analysis = crate::content_ai::fallback_analysis_from_post(&post, &brief);
+    let reviews = crate::content_ai::list_reviews_for_user(db, user_id)
+        .await
+        .unwrap_or_default();
+    let last_review = reviews
+        .iter()
+        .rev()
+        .find(|review| review.content_post_id.as_deref() == Some(post_id))
+        .cloned();
+    let (summary, issues) = match &last_review {
+        Some(review) => (
+            format!(
+                "Score {:.1}/100 ({}). {}",
+                review.quality_score, review.quality_tier, review.summary
+            ),
+            review.issues.clone(),
+        ),
+        None => (
+            "No prior review. Improve clarity, naturalness, and relevance.".to_string(),
+            Vec::new(),
+        ),
+    };
+    let summary = match instructions.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(extra) => format!("{summary} Additional instruction: {}", truncate_chars(extra, 400)),
+        None => summary,
+    };
+    let hooks: Vec<crate::content_ai::HookOption> =
+        serde_json::from_str(&post.hooks_json).unwrap_or_default();
+    let deadline = now_ms() + 80_000.0;
+    let (revision, meta) = crate::ai::revise_content_draft(
+        env,
+        &audience,
+        &brief,
+        &summary,
+        &post.hook,
+        &post.content,
+        &hooks,
+        &summary,
+        &issues,
+        &[],
+        Some(deadline),
+    )
+    .await
+    .map_err(crate::ai::ai_error_to_api)?;
+    let mut content = sanitize_content_text_with_limit(
+        &revision.content,
+        brief.max_characters.clamp(120, CONTENT_MAX_CHARS as i64) as usize,
+    );
+    if content.chars().count() < 40 {
+        content = post.content.clone();
+    }
+    let hook_type = revision
+        .hook_type
+        .as_deref()
+        .and_then(crate::content_ai::normalize_hook_type)
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if post.hook_type.trim().is_empty() {
+                "direct_statement".to_string()
+            } else {
+                post.hook_type.clone()
+            }
+        });
+    let hook = revision
+        .hook
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| truncate_chars(value, 220))
+        .unwrap_or_else(|| post.hook.clone());
+    let mut new_hooks = hooks.clone();
+    if !hook.is_empty()
+        && !new_hooks
+            .iter()
+            .any(|item| crate::content_ai::normalize_text(&item.text) == crate::content_ai::normalize_text(&hook))
+    {
+        new_hooks.insert(
+            0,
+            crate::content_ai::HookOption {
+                hook_type: hook_type.clone(),
+                text: hook.clone(),
+            },
+        );
+        new_hooks.truncate(5);
+    }
+    let (reviewer, meta_review) = crate::ai::review_content_draft(
+        env,
+        &audience,
+        &brief,
+        &analysis,
+        &new_hooks,
+        &content,
+        Some(deadline),
+    )
+    .await
+    .map_err(crate::ai::ai_error_to_api)?;
+    let review = crate::content_ai::build_review_from_reviewer(
+        post.revision_count + 1,
+        &reviewer,
+        &content,
+        &brief,
+        is_hard_sell_content(&content),
+        "groq",
+        &meta_review.model,
+    );
+    crate::content_ai::persist_review(db, user_id, post_id, post.generation_id.as_deref(), &review)
+        .await;
+    let status = review_status_for_post(&post.status, review.is_publishable, review.quality_score);
+    let now = now_iso();
+    let hooks_json = serde_json::to_string(&new_hooks).unwrap_or_else(|_| "[]".to_string());
+    let rationale = if revision.rationale.trim().is_empty() {
+        post.rationale.clone()
+    } else {
+        truncate_chars(&revision.rationale, 400)
+    };
+    db::execute(
+        db,
+        "UPDATE content_posts SET content = ?, hook = ?, hook_type = ?, hooks_json = ?, \
+         rationale = ?, quality_score = ?, quality_tier = ?, revision_count = ?, \
+         is_publishable = ?, status = ?, model_provider = ?, model_name = ?, \
+         prompt_version = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        &[
+            js_str(&content),
+            js_str(&hook),
+            js_str(&hook_type),
+            js_str(&hooks_json),
+            js_str(&rationale),
+            JsValue::from_f64(review.quality_score),
+            js_str(&review.quality_tier),
+            js_int(post.revision_count + 1),
+            js_int(if review.is_publishable { 1 } else { 0 }),
+            js_str(&status),
+            js_str(&format!("groq:{}", meta.model)),
+            js_str(&meta.model),
+            js_str(crate::content_ai::CONTENT_PROMPT_VERSION),
+            js_str(&now),
+            js_str(post_id),
+            js_str(user_id),
+        ],
+    )
+    .await?;
+    let post_view = get_post_view(db, user_id, post_id).await?;
+    Ok(json!({
+        "post": post_view,
+        "review": review,
+        "modelProvider": "groq",
+        "modelName": meta_review.model,
+        "promptVersion": crate::content_ai::CONTENT_PROMPT_VERSION,
+    }))
+}
+
+pub async fn regenerate_post_content(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    post_id: &str,
+    requested_angle: Option<&str>,
+    trigger: &str,
+    keep_pillar_format: bool,
+) -> ApiResult<ContentPostView> {
+    let schedule = get_effective_schedule(db, user_id).await?;
+    let Some(old_post) = get_post(db, user_id, post_id).await? else {
+        return Err(ApiError::not_found("Content post not found."));
+    };
+    if matches!(
+        old_post.status.as_str(),
+        "publishing" | "deleted" | "archived" | "published"
+    ) {
+        return Err(ApiError::conflict(
+            "CONTENT_NOT_REGENERABLE",
+            "This post cannot be regenerated in its current state.",
+        ));
+    }
+    let recent_posts = list_posts(db, user_id, MAX_RECENT_POSTS_FOR_GENERATION, 0, None).await?;
+    let deadline = now_ms() + 110_000.0;
+    let options = crate::content_ai::GenerationOptions {
+        topic: old_post.topic.clone(),
+        description: old_post.key_message.clone(),
+        trend_id: old_post.source_trend_id.clone(),
+        trend_title: old_post.source_trend_title.clone(),
+        requested_angle: requested_angle.map(str::to_string),
+        requested_pillar: if keep_pillar_format {
+            Some(old_post.pillar.clone())
+        } else {
+            None
+        },
+        requested_format: if keep_pillar_format {
+            Some(old_post.format.clone())
+        } else {
+            None
+        },
+        exclude_post_id: Some(old_post.id.clone()),
+        avoid_angles: vec![old_post.content_angle.clone()],
+        avoid_angle_types: vec![old_post.angle_type.clone()],
+        allow_reused_topic: true,
+        trigger: trigger.to_string(),
+        slot_key: None,
+        request_id: None,
+    };
+    let pipeline = crate::content_ai::run_content_pipeline(
+        env,
+        db,
+        &schedule,
+        &recent_posts,
+        &options,
+        deadline,
+    )
+    .await?;
+    let now_ms_value = now_ms();
+    let (wib_date, wib_hour) = wib_parts_from_ms(now_ms_value).unwrap_or_else(|| {
+        (
+            crate::api::wib_date_string_from_ms(now_ms_value),
+            old_post.wib_hour,
+        )
+    });
+    let slot_key = format!("manual|{}", new_id());
+    let scheduled_for = now_iso();
+    let draft = GeneratedDraft {
+        pipeline,
+        source_trend_id: old_post.source_trend_id.clone(),
+        source_trend_title: old_post.source_trend_title.clone(),
+    };
+    let new_post = insert_generated_post(
+        db,
+        user_id,
+        &slot_key,
+        &scheduled_for,
+        &wib_date,
+        wib_hour,
+        &draft,
+    )
+    .await?;
+    if matches!(
+        old_post.status.as_str(),
+        "draft" | "needs_review" | "approved" | "failed" | "scheduled"
+    ) {
+        let now = now_iso();
+        let _ = db::execute(
+            db,
+            "UPDATE content_posts SET status = 'archived', updated_at = ? \
+             WHERE id = ? AND user_id = ? AND status IN ('draft','needs_review','approved','failed','scheduled')",
+            &[js_str(&now), js_str(post_id), js_str(user_id)],
+        )
+        .await;
+    }
+    record_event_safe(
+        db,
+        user_id,
+        "content_draft_regenerated",
+        "info",
+        "Regenerated a tech content draft with AI Content Intelligence.",
+        Some(&json!({
+            "previousPostId": post_id,
+            "postId": new_post.id,
+            "trigger": trigger,
+            "qualityScore": new_post.quality_score,
+        })),
+    )
+    .await;
+    get_post_view(db, user_id, &new_post.id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Content post not found."))
+}
+
+pub async fn change_post_hook(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    post_id: &str,
+    hook_text: Option<&str>,
+    hook_type: Option<&str>,
+) -> ApiResult<ContentPostView> {
+    let schedule = get_effective_schedule(db, user_id).await?;
+    let Some(post) = get_post(db, user_id, post_id).await? else {
+        return Err(ApiError::not_found("Content post not found."));
+    };
+    if matches!(
+        post.status.as_str(),
+        "publishing" | "deleted" | "archived" | "published"
+    ) {
+        return Err(ApiError::conflict(
+            "CONTENT_NOT_EDITABLE",
+            "This post cannot change its hook in its current state.",
+        ));
+    }
+    let hooks: Vec<crate::content_ai::HookOption> =
+        serde_json::from_str(&post.hooks_json).unwrap_or_default();
+    let requested_type = hook_type.and_then(crate::content_ai::normalize_hook_type);
+    let selected = if let Some(text) = hook_text.map(str::trim).filter(|value| !value.is_empty()) {
+        hooks
+            .iter()
+            .find(|item| crate::content_ai::normalize_text(&item.text) == crate::content_ai::normalize_text(text))
+            .cloned()
+            .unwrap_or_else(|| crate::content_ai::HookOption {
+                hook_type: requested_type.unwrap_or("direct_statement").to_string(),
+                text: truncate_chars(text, 220),
+            })
+    } else if let Some(kind) = requested_type {
+        hooks
+            .iter()
+            .find(|item| item.hook_type == kind)
+            .cloned()
+            .or_else(|| {
+                hooks
+                    .iter()
+                    .find(|item| crate::content_ai::normalize_text(&item.text) != crate::content_ai::normalize_text(&post.hook))
+                    .cloned()
+            })
+            .ok_or_else(|| {
+                ApiError::validation("Generate a new draft to get more hook alternatives.")
+            })?
+    } else {
+        hooks
+            .iter()
+            .find(|item| crate::content_ai::normalize_text(&item.text) != crate::content_ai::normalize_text(&post.hook))
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::validation("Generate a new draft or provide a hook to use.")
+            })?
+    };
+    let recent_posts = list_posts(db, user_id, MAX_RECENT_POSTS_FOR_GENERATION, 0, None).await?;
+    let deadline = now_ms() + 90_000.0;
+    let pipeline = crate::content_ai::run_hook_change_pipeline(
+        env,
+        db,
+        &schedule,
+        &post,
+        &selected,
+        &recent_posts,
+        deadline,
+    )
+    .await?;
+    let brief_json = serde_json::to_string(&pipeline.brief).unwrap_or_else(|_| "{}".to_string());
+    let hooks_json = serde_json::to_string(&pipeline.hooks).unwrap_or_else(|_| "[]".to_string());
+    let duplicates_json = serde_json::to_string(&pipeline.duplicates).unwrap_or_else(|_| "[]".to_string());
+    let review = pipeline.reviews.last();
+    let now = now_iso();
+    let status = pipeline.status.clone();
+    db::execute(
+        db,
+        "UPDATE content_posts SET content = ?, hook = ?, hook_type = ?, hooks_json = ?, \
+         rationale = ?, content_brief = ?, quality_score = ?, quality_tier = ?, \
+         is_publishable = ?, status = ?, duplicate_info = ?, model_provider = ?, \
+         model_name = ?, prompt_version = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        &[
+            js_str(&pipeline.content),
+            js_str(&pipeline.hook),
+            js_str(&pipeline.hook_type),
+            js_str(&hooks_json),
+            js_str(&pipeline.rationale),
+            js_str(&brief_json),
+            JsValue::from_f64(pipeline.quality_score),
+            js_str(&pipeline.quality_tier),
+            js_int(if pipeline.is_publishable { 1 } else { 0 }),
+            js_str(&status),
+            js_str(&duplicates_json),
+            js_str(&pipeline.model_provider),
+            js_str(&pipeline.model_name),
+            js_str(&pipeline.prompt_version),
+            js_str(&now),
+            js_str(post_id),
+            js_str(user_id),
+        ],
+    )
+    .await?;
+    if let Some(review) = review {
+        crate::content_ai::persist_review(
+            db,
+            user_id,
+            post_id,
+            Some(&pipeline.generation_id),
+            review,
+        )
+        .await;
+    }
+    record_event_safe(
+        db,
+        user_id,
+        "content_hook_changed",
+        "info",
+        "Changed the hook of a tech content post.",
+        Some(&json!({
+            "postId": post_id,
+            "hookType": pipeline.hook_type,
+            "qualityScore": pipeline.quality_score,
+        })),
+    )
+    .await;
+    get_post_view(db, user_id, post_id)
         .await?
         .ok_or_else(|| ApiError::not_found("Content post not found."))
 }
@@ -1843,9 +2697,9 @@ async fn claim_for_publish(
 ) -> ApiResult<bool> {
     let now = now_iso();
     let statuses = if allow_failed {
-        "('draft', 'approved', 'failed')"
+        "('draft', 'needs_review', 'approved', 'scheduled', 'failed', 'skipped')"
     } else {
-        "('draft', 'approved')"
+        "('draft', 'approved', 'scheduled')"
     };
     let result = db::execute(
         db,
@@ -2717,7 +3571,7 @@ async fn process_user_content_tick(
 
         if existing.is_none() {
             if now_ms_value >= pregen_start && now_ms_value <= catchup_end {
-                let post = generate_post_for_slot(
+                let post = match generate_post_for_slot(
                     env,
                     db,
                     schedule,
@@ -2727,9 +3581,18 @@ async fn process_user_content_tick(
                     scheduled_ms,
                     deadline_at,
                 )
-                .await?;
+                .await
+                {
+                    Ok(post) => post,
+                    Err(error) if error.code == "CONTENT_GENERATION_IN_PROGRESS" => continue,
+                    Err(error) => return Err(error),
+                };
                 generated += 1;
-                if now_ms_value >= scheduled_ms && schedule.auto_publish {
+                if now_ms_value >= scheduled_ms
+                    && schedule.auto_publish
+                    && !schedule.human_approval
+                    && (post.status == "approved" || post.status == "draft")
+                {
                     match publish_post_now(env, db, &schedule.user_id, &post.id, "auto").await {
                         Ok(_) => published += 1,
                         Err(_) => {
@@ -2756,10 +3619,13 @@ async fn process_user_content_tick(
         }
 
         let post = existing.unwrap_or_else(|| unreachable!());
-        if post.status == "draft" || post.status == "approved" {
+        if matches!(post.status.as_str(), "draft" | "approved" | "scheduled") {
             if now_ms_value >= scheduled_ms && now_ms_value <= catchup_end {
-                let should_publish =
-                    post.status == "approved" || (post.status == "draft" && schedule.auto_publish);
+                let should_publish = post.status == "approved"
+                    || post.status == "scheduled"
+                    || (post.status == "draft"
+                        && schedule.auto_publish
+                        && !schedule.human_approval);
                 if should_publish {
                     match publish_post_now(env, db, &schedule.user_id, &post.id, "auto").await {
                         Ok(_) => published += 1,
@@ -2779,7 +3645,7 @@ async fn process_user_content_tick(
                     db,
                     "UPDATE content_posts SET status = 'skipped', \
                      error_message = ?, updated_at = ? \
-                     WHERE id = ? AND user_id = ? AND status IN ('draft', 'approved')",
+                     WHERE id = ? AND user_id = ? AND status IN ('draft', 'approved', 'scheduled')",
                     &[
                         js_str(reason),
                         js_str(&now),
@@ -2849,7 +3715,7 @@ pub async fn run_scheduled_content(env: &Env) -> ApiResult<ContentTickSummary> {
     let schedules = list_enabled_schedules(&db, 500).await?;
     let schedules_enabled = schedules.len() as i64;
     let started = now_ms();
-    let deadline = started + 45_000.0;
+    let deadline = started + 110_000.0;
     let mut summary = ContentTickSummary {
         schedules_enabled,
         users_processed: 0,
@@ -2868,7 +3734,7 @@ pub async fn run_scheduled_content(env: &Env) -> ApiResult<ContentTickSummary> {
                 .push("Content automation time budget reached; remaining users continue on the next tick.".to_string());
             break;
         }
-        let user_deadline = deadline.min(now_ms() + 30_000.0);
+        let user_deadline = deadline.min(now_ms() + 100_000.0);
         let result = process_user_content_tick(env, &db, &schedule, user_deadline).await;
         summary.users_processed += 1;
         match result {
@@ -2940,7 +3806,7 @@ pub async fn run_user_content_now(
             409,
         ));
     }
-    let deadline = now_ms() + 35_000.0;
+    let deadline = now_ms() + 110_000.0;
     let (generated, published, skipped, insights) =
         process_user_content_tick(env, db, &schedule, deadline).await?;
     update_schedule_run(db, user_id, "success", None).await;
@@ -2981,15 +3847,31 @@ pub fn compute_performance(
     let mut scheduled_posts = 0i64;
     let mut failed_posts = 0i64;
     let mut deleted_posts = 0i64;
+    let mut approved_posts = 0i64;
+    let mut needs_review_posts = 0i64;
+    let mut quality_sum = 0.0f64;
+    let mut quality_count = 0i64;
 
     for post in posts {
         match post.status.as_str() {
             "published" => published_posts += 1,
             "draft" => draft_posts += 1,
-            "approved" => scheduled_posts += 1,
+            "needs_review" => needs_review_posts += 1,
+            "approved" | "scheduled" => {
+                scheduled_posts += 1;
+                approved_posts += 1;
+            }
             "failed" | "publishing" => failed_posts += 1,
-            "deleted" => deleted_posts += 1,
+            "deleted" | "archived" => deleted_posts += 1,
             _ => {}
+        }
+        if post.status != "deleted" {
+            if let Some(score) = post.quality_score {
+                if score.is_finite() && score > 0.0 {
+                    quality_sum += score;
+                    quality_count += 1;
+                }
+            }
         }
         let Some(items) = insights_by_post.get(post.id.as_str()) else {
             continue;
@@ -3068,6 +3950,23 @@ pub fn compute_performance(
         scheduled_posts,
         failed_posts,
         deleted_posts,
+        approved_posts,
+        needs_review_posts,
+        average_quality_score: if quality_count > 0 {
+            (quality_sum / quality_count as f64 * 10.0).round() / 10.0
+        } else {
+            0.0
+        },
+        generation_success_rate: if (published_posts + draft_posts + scheduled_posts + needs_review_posts) > 0 {
+            ((published_posts + approved_posts + draft_posts + needs_review_posts) as f64
+                / (published_posts + approved_posts + draft_posts + needs_review_posts + failed_posts)
+                    as f64
+                * 1000.0)
+                .round()
+                / 10.0
+        } else {
+            0.0
+        },
         insights_collected: measured_posts,
         total_views,
         total_engagement,
@@ -3088,6 +3987,154 @@ pub fn compute_performance(
     }
 }
 
+/// Non-causal performance observations derived strictly from measured posts.
+/// The output never claims that a pillar/format/hook/time caused the result.
+pub fn compute_content_insights(posts: &[ContentPost], insights: &[ContentPostInsight]) -> Value {
+    let mut insights_by_post: HashMap<&str, Vec<&ContentPostInsight>> = HashMap::new();
+    for insight in insights.iter().filter(|item| item.fetched_at.is_some()) {
+        insights_by_post
+            .entry(insight.content_post_id.as_str())
+            .or_default()
+            .push(insight);
+    }
+    let mut pillar: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut format: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut hook: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut topic: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut hour: HashMap<i64, (i64, i64, i64)> = HashMap::new();
+    let mut measured = 0i64;
+    for post in posts {
+        if post.status == "deleted" {
+            continue;
+        }
+        let Some(items) = insights_by_post.get(post.id.as_str()) else {
+            continue;
+        };
+        let owned: Vec<ContentPostInsight> = items.iter().map(|item| (*item).clone()).collect();
+        let Some(best) = best_insight_for_post(&owned) else {
+            continue;
+        };
+        measured += 1;
+        let bump = |map: &mut HashMap<String, (i64, i64, i64)>, key: &str| {
+            let entry = map.entry(key.to_string()).or_insert((0, 0, 0));
+            entry.0 += 1;
+            entry.1 += best.views;
+            entry.2 += best.engagement;
+        };
+        bump(&mut pillar, &post.pillar);
+        bump(&mut format, &post.format);
+        let hook_key = if post.hook_type.trim().is_empty() {
+            "unknown"
+        } else {
+            post.hook_type.trim()
+        };
+        bump(&mut hook, hook_key);
+        bump(&mut topic, &post.topic);
+        let entry = hour.entry(post.wib_hour.rem_euclid(24)).or_insert((0, 0, 0));
+        entry.0 += 1;
+        entry.1 += best.views;
+        entry.2 += best.engagement;
+    }
+    let summarize = |map: HashMap<String, (i64, i64, i64)>, kind: &str| -> Vec<Value> {
+        let mut rows: Vec<(String, i64, i64, i64)> = map
+            .into_iter()
+            .map(|(key, (count, views, engagement))| (key, count, views, engagement))
+            .collect();
+        rows.sort_by(|a, b| {
+            (b.2 as f64 / b.1.max(1) as f64)
+                .partial_cmp(&(a.2 as f64 / a.1.max(1) as f64))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        rows.into_iter()
+            .map(|(key, count, views, engagement)| {
+                json!({
+                    "kind": kind,
+                    "key": key,
+                    "posts": count,
+                    "totalViews": views,
+                    "totalEngagement": engagement,
+                    "averageViews": if count > 0 { views as f64 / count as f64 } else { 0.0 },
+                    "averageEngagement": if count > 0 { engagement as f64 / count as f64 } else { 0.0 },
+                })
+            })
+            .collect()
+    };
+    let pillar_rows = summarize(pillar, "pillar");
+    let format_rows = summarize(format, "format");
+    let hook_rows = summarize(hook, "hook");
+    let topic_rows = summarize(topic, "topic");
+    let mut hour_rows: Vec<(i64, i64, i64, i64)> = hour
+        .into_iter()
+        .map(|(hour, (count, views, engagement))| (hour, count, views, engagement))
+        .collect();
+    hour_rows.sort_by(|a, b| {
+        (b.2 as f64 / b.1.max(1) as f64)
+            .partial_cmp(&(a.2 as f64 / a.1.max(1) as f64))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let hour_json: Vec<Value> = hour_rows
+        .into_iter()
+        .map(|(hour, count, views, engagement)| {
+            json!({
+                "kind": "hour",
+                "key": hour,
+                "posts": count,
+                "totalViews": views,
+                "totalEngagement": engagement,
+                "averageViews": if count > 0 { views as f64 / count as f64 } else { 0.0 },
+                "averageEngagement": if count > 0 { engagement as f64 / count as f64 } else { 0.0 },
+            })
+        })
+        .collect();
+    let mut highlights: Vec<Value> = Vec::new();
+    let mut push_top = |rows: &[Value], kind: &str, label: &str| {
+        if let Some(top) = rows.iter().find(|row| {
+            row.get("posts").and_then(Value::as_i64).unwrap_or(0) >= 1
+        }) {
+            let key = top.get("key").and_then(Value::as_str).unwrap_or("");
+            let posts_n = top.get("posts").and_then(Value::as_i64).unwrap_or(0);
+            let avg = top.get("averageViews").and_then(Value::as_f64).unwrap_or(0.0);
+            highlights.push(json!({
+                "kind": kind,
+                "label": label,
+                "key": key,
+                "sampleSize": posts_n,
+                "averageViews": avg,
+                "note": format!(
+                    "Among measured posts, {} with the highest average views had {:.0} average views (n={}). This is an observed correlation using available Threads data, not proof of causation.",
+                    label, avg, posts_n
+                ),
+            }));
+        }
+    };
+    push_top(&pillar_rows, "pillar", "top content pillar");
+    push_top(&format_rows, "format", "top content format");
+    push_top(&hook_rows, "hook", "top hook type");
+    push_top(&topic_rows, "topic", "top topic");
+    push_top(&hour_json, "hour", "top WIB publish hour");
+    let low: Vec<Value> = pillar_rows
+        .iter()
+        .rev()
+        .filter(|row| row.get("posts").and_then(Value::as_i64).unwrap_or(0) >= 2)
+        .take(1)
+        .cloned()
+        .collect();
+    json!({
+        "available": measured > 0,
+        "sampleSize": measured,
+        "note": "Insights are descriptive summaries of measured posts. Correlation is not causation and small samples can be noisy.",
+        "highlights": highlights,
+        "lowPerformingPillars": low,
+        "byPillar": pillar_rows,
+        "byFormat": format_rows,
+        "byHook": hook_rows,
+        "byTopic": topic_rows,
+        "byHour": hour_json,
+    })
+}
+
 pub async fn get_dashboard(
     env: &Env,
     db: &EngineDatabase,
@@ -3097,7 +4144,26 @@ pub async fn get_dashboard(
     let posts = list_posts(db, user_id, 200, 0, None).await?;
     let insights = list_insights_for_user(db, user_id).await?;
     let slot_selection = select_slot_hours(&posts, &insights);
-    let performance = compute_performance(&posts, &insights);
+    let mut performance = compute_performance(&posts, &insights);
+    #[derive(Deserialize)]
+    struct GenerationSuccessRow {
+        total: i64,
+        completed: i64,
+    }
+    if let Ok(Some(row)) = db::query_first::<GenerationSuccessRow>(
+        db,
+        "SELECT COUNT(*) AS total, \
+         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed \
+         FROM content_generations WHERE user_id = ?",
+        &[js_str(user_id)],
+    )
+    .await
+    {
+        if row.total > 0 {
+            performance.generation_success_rate =
+                (row.completed as f64 / row.total as f64 * 1000.0).round() / 10.0;
+        }
+    }
     let trend_snapshot = refresh_trends(
         env,
         db,
@@ -3107,8 +4173,13 @@ pub async fn get_dashboard(
         false,
     )
     .await?;
-    let recent_posts = posts.into_iter().take(60).collect::<Vec<_>>();
-    let post_views = attach_insights(recent_posts, &insights);
+    let recent_posts = posts.clone().into_iter().take(60).collect::<Vec<_>>();
+    let reviews = crate::content_ai::list_reviews_for_user(db, user_id)
+        .await
+        .unwrap_or_default();
+    let post_views =
+        attach_reviews_to_views(attach_insights(recent_posts, &insights), &reviews);
+    let intelligence_insights = compute_content_insights(&posts, &insights);
     let connection = db::get_connection(db, user_id, "threads").await?;
     let connection_status = connection
         .as_ref()
@@ -3120,6 +4191,7 @@ pub async fn get_dashboard(
         "defaultSlotHours": DEFAULT_SLOT_HOURS_WIB,
         "supportedRegions": SUPPORTED_TREND_REGIONS,
         "performance": performance,
+        "insights": intelligence_insights,
         "posts": post_views,
         "trends": trend_snapshot,
         "connectionStatus": connection_status,
@@ -3152,7 +4224,24 @@ pub fn validate_settings_body(body: &Value) -> ApiResult<ContentSettingsInput> {
     };
     let unknown = crate::domain::find_unknown_keys(
         object,
-        &["enabled", "autoPublish", "region", "language", "topicFocus"],
+        &[
+            "enabled",
+            "autoPublish",
+            "region",
+            "language",
+            "topicFocus",
+            "tone",
+            "writingStyle",
+            "technicalDepth",
+            "maxCharacters",
+            "autoRevision",
+            "maxRevision",
+            "duplicateDetection",
+            "humanApproval",
+            "primaryAudience",
+            "secondaryAudience",
+            "writingPersonality",
+        ],
     );
     if !unknown.is_empty() {
         let quoted = unknown
@@ -3165,20 +4254,34 @@ pub fn validate_settings_body(body: &Value) -> ApiResult<ContentSettingsInput> {
             if unknown.len() == 1 { "key" } else { "keys" }
         )));
     }
-    let enabled = match object.get("enabled") {
-        None => false,
-        Some(Value::Bool(value)) => *value,
-        Some(_) => return Err(ApiError::validation("Enabled must be true or false.")),
-    };
-    let auto_publish = match object.get("autoPublish") {
-        None => false,
-        Some(Value::Bool(value)) => *value,
-        Some(_) => {
-            return Err(ApiError::validation(
-                "Auto publish must be true or false.",
-            ))
+    let bool_field = |key: &str, default: bool| -> ApiResult<bool> {
+        match object.get(key) {
+            None => Ok(default),
+            Some(Value::Bool(value)) => Ok(*value),
+            Some(_) => Err(ApiError::validation(format!(
+                "{} must be true or false.",
+                key
+            ))),
         }
     };
+    let text_field = |key: &str, default: &str, max: usize| -> ApiResult<String> {
+        match object.get(key) {
+            None => Ok(default.to_string()),
+            Some(Value::String(value)) => {
+                let trimmed = value.trim();
+                if trimmed.chars().count() > max {
+                    return Err(ApiError::validation(format!(
+                        "Keep {} under {max} characters.",
+                        key
+                    )));
+                }
+                Ok(trimmed.to_string())
+            }
+            Some(_) => Err(ApiError::validation(format!("{key} must be text."))),
+        }
+    };
+    let enabled = bool_field("enabled", false)?;
+    let auto_publish = bool_field("autoPublish", false)?;
     let region = match object.get("region") {
         None => "US".to_string(),
         Some(Value::String(value)) => {
@@ -3191,29 +4294,95 @@ pub fn validate_settings_body(body: &Value) -> ApiResult<ContentSettingsInput> {
         Some(_) => return Err(ApiError::validation("Region must be text.")),
     };
     let language = match object.get("language") {
-        None => "en".to_string(),
+        None => "id".to_string(),
         Some(Value::String(value)) if value.trim() == "en" || value.trim() == "id" => {
             value.trim().to_string()
         }
         Some(_) => return Err(ApiError::validation("Choose English or Indonesian.")),
     };
-    let topic_focus = match object.get("topicFocus") {
-        None => String::new(),
-        Some(Value::String(value)) => {
-            let trimmed = value.trim();
-            if trimmed.chars().count() > 200 {
-                return Err(ApiError::validation("Keep topic focus under 200 characters."));
-            }
-            trimmed.to_string()
-        }
-        Some(_) => return Err(ApiError::validation("Topic focus must be text.")),
+    let topic_focus = text_field("topicFocus", "", 200)?;
+    let tone = text_field("tone", "casual", 40)?.to_lowercase();
+    if !["casual", "professional", "friendly", "educational", "witty"].contains(&tone.as_str()) {
+        return Err(ApiError::validation(
+            "Tone must be casual, professional, friendly, educational, or witty.",
+        ));
+    }
+    let writing_style = text_field("writingStyle", "conversational", 40)?.to_lowercase();
+    if !["conversational", "storytelling", "analytical", "direct", "informative"]
+        .contains(&writing_style.as_str())
+    {
+        return Err(ApiError::validation(
+            "Writing style must be conversational, storytelling, analytical, direct, or informative.",
+        ));
+    }
+    let technical_depth = text_field("technicalDepth", "intermediate", 20)?.to_lowercase();
+    if !["beginner", "intermediate", "advanced"].contains(&technical_depth.as_str()) {
+        return Err(ApiError::validation(
+            "Technical depth must be beginner, intermediate, or advanced.",
+        ));
+    }
+    let max_characters = match object.get("maxCharacters") {
+        None => 500,
+        Some(value) => value
+            .as_i64()
+            .or_else(|| value.as_f64().map(|number| number.round() as i64))
+            .ok_or_else(|| ApiError::validation("Max characters must be a number."))?,
     };
+    if !(120..=500).contains(&max_characters) {
+        return Err(ApiError::validation(
+            "Max characters must be between 120 and 500.",
+        ));
+    }
+    let auto_revision = bool_field("autoRevision", true)?;
+    let max_revision = match object.get("maxRevision") {
+        None => 2,
+        Some(value) => value
+            .as_i64()
+            .or_else(|| value.as_f64().map(|number| number.round() as i64))
+            .ok_or_else(|| ApiError::validation("Max revision must be a number."))?,
+    };
+    if !(0..=2).contains(&max_revision) {
+        return Err(ApiError::validation(
+            "Max automatic revisions must be between 0 and 2.",
+        ));
+    }
+    let duplicate_detection = bool_field("duplicateDetection", true)?;
+    let human_approval = bool_field("humanApproval", true)?;
+    let primary_audience = text_field(
+        "primaryAudience",
+        "Software developers",
+        200,
+    )?;
+    if primary_audience.is_empty() {
+        return Err(ApiError::validation("Primary audience cannot be empty."));
+    }
+    let secondary_audience = text_field(
+        "secondaryAudience",
+        "Tech enthusiasts, freelancers, startup founders, business owners, digital product builders",
+        300,
+    )?;
+    let writing_personality = text_field(
+        "writingPersonality",
+        "Hands-on builder sharing practical observations",
+        300,
+    )?;
     Ok(ContentSettingsInput {
         enabled,
         auto_publish,
         region,
         language,
         topic_focus,
+        tone,
+        writing_style,
+        technical_depth,
+        max_characters,
+        auto_revision,
+        max_revision,
+        duplicate_detection,
+        human_approval,
+        primary_audience,
+        secondary_audience,
+        writing_personality,
     })
 }
 
@@ -3241,6 +4410,8 @@ mod tests {
             content: "content".to_string(),
             rationale: String::new(),
             model_provider: "test".to_string(),
+            model_name: String::new(),
+            prompt_version: String::new(),
             source_trend_id: None,
             source_trend_title: None,
             status: "published".to_string(),
@@ -3252,6 +4423,24 @@ mod tests {
             delete_error: None,
             deleted_at: None,
             publish_claimed_at: None,
+            topic_category: String::new(),
+            audience: String::new(),
+            content_angle: String::new(),
+            angle_type: String::new(),
+            objective: String::new(),
+            key_message: String::new(),
+            pain_point: String::new(),
+            content_brief: "{}".to_string(),
+            brief_id: None,
+            generation_id: None,
+            hook: String::new(),
+            hook_type: String::new(),
+            hooks_json: "[]".to_string(),
+            quality_score: None,
+            quality_tier: String::new(),
+            revision_count: 0,
+            duplicate_info: "[]".to_string(),
+            is_publishable: true,
             created_at: "2027-01-01T00:00:00.000Z".to_string(),
             updated_at: "2027-01-01T00:00:00.000Z".to_string(),
         }
@@ -3330,6 +4519,68 @@ mod tests {
         ));
         assert!(is_hard_sell_content("Need a website? DM us for our services."));
         assert!(!is_hard_sell_content("A practical guide to clean API design."));
+    }
+
+    #[test]
+    fn sanitize_content_text_honors_custom_character_limit() {
+        let long = "a".repeat(700);
+        let cleaned = sanitize_content_text_with_limit(&long, 300);
+        assert!(cleaned.chars().count() <= 300);
+        assert!(cleaned.chars().count() >= 120);
+    }
+
+    #[test]
+    fn performance_and_insights_are_non_causal() {
+        let mut posts = vec![sample_post("a", 9), sample_post("b", 19)];
+        posts[0].quality_score = Some(86.0);
+        posts[1].quality_score = Some(72.0);
+        let insights = vec![
+            sample_insight("a", 1000, 10),
+            sample_insight("b", 100, 2),
+        ];
+        let performance = compute_performance(&posts, &insights);
+        assert_eq!(performance.approved_posts, 0);
+        assert!((performance.average_quality_score - 79.0).abs() < 0.01);
+        let derived = compute_content_insights(&posts, &insights);
+        assert_eq!(derived["available"], serde_json::json!(true));
+        assert_eq!(derived["sampleSize"], serde_json::json!(2));
+        let note = derived["highlights"][0]["note"].as_str().unwrap_or("");
+        assert!(note.contains("not proof of causation"));
+    }
+
+    #[test]
+    fn validate_settings_body_accepts_prd_defaults_and_custom_values() {
+        let defaults = validate_settings_body(&json!({})).expect("defaults");
+        assert_eq!(defaults.language, "id");
+        assert_eq!(defaults.tone, "casual");
+        assert_eq!(defaults.writing_style, "conversational");
+        assert_eq!(defaults.technical_depth, "intermediate");
+        assert_eq!(defaults.max_characters, 500);
+        assert!(defaults.auto_revision);
+        assert_eq!(defaults.max_revision, 2);
+        assert!(defaults.duplicate_detection);
+        assert!(defaults.human_approval);
+        let custom = validate_settings_body(&json!({
+            "language": "en",
+            "tone": "witty",
+            "writingStyle": "storytelling",
+            "technicalDepth": "advanced",
+            "maxCharacters": 320,
+            "autoRevision": false,
+            "maxRevision": 1,
+            "duplicateDetection": false,
+            "humanApproval": false,
+            "primaryAudience": "Backend engineers",
+            "secondaryAudience": "Founders",
+            "writingPersonality": "Direct and practical",
+        }))
+        .expect("custom");
+        assert_eq!(custom.max_characters, 320);
+        assert_eq!(custom.max_revision, 1);
+        assert!(!custom.human_approval);
+        assert!(validate_settings_body(&json!({ "maxCharacters": 100 })).is_err());
+        assert!(validate_settings_body(&json!({ "maxRevision": 5 })).is_err());
+        assert!(validate_settings_body(&json!({ "unknown": 1 })).is_err());
     }
 
     #[test]

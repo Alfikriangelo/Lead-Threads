@@ -7,6 +7,7 @@ import {
   formatLabel,
   formatWibHour,
   pillarLabel,
+  qualityIndicator,
 } from "@/lib/content";
 
 async function read(relativePath: string): Promise<string> {
@@ -21,6 +22,14 @@ describe("tech content automation contracts", () => {
     assert.equal(pillarLabel("tips"), "Tips");
     assert.equal(formatLabel("how_to"), "How-to");
     assert.equal(CONTENT_STATUS_LABELS.publishing, "Publishing");
+    assert.equal(CONTENT_STATUS_LABELS.needs_review, "Needs review");
+    assert.equal(CONTENT_STATUS_LABELS.scheduled, "Scheduled");
+    assert.match(pillarLabel("practical_tips"), /Practical/);
+    assert.match(formatLabel("mini_tutorial"), /tutorial/i);
+    assert.equal(qualityIndicator(92).tone, "green");
+    assert.equal(qualityIndicator(84).tone, "blue");
+    assert.equal(qualityIndicator(74).tone, "yellow");
+    assert.equal(qualityIndicator(40).tone, "red");
   });
 
   it("wires Rust content routes and cron separately from lead automation", async () => {
@@ -84,12 +93,88 @@ describe("tech content automation contracts", () => {
 
   it("generates drafts with AI only and rejects legacy deterministic fallbacks", async () => {
     const content = await read("worker/src/content.rs");
+    const contentAi = await read("worker/src/content_ai.rs");
     assert.doesNotMatch(content, /fn fallback_content/);
     assert.doesNotMatch(content, /"demo-fallback"\.to_string\(\)/);
     assert.match(content, /MAX_AI_DRAFT_ATTEMPTS/);
-    assert.match(content, /AI content draft generation failed/);
+    assert.match(contentAi, /AI content draft generation failed/);
     assert.match(content, /CONTENT_FALLBACK_UNSUPPORTED/);
     assert.match(content, /let curated = curated_topics\(&schedule\.language\)/);
+  });
+
+  it("implements the PRD AI Content Intelligence pipeline and endpoints", async () => {
+    const api = await read("worker/src/api.rs");
+    for (const route of [
+      "/api/content/analyze-topic",
+      "/api/content/generate-angles",
+      "/api/content/generate-brief",
+      "/api/content/generate",
+      "/api/content/review",
+      "/api/content/revise",
+      "/api/content/check-duplicate",
+      "/api/content/generations",
+      "/api/content/history",
+      "/api/content/insights",
+      "/api/content/posts/:id/regenerate",
+      "/api/content/posts/:id/change-angle",
+      "/api/content/posts/:id/change-hook",
+      "/api/content/:id",
+    ]) {
+      assert.ok(api.includes(route), `missing route ${route}`);
+    }
+    const contentAi = await read("worker/src/content_ai.rs");
+    assert.match(contentAi, /QUALITY_PUBLISH_THRESHOLD: f64 = 80\.0/);
+    assert.match(contentAi, /MAX_AUTOMATIC_REVISIONS: i64 = 2/);
+    assert.match(contentAi, /pub fn weighted_quality_score/);
+    assert.match(contentAi, /pub fn validate_content_brief/);
+    assert.match(contentAi, /pub async fn run_content_pipeline/);
+    assert.match(contentAi, /pub async fn run_hook_change_pipeline/);
+    assert.match(contentAi, /pub fn detect_duplicates/);
+    assert.match(contentAi, /fn start_generation_run/);
+    assert.match(contentAi, /content_generations/);
+    assert.match(contentAi, /estimated_cost_usd/);
+    const prompts = await read("worker/src/content_prompts.rs");
+    assert.match(prompts, /PROMPT_VERSION: &str = "v1\.0"/);
+    assert.match(prompts, /topic_analysis_system_prompt/);
+    assert.match(prompts, /angles_system_prompt/);
+    assert.match(prompts, /brief_system_prompt/);
+    assert.match(prompts, /reviewer_system_prompt/);
+    assert.match(prompts, /Never use numbered lists/);
+    assert.match(prompts, /Never invent breaking news/);
+    const ai = await read("worker/src/ai.rs");
+    assert.match(ai, /ANALYSIS_MODEL/);
+    assert.match(ai, /STRATEGY_MODEL/);
+    assert.match(ai, /WRITER_MODEL/);
+    assert.match(ai, /REVIEWER_MODEL/);
+    assert.match(contentAi, /AI_INPUT_COST_PER_1M_USD/);
+    assert.match(contentAi, /AI_OUTPUT_COST_PER_1M_USD/);
+    const settings = await read("worker/src/content.rs");
+    assert.match(settings, /language: "id"\.to_string\(\)/);
+    assert.match(settings, /human_approval: true/);
+    assert.match(settings, /max_revision: 2/);
+    assert.match(settings, /compute_content_insights/);
+  });
+
+  it("ships the content intelligence migration with PRD tables and defaults", async () => {
+    const migration = await read(
+      "supabase/migrations/20270101000003_content_intelligence.sql",
+    );
+    for (const table of [
+      "content_generations",
+      "content_briefs",
+      "content_reviews",
+    ]) {
+      assert.match(
+        migration,
+        new RegExp(`CREATE TABLE IF NOT EXISTS engine\\.${table}`),
+      );
+    }
+    assert.match(migration, /UNIQUE \(user_id, request_id\)/);
+    assert.match(migration, /content_generations_user_running_idx/);
+    assert.match(migration, /ADD COLUMN IF NOT EXISTS quality_score/);
+    assert.match(migration, /ADD COLUMN IF NOT EXISTS human_approval/);
+    assert.match(migration, /max_revision INTEGER NOT NULL DEFAULT 2/);
+    assert.match(migration, /ALTER COLUMN language SET DEFAULT 'id'/);
   });
 
   it("ships idempotent schema and cron migrations", async () => {
@@ -118,11 +203,26 @@ describe("tech content automation contracts", () => {
     const panel = await read("components/app/ContentAutomationPanel.tsx");
     assert.match(panel, /^"use client";/m);
     assert.match(panel, /\/api\/content\/dashboard/);
+    assert.match(panel, /qualityIndicator/);
+    assert.match(panel, /Content brief/);
+    assert.match(panel, /Quality score/);
+    assert.match(panel, /Duplicate info/);
+    assert.match(panel, /Change angle/);
+    assert.match(panel, /Change hook/);
+    assert.match(panel, /Regenerate/);
+    assert.match(panel, /Generation success/);
+    assert.match(panel, /Avg quality/);
+    assert.match(panel, /non-causal/);
+    assert.match(panel, /\/api\/content\/posts\/\$\{post\.id\}\/regenerate/);
+    assert.match(panel, /\/api\/content\/posts\/\$\{post\.id\}\/change-angle/);
+    assert.match(panel, /\/api\/content\/posts\/\$\{post\.id\}\/change-hook/);
     assert.match(panel, /\/api\/content\/posts\/\$\{post\.id\}`/);
     assert.match(panel, /\/api\/content\/posts\/\$\{post\.id\}\/approve/);
     assert.match(panel, /\/api\/content\/posts\/\$\{post\.id\}\/publish/);
     assert.match(panel, /\/api\/content\/posts\/\$\{post\.id\}\/insights/);
     assert.match(panel, /\/api\/content\/posts\/generate/);
+    assert.match(panel, /\/api\/content\/generations\?requestId=/);
+    assert.match(panel, /Generating content angles/);
     assert.match(panel, /\/api\/content\/trends\/refresh/);
     assert.match(panel, /\/api\/content\/run/);
     assert.match(panel, /window\.confirm/);
@@ -135,6 +235,16 @@ describe("tech content automation contracts", () => {
     assert.match(settingsForm, /\/api\/content\/settings/);
     assert.match(settingsForm, /autoPublish/);
     assert.match(settingsForm, /Trend region/);
+    assert.match(settingsForm, /humanApproval/);
+    assert.match(settingsForm, /autoRevision/);
+    assert.match(settingsForm, /maxRevision/);
+    assert.match(settingsForm, /duplicateDetection/);
+    assert.match(settingsForm, /maxCharacters/);
+    assert.match(settingsForm, /primaryAudience/);
+    assert.match(settingsForm, /secondaryAudience/);
+    assert.match(settingsForm, /writingPersonality/);
+    assert.match(settingsForm, /writingStyle/);
+    assert.match(settingsForm, /technicalDepth/);
 
     const page = await read("app/(product)/(workspace)/content/page.tsx");
     assert.match(page, /getContentDashboardData/);

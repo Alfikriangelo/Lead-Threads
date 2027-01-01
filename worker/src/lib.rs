@@ -13,6 +13,8 @@ mod automation_run_status;
 mod ckelepel;
 mod connectors;
 mod content;
+mod content_ai;
+mod content_prompts;
 mod crypto;
 mod db;
 mod demo_data;

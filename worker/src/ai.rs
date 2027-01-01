@@ -66,6 +66,21 @@ fn groq_models(env: &Env) -> Vec<String> {
     models
 }
 
+/// Task-specific model list per PRD section 10.2
+/// (`ANALYSIS_MODEL`, `STRATEGY_MODEL`, `WRITER_MODEL`, `REVIEWER_MODEL`).
+fn task_models(env: &Env, task_env_key: &str) -> Vec<String> {
+    let Some(task_primary) = env_text(env, task_env_key) else {
+        return groq_models(env);
+    };
+    let mut models = vec![task_primary];
+    for model in groq_models(env) {
+        if !models.contains(&model) {
+            models.push(model);
+        }
+    }
+    models
+}
+
 fn fallback_enabled(env: &Env) -> bool {
     match env_text(env, "AI_FALLBACK_HEURISTIC_ON_429") {
         Some(value) => !matches!(value.to_lowercase().as_str(), "false" | "0" | "no" | "off"),
@@ -97,6 +112,24 @@ pub struct AnalyzeOutput {
     pub model_provider: String,
     pub model_name: String,
     pub prompt_version: String,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AiTokenUsage {
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+}
+
+impl AiTokenUsage {
+    pub fn total(&self) -> i64 {
+        self.prompt_tokens + self.completion_tokens
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AiCallMeta {
+    pub model: String,
+    pub usage: AiTokenUsage,
 }
 
 #[derive(Debug, Clone)]
@@ -529,6 +562,19 @@ struct AiLimiterState {
 thread_local! {
     static AI_LIMITER: std::cell::RefCell<AiLimiterState> =
         std::cell::RefCell::new(AiLimiterState::default());
+    static GROQ_KEY_CURSOR: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Aggregate the per-key client-side budgets across all configured Groq API
+/// keys. Keys are rotated per logical AI call, so requests are paced evenly
+/// across keys while each key still keeps its own safe rate and token budget.
+fn limiter_config_for_key_count(config: &AiRateLimitConfig, key_count: usize) -> AiRateLimitConfig {
+    let count = key_count.max(1) as i64;
+    AiRateLimitConfig {
+        requests_per_min: config.requests_per_min.saturating_mul(count),
+        tokens_per_min: config.tokens_per_min.saturating_mul(count),
+        min_interval_ms: (config.min_interval_ms / count).max(0),
+    }
 }
 
 fn ai_limiter_config_key(config: &AiRateLimitConfig) -> String {
@@ -763,7 +809,7 @@ async fn groq_chat_once(
     temperature: f64,
     deadline_at: Option<f64>,
     invalid_message: &str,
-) -> Result<String, AiError> {
+) -> Result<(String, AiTokenUsage), AiError> {
     let configured_timeout_ms = get_ai_request_timeout_ms(env);
     let remaining_ms = match deadline_at {
         None => configured_timeout_ms,
@@ -865,7 +911,19 @@ async fn groq_chat_once(
             "The AI provider returned an empty response. Please try again.".to_string(),
         ));
     }
-    Ok(content.to_string())
+    let usage = AiTokenUsage {
+        prompt_tokens: payload
+            .pointer("/usage/prompt_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0),
+        completion_tokens: payload
+            .pointer("/usage/completion_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0),
+    };
+    Ok((content.to_string(), usage))
 }
 
 fn parse_json_object(content: &str) -> Result<Value, AiError> {
@@ -919,17 +977,56 @@ async fn request_groq_json<T, F>(
 where
     F: Fn(Value) -> Result<T, AiError>,
 {
+    let models = groq_models(env);
+    let (value, model, _usage) = request_groq_json_with_models(
+        env,
+        &models,
+        system,
+        user,
+        max_tokens,
+        temperature,
+        deadline_at,
+        rate_limit_max_attempts,
+        invalid_message,
+        parse,
+    )
+    .await?;
+    Ok((value, model))
+}
+
+/// Runs one logical JSON request against task-specific models and returns
+/// provider token usage for the successful call.
+#[allow(clippy::too_many_arguments)]
+async fn request_groq_json_with_models<T, F>(
+    env: &Env,
+    models: &[String],
+    system: &str,
+    user: &str,
+    max_tokens: i64,
+    temperature: f64,
+    deadline_at: Option<f64>,
+    rate_limit_max_attempts: Option<usize>,
+    invalid_message: &str,
+    parse: F,
+) -> Result<(T, String, AiTokenUsage), AiError>
+where
+    F: Fn(Value) -> Result<T, AiError>,
+{
     let api_keys = groq_keys(env);
     if api_keys.is_empty() {
         return Err(AiError::NotConfigured);
     }
-    let config = get_ai_rate_limit_config(env);
+    let config = limiter_config_for_key_count(&get_ai_rate_limit_config(env), api_keys.len());
     let prompt_chars = system.chars().count() + user.chars().count();
     let estimated_tokens = (prompt_chars as f64 / 4.0).ceil() as i64 + max_tokens;
     if !ai_limiter_acquire(&config, estimated_tokens, deadline_at).await {
         return Err(timeout_error(true));
     }
-    let models = groq_models(env);
+    let models: Vec<String> = if models.is_empty() {
+        groq_models(env)
+    } else {
+        models.to_vec()
+    };
     let invalid_max_attempts = 2usize;
     let rate_limit_max = rate_limit_max_attempts.unwrap_or(4).clamp(1, 4);
     let provider_error_max_attempts = 3usize;
@@ -939,6 +1036,7 @@ where
         + provider_error_max_attempts
         + api_keys.len();
     let mut last_error: Option<AiError> = None;
+    let mut total_usage = AiTokenUsage::default();
 
     for (model_index, model) in models.iter().enumerate() {
         let has_fallback_model = model_index + 1 < models.len();
@@ -947,6 +1045,11 @@ where
         let mut provider_failures = 0usize;
         let mut key_index = 0usize;
         let mut ordered_keys = order_groq_keys_by_health(&api_keys, crate::api::now_ms());
+        let cursor = GROQ_KEY_CURSOR.with(|cell| cell.get());
+        let key_count = ordered_keys.len();
+        if key_count > 0 {
+            ordered_keys.rotate_left(cursor % key_count);
+        }
 
         for _ in 1..=max_iterations {
             if let Some(deadline) = deadline_at {
@@ -972,11 +1075,18 @@ where
             )
             .await;
             let error = match response {
-                Ok(content) => {
+                Ok((content, usage)) => {
                     mark_groq_key_success(&active_key);
+                    total_usage.prompt_tokens += usage.prompt_tokens;
+                    total_usage.completion_tokens += usage.completion_tokens;
                     let parsed = parse_json_object(&content).and_then(&parse);
                     match parsed {
-                        Ok(value) => return Ok((value, model.clone())),
+                        Ok(value) => {
+                            GROQ_KEY_CURSOR.with(|cell| {
+                                cell.set(cell.get().wrapping_add(1));
+                            });
+                            return Ok((value, model.clone(), total_usage));
+                        }
                         Err(error) => error,
                     }
                 }
@@ -2197,6 +2307,602 @@ Which account did you switch to a passkey first?""#.to_string();
     Ok((content, topic, rationale, format!("groq:{model}")))
 }
 
+// ---------------------------------------------------------------------------
+// AI Content Intelligence pipeline calls (PRD v1.0)
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+async fn request_task_json<T, F>(
+    env: &Env,
+    task_env_key: &str,
+    _task_name: &str,
+    system: &str,
+    user: &str,
+    max_tokens: i64,
+    temperature: f64,
+    deadline_at: Option<f64>,
+    invalid_message: &str,
+    parse: F,
+) -> Result<(T, AiCallMeta), AiError>
+where
+    F: Fn(Value) -> Result<T, AiError>,
+{
+    let models = task_models(env, task_env_key);
+    let (value, model, usage) = request_groq_json_with_models(
+        env,
+        &models,
+        system,
+        user,
+        max_tokens,
+        temperature,
+        deadline_at,
+        Some(2),
+        invalid_message,
+        parse,
+    )
+    .await?;
+    Ok((
+        value,
+        AiCallMeta { model, usage },
+    ))
+}
+
+fn invalid_json(message: &str) -> AiError {
+    AiError::InvalidResponse(message.to_string())
+}
+
+fn text_field<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        value
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    })
+}
+
+fn string_list_field(value: &Value, keys: &[&str]) -> Vec<String> {
+    keys.iter()
+        .find_map(|key| value.get(*key))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .take(8)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub async fn analyze_content_topic(
+    env: &Env,
+    audience: &crate::content_ai::AudienceContext,
+    topic: &str,
+    description: &str,
+    recent_topics: &[String],
+    deadline_at: Option<f64>,
+) -> Result<(crate::content_ai::TopicAnalysis, AiCallMeta), AiError> {
+    let system = crate::content_prompts::topic_analysis_system_prompt(audience);
+    let user = crate::content_prompts::topic_analysis_user_prompt(topic, description, recent_topics);
+    let invalid = "The AI returned an invalid topic analysis.";
+    request_task_json(
+        env,
+        "ANALYSIS_MODEL",
+        "analysis",
+        &system,
+        &user,
+        500,
+        0.3,
+        deadline_at,
+        invalid,
+        |value| {
+            let name = text_field(&value, &["topic"])
+                .ok_or_else(|| invalid_json(invalid))?
+                .chars()
+                .take(140)
+                .collect::<String>();
+            let category = text_field(&value, &["category"])
+                .map(|text| text.chars().take(80).collect::<String>())
+                .unwrap_or_else(|| "Technology".to_string());
+            let context = text_field(&value, &["context"])
+                .ok_or_else(|| invalid_json(invalid))?
+                .chars()
+                .take(600)
+                .collect::<String>();
+            let target_audience = string_list_field(&value, &["targetAudience", "target_audience"]);
+            let pain_points = string_list_field(&value, &["painPoints", "pain_points"]);
+            let content_opportunities =
+                string_list_field(&value, &["contentOpportunities", "content_opportunities"]);
+            if target_audience.is_empty() || pain_points.is_empty() || content_opportunities.is_empty()
+            {
+                return Err(invalid_json(invalid));
+            }
+            Ok(crate::content_ai::TopicAnalysis {
+                topic: name,
+                category,
+                context,
+                target_audience,
+                pain_points,
+                content_opportunities,
+            })
+        },
+    )
+    .await
+}
+
+pub async fn generate_content_angles(
+    env: &Env,
+    audience: &crate::content_ai::AudienceContext,
+    analysis: &crate::content_ai::TopicAnalysis,
+    recent_angles: &[String],
+    recent_angle_types: &[String],
+    deadline_at: Option<f64>,
+) -> Result<(Vec<crate::content_ai::ContentAngle>, AiCallMeta), AiError> {
+    let system = crate::content_prompts::angles_system_prompt(audience);
+    let user =
+        crate::content_prompts::angles_user_prompt(analysis, recent_angles, recent_angle_types);
+    let invalid = "The AI returned invalid content angles.";
+    request_task_json(
+        env,
+        "STRATEGY_MODEL",
+        "strategy",
+        &system,
+        &user,
+        500,
+        0.55,
+        deadline_at,
+        invalid,
+        |value| {
+            let items = value
+                .get("angles")
+                .and_then(Value::as_array)
+                .ok_or_else(|| invalid_json(invalid))?;
+            let mut angles: Vec<crate::content_ai::ContentAngle> = Vec::new();
+            let mut seen_types = std::collections::HashSet::new();
+            for item in items {
+                let Some(angle_text) = text_field(item, &["angle"]) else {
+                    continue;
+                };
+                let Some(angle_type) = text_field(item, &["angleType", "angle_type"])
+                    .and_then(crate::content_ai::normalize_angle_type)
+                else {
+                    continue;
+                };
+                if !seen_types.insert(angle_type.to_string()) {
+                    continue;
+                }
+                angles.push(crate::content_ai::ContentAngle {
+                    angle_type: angle_type.to_string(),
+                    angle: angle_text.chars().take(240).collect(),
+                    rationale: text_field(item, &["rationale"])
+                        .unwrap_or("")
+                        .chars()
+                        .take(240)
+                        .collect(),
+                });
+                if angles.len() >= 5 {
+                    break;
+                }
+            }
+            if angles.len() < 3 {
+                return Err(invalid_json(invalid));
+            }
+            Ok(angles)
+        },
+    )
+    .await
+}
+
+pub async fn generate_content_brief(
+    env: &Env,
+    audience: &crate::content_ai::AudienceContext,
+    analysis: &crate::content_ai::TopicAnalysis,
+    angle: &crate::content_ai::ContentAngle,
+    recent_pillars: &[String],
+    recent_formats: &[String],
+    recent_topics: &[String],
+    deadline_at: Option<f64>,
+) -> Result<(crate::content_ai::ContentBrief, AiCallMeta), AiError> {
+    let system = crate::content_prompts::brief_system_prompt(audience);
+    let user = crate::content_prompts::brief_user_prompt(
+        analysis,
+        angle,
+        recent_pillars,
+        recent_formats,
+        recent_topics,
+    );
+    let invalid = "The AI returned an invalid content brief.";
+    request_task_json(
+        env,
+        "STRATEGY_MODEL",
+        "strategy",
+        &system,
+        &user,
+        550,
+        0.4,
+        deadline_at,
+        invalid,
+        |value| {
+            let pillar_raw = text_field(&value, &["pillar", "content_pillar", "contentPillar"])
+                .ok_or_else(|| invalid_json(invalid))?;
+            let format_raw = text_field(&value, &["format", "content_format", "contentFormat"])
+                .ok_or_else(|| invalid_json(invalid))?;
+            let pillar = crate::content_ai::normalize_pillar(pillar_raw)
+                .ok_or_else(|| invalid_json(invalid))?;
+            let format = crate::content_ai::normalize_format(format_raw)
+                .ok_or_else(|| invalid_json(invalid))?;
+            let depth_raw = text_field(&value, &["technicalDepth", "technical_depth", "depth"])
+                .unwrap_or(&audience.technical_depth)
+                .to_lowercase();
+            let technical_depth = if depth_raw.contains("beginner") {
+                "beginner"
+            } else if depth_raw.contains("advanced") {
+                "advanced"
+            } else {
+                "intermediate"
+            };
+            let max_characters = value
+                .get("maxCharacters")
+                .or_else(|| value.get("max_characters"))
+                .and_then(Value::as_f64)
+                .map(|number| number.round() as i64)
+                .unwrap_or(audience.max_characters)
+                .min(audience.max_characters)
+                .clamp(120, 500);
+            let angle_type = text_field(&value, &["angleType", "angle_type"])
+                .and_then(crate::content_ai::normalize_angle_type)
+                .unwrap_or(angle.angle_type.as_str())
+                .to_string();
+            Ok(crate::content_ai::ContentBrief {
+                topic: text_field(&value, &["topic"])
+                    .ok_or_else(|| invalid_json(invalid))?
+                    .chars()
+                    .take(140)
+                    .collect(),
+                category: text_field(&value, &["category"])
+                    .unwrap_or(&analysis.category)
+                    .chars()
+                    .take(80)
+                    .collect(),
+                audience: text_field(&value, &["audience"])
+                    .unwrap_or(&audience.primary_audience)
+                    .chars()
+                    .take(300)
+                    .collect(),
+                pillar: pillar.to_string(),
+                format: format.to_string(),
+                angle: text_field(&value, &["angle", "content_angle", "contentAngle"])
+                    .ok_or_else(|| invalid_json(invalid))?
+                    .chars()
+                    .take(300)
+                    .collect(),
+                angle_type,
+                pain_point: text_field(&value, &["painPoint", "pain_point"])
+                    .ok_or_else(|| invalid_json(invalid))?
+                    .chars()
+                    .take(300)
+                    .collect(),
+                objective: text_field(&value, &["objective"])
+                    .ok_or_else(|| invalid_json(invalid))?
+                    .chars()
+                    .take(200)
+                    .collect(),
+                key_message: text_field(&value, &["keyMessage", "key_message"])
+                    .ok_or_else(|| invalid_json(invalid))?
+                    .chars()
+                    .take(400)
+                    .collect(),
+                tone: text_field(&value, &["tone"])
+                    .unwrap_or(&audience.tone)
+                    .chars()
+                    .take(80)
+                    .collect(),
+                technical_depth: technical_depth.to_string(),
+                cta: text_field(&value, &["cta"])
+                    .unwrap_or("None")
+                    .chars()
+                    .take(160)
+                    .collect(),
+                max_characters,
+            })
+        },
+    )
+    .await
+}
+
+pub async fn write_content_draft(
+    env: &Env,
+    audience: &crate::content_ai::AudienceContext,
+    brief: &crate::content_ai::ContentBrief,
+    analysis: &crate::content_ai::TopicAnalysis,
+    recent_content: &[String],
+    deadline_at: Option<f64>,
+) -> Result<(crate::content_ai::WriterOutput, AiCallMeta), AiError> {
+    let system = crate::content_prompts::writer_system_prompt(audience);
+    let user = crate::content_prompts::writer_user_prompt(brief, analysis, recent_content);
+    let invalid = "The AI writer returned an invalid draft.";
+    request_task_json(
+        env,
+        "WRITER_MODEL",
+        "writer",
+        &system,
+        &user,
+        1100,
+        0.72,
+        deadline_at,
+        invalid,
+        |value| {
+            let content = text_field(&value, &["content"])
+                .ok_or_else(|| invalid_json(invalid))?
+                .chars()
+                .take(1500)
+                .collect::<String>();
+            if content.chars().count() < 40 {
+                return Err(invalid_json(invalid));
+            }
+            let mut hooks: Vec<crate::content_ai::HookOption> = Vec::new();
+            let mut seen_types = std::collections::HashSet::new();
+            if let Some(items) = value.get("hooks").and_then(Value::as_array) {
+                for item in items {
+                    let Some(text) = text_field(item, &["text", "hook"]) else {
+                        continue;
+                    };
+                    let hook_type = text_field(item, &["hookType", "hook_type", "type"])
+                        .and_then(crate::content_ai::normalize_hook_type)
+                        .unwrap_or("direct_statement");
+                    if !seen_types.insert(hook_type.to_string()) {
+                        continue;
+                    }
+                    hooks.push(crate::content_ai::HookOption {
+                        hook_type: hook_type.to_string(),
+                        text: text.chars().take(220).collect(),
+                    });
+                    if hooks.len() >= 5 {
+                        break;
+                    }
+                }
+            }
+            let hook = text_field(&value, &["hook"])
+                .unwrap_or("")
+                .chars()
+                .take(220)
+                .collect::<String>();
+            let hook_type = text_field(&value, &["hookType", "hook_type"])
+                .and_then(crate::content_ai::normalize_hook_type)
+                .unwrap_or("direct_statement")
+                .to_string();
+            if hooks.len() < 3 {
+                return Err(invalid_json(invalid));
+            }
+            Ok(crate::content_ai::WriterOutput {
+                hooks,
+                hook,
+                hook_type,
+                content,
+                rationale: text_field(&value, &["rationale"])
+                    .unwrap_or("")
+                    .chars()
+                    .take(400)
+                    .collect(),
+            })
+        },
+    )
+    .await
+}
+
+pub async fn revise_content_draft(
+    env: &Env,
+    audience: &crate::content_ai::AudienceContext,
+    brief: &crate::content_ai::ContentBrief,
+    summary: &str,
+    current_hook: &str,
+    current_content: &str,
+    hooks: &[crate::content_ai::HookOption],
+    feedback_text: &str,
+    issues: &[crate::content_ai::ReviewIssue],
+    duplicate_notes: &[String],
+    deadline_at: Option<f64>,
+) -> Result<(crate::content_ai::WriterRevision, AiCallMeta), AiError> {
+    let system = crate::content_prompts::reviser_system_prompt(audience);
+    let user = crate::content_prompts::reviser_user_prompt(
+        brief,
+        &format!("{summary} {feedback_text}"),
+        current_hook,
+        current_content,
+        hooks,
+        issues,
+        duplicate_notes,
+    );
+    let invalid = "The AI reviser returned an invalid draft.";
+    request_task_json(
+        env,
+        "WRITER_MODEL",
+        "writer",
+        &system,
+        &user,
+        1000,
+        0.65,
+        deadline_at,
+        invalid,
+        |value| {
+            let content = text_field(&value, &["content"])
+                .ok_or_else(|| invalid_json(invalid))?
+                .chars()
+                .take(1500)
+                .collect::<String>();
+            if content.chars().count() < 40 {
+                return Err(invalid_json(invalid));
+            }
+            Ok(crate::content_ai::WriterRevision {
+                hook: text_field(&value, &["hook"]).map(|text| text.chars().take(220).collect()),
+                hook_type: text_field(&value, &["hookType", "hook_type"])
+                    .and_then(crate::content_ai::normalize_hook_type)
+                    .map(str::to_string),
+                content,
+                rationale: text_field(&value, &["rationale"])
+                    .unwrap_or("")
+                    .chars()
+                    .take(400)
+                    .collect(),
+            })
+        },
+    )
+    .await
+}
+
+pub async fn rewrite_content_hook(
+    env: &Env,
+    audience: &crate::content_ai::AudienceContext,
+    brief: &crate::content_ai::ContentBrief,
+    current_content: &str,
+    selected_hook: &crate::content_ai::HookOption,
+    deadline_at: Option<f64>,
+) -> Result<(crate::content_ai::WriterRevision, AiCallMeta), AiError> {
+    let system = crate::content_prompts::hook_rewrite_system_prompt(audience);
+    let user =
+        crate::content_prompts::hook_rewrite_user_prompt(brief, current_content, selected_hook);
+    let invalid = "The AI returned an invalid hook rewrite.";
+    request_task_json(
+        env,
+        "WRITER_MODEL",
+        "writer",
+        &system,
+        &user,
+        900,
+        0.55,
+        deadline_at,
+        invalid,
+        |value| {
+            let content = text_field(&value, &["content"])
+                .ok_or_else(|| invalid_json(invalid))?
+                .chars()
+                .take(1500)
+                .collect::<String>();
+            if content.chars().count() < 40 {
+                return Err(invalid_json(invalid));
+            }
+            Ok(crate::content_ai::WriterRevision {
+                hook: text_field(&value, &["hook"])
+                    .map(|text| text.chars().take(220).collect()),
+                hook_type: text_field(&value, &["hookType", "hook_type"])
+                    .and_then(crate::content_ai::normalize_hook_type)
+                    .map(str::to_string),
+                content,
+                rationale: text_field(&value, &["rationale"])
+                    .unwrap_or("")
+                    .chars()
+                    .take(400)
+                    .collect(),
+            })
+        },
+    )
+    .await
+}
+
+fn metric_value(metrics: &Value, key: &str) -> Option<i64> {
+    metrics
+        .get(key)
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite())
+        .map(|value| (value.round() as i64).clamp(0, 100))
+}
+
+pub async fn review_content_draft(
+    env: &Env,
+    audience: &crate::content_ai::AudienceContext,
+    brief: &crate::content_ai::ContentBrief,
+    analysis: &crate::content_ai::TopicAnalysis,
+    hooks: &[crate::content_ai::HookOption],
+    content: &str,
+    deadline_at: Option<f64>,
+) -> Result<(crate::content_ai::ReviewerOutput, AiCallMeta), AiError> {
+    let system = crate::content_prompts::reviewer_system_prompt(audience);
+    let user = crate::content_prompts::reviewer_user_prompt(brief, analysis, hooks, content);
+    let invalid = "The AI reviewer returned an invalid review.";
+    request_task_json(
+        env,
+        "REVIEWER_MODEL",
+        "reviewer",
+        &system,
+        &user,
+        700,
+        0.2,
+        deadline_at,
+        invalid,
+        |value| {
+            let metrics_value = value
+                .get("metrics")
+                .ok_or_else(|| invalid_json(invalid))?;
+            let required = [
+                "coherence",
+                "relevance",
+                "naturalness",
+                "readability",
+                "originality",
+                "accuracy",
+            ];
+            let mut scores = Vec::new();
+            for key in required {
+                let score = metric_value(metrics_value, key)
+                    .or_else(|| metric_value(&value, key))
+                    .ok_or_else(|| invalid_json(invalid))?;
+                scores.push(score);
+            }
+            let mut issues = Vec::new();
+            if let Some(items) = value.get("issues").and_then(Value::as_array) {
+                for item in items.iter().take(12) {
+                    let Some(reason) = text_field(item, &["reason"]) else {
+                        continue;
+                    };
+                    let issue_type = text_field(item, &["issueType", "issue_type", "type"])
+                        .unwrap_or("other")
+                        .to_lowercase()
+                        .replace([' ', '-'], "_");
+                    let metric = text_field(item, &["metric"])
+                        .unwrap_or("relevance")
+                        .to_lowercase();
+                    issues.push(crate::content_ai::ReviewIssue {
+                        issue_type,
+                        metric,
+                        reason: reason.chars().take(400).collect(),
+                        recommendation: text_field(item, &["recommendation"])
+                            .unwrap_or("")
+                            .chars()
+                            .take(400)
+                            .collect(),
+                    });
+                }
+            }
+            let reviewer_publishable = value
+                .get("reviewerPublishable")
+                .or_else(|| value.get("reviewer_publishable"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Ok(crate::content_ai::ReviewerOutput {
+                metrics: crate::content_ai::ReviewMetrics {
+                    coherence: scores[0],
+                    relevance: scores[1],
+                    naturalness: scores[2],
+                    readability: scores[3],
+                    originality: scores[4],
+                    accuracy: scores[5],
+                },
+                issues,
+                summary: text_field(&value, &["summary"])
+                    .unwrap_or("")
+                    .chars()
+                    .take(500)
+                    .collect(),
+                reviewer_publishable,
+            })
+        },
+    )
+    .await
+}
+
 fn planner_language_rule(language: &str) -> &'static str {
     match language {
         "id" => r#"- Target post language: Indonesian. Return natural Indonesian phrasings only, written the way people post on Threads in Bahasa Indonesia (for example "bikinin website", "butuh website", "butuh jasa website", "cari jasa website" for service buyers; or "lowongan admin", "loker admin", "dibutuhkan admin" for job-search goals). For buyer-lead goals, avoid provider or generic-topic phrasings like "jasa website" or "bikin website" without a buyer verb. Neutral loanwords commonly used in Indonesian are fine, but do not include English-only phrasings. Keep the user's topic keywords when provided."#,
@@ -2478,6 +3184,23 @@ mod tests {
             ]
         );
         assert!(normalize_relevance_causes(&json!({ "causes": [], "extra": 1 }), "invalid").is_err());
+    }
+
+    #[test]
+    fn limiter_scales_budgets_across_configured_keys() {
+        let single = AiRateLimitConfig {
+            requests_per_min: 10,
+            tokens_per_min: 7000,
+            min_interval_ms: 6000,
+        };
+        let four = limiter_config_for_key_count(&single, 4);
+        assert_eq!(four.requests_per_min, 40);
+        assert_eq!(four.tokens_per_min, 28000);
+        assert_eq!(four.min_interval_ms, 1500);
+        let one = limiter_config_for_key_count(&single, 0);
+        assert_eq!(one.requests_per_min, 10);
+        assert_eq!(one.tokens_per_min, 7000);
+        assert_eq!(one.min_interval_ms, 6000);
     }
 
     #[test]

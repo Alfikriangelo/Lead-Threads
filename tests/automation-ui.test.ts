@@ -8,6 +8,7 @@ type SourceName =
   | "outcomeFeedback"
   | "replyPanel"
   | "jobRetry"
+  | "autoRefresh"
   | "leadPage"
   | "automationPage"
   | "healthRoute"
@@ -20,6 +21,7 @@ const FILE_BY_SOURCE: Record<SourceName, string> = {
   outcomeFeedback: "components/app/ReplyOutcomeFeedback.tsx",
   replyPanel: "components/app/ReplyPanel.tsx",
   jobRetry: "components/app/AutomationJobRetryButton.tsx",
+  autoRefresh: "components/app/AutomationAutoRefresh.tsx",
   leadPage: "app/(product)/(workspace)/leads/[id]/page.tsx",
   automationPage: "app/(product)/(workspace)/automation/page.tsx",
   healthRoute: "app/api/health/route.ts",
@@ -172,6 +174,31 @@ describe("reply outcome feedback UI contract", () => {
 });
 
 describe("automation monitoring UI contract", () => {
+  it("auto-refreshes server data and explains which sent replies are tracked", () => {
+    const refreshSrc = sources.autoRefresh;
+    assert.match(refreshSrc, /^"use client";/m);
+    assert.match(refreshSrc, /import \{ useRouter \} from "next\/navigation"/);
+    assert.match(refreshSrc, /useTransition/);
+    assert.match(refreshSrc, /router\.refresh\(\)/);
+    assert.match(refreshSrc, /document\.visibilityState === "hidden"/);
+    assert.match(refreshSrc, /document\.addEventListener\("visibilitychange"/);
+    assert.match(refreshSrc, /window\.addEventListener\("focus"/);
+    assert.match(refreshSrc, /window\.setInterval\(refresh, intervalMs\)/);
+    assert.match(refreshSrc, /Auto-updates every/);
+    assert.match(refreshSrc, /Refreshing\.\.\./);
+
+    const src = sources.automationPage;
+    assert.match(
+      src,
+      /import AutomationAutoRefresh from "@\/components\/app\/AutomationAutoRefresh"/,
+    );
+    assert.match(src, /<AutomationAutoRefresh \/>/);
+    assert.match(
+      src,
+      /Only replies sent by Scheduled automation or Manual Run now are listed\s+here\. Replies posted directly in the Threads app are not recorded in\s+this workspace\./,
+    );
+  });
+
   it("renders persisted alerts, health, jobs, events, and reply quality", () => {
     const src = sources.automationPage;
     assert.match(

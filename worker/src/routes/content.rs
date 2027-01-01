@@ -112,13 +112,17 @@ async fn list_posts_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Resp
     let status = query_param(&req, "status");
     if let Some(value) = &status {
         if ![
+            "generating",
             "draft",
+            "needs_review",
             "approved",
+            "scheduled",
             "publishing",
             "published",
             "failed",
             "skipped",
             "deleted",
+            "archived",
         ]
         .contains(&value.as_str())
         {
@@ -147,8 +151,28 @@ async fn generate_draft_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<
             429,
         ));
     }
+    let body: Value = read_json(req).await?;
+    let request_id = match body.get("requestId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > 128 {
+                return Err(ApiError::validation(
+                    "requestId must be 1 to 128 characters.",
+                ));
+            }
+            Some(trimmed.to_string())
+        }
+        Some(_) => return Err(ApiError::validation("requestId must be text.")),
+    };
     let db = ctx.env.db().map_err(ApiError::internal)?;
-    let post = content::generate_manual_draft(&ctx.env, &db, &user.id).await?;
+    let post = content::generate_manual_draft_with_request(
+        &ctx.env,
+        &db,
+        &user.id,
+        request_id.as_deref(),
+    )
+    .await?;
     Ok(json_success(json!({ "post": post }), 201))
 }
 
@@ -289,4 +313,360 @@ async fn run_now_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Respons
     let db = ctx.env.db().map_err(ApiError::internal)?;
     let summary = content::run_user_content_now(&ctx.env, &db, &user.id).await?;
     Ok(json_success(json!({ "summary": summary }), 200))
+}
+
+
+// ---------------------------------------------------------------------------
+// PRD AI Content Intelligence endpoints
+// ---------------------------------------------------------------------------
+
+fn body_text<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
+    body.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty())
+}
+
+pub async fn analyze_topic(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(analyze_topic_inner(req, ctx).await))
+}
+
+async fn analyze_topic_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-intelligence", 20, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many AI content requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let body: Value = read_json(req).await?;
+    let Some(topic) = body_text(&body, "topic") else {
+        return Err(ApiError::validation("Topic is required."));
+    };
+    if topic.chars().count() > 200 {
+        return Err(ApiError::validation("Keep topic under 200 characters."));
+    }
+    let description = body_text(&body, "description").unwrap_or("");
+    if description.chars().count() > 600 {
+        return Err(ApiError::validation("Keep description under 600 characters."));
+    }
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let payload = content::analyze_topic_for_user(&ctx.env, &db, &user.id, topic, description).await?;
+    Ok(json_success(payload, 200))
+}
+
+pub async fn generate_angles(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(generate_angles_inner(req, ctx).await))
+}
+
+async fn generate_angles_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-intelligence", 20, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many AI content requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let body: Value = read_json(req).await?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let description = body_text(&body, "description").unwrap_or("");
+    let analysis = if let Some(value) = body.get("analysis").filter(|value| value.is_object()) {
+        serde_json::from_value::<crate::content_ai::TopicAnalysis>(value.clone())
+            .map_err(|_| ApiError::validation("Provide a valid topic analysis."))?
+    } else if let Some(topic) = body_text(&body, "topic") {
+        let result = content::analyze_topic_for_user(&ctx.env, &db, &user.id, topic, description).await?;
+        serde_json::from_value::<crate::content_ai::TopicAnalysis>(
+            result.get("analysis").cloned().unwrap_or(Value::Null),
+        )
+        .map_err(|_| ApiError::validation("Could not analyze the topic."))?
+    } else {
+        return Err(ApiError::validation(
+            "Provide a topic analysis or topic to generate content angles.",
+        ));
+    };
+    let payload = content::generate_angles_for_user(
+        &ctx.env,
+        &db,
+        &user.id,
+        analysis,
+        body_text(&body, "topic"),
+        description,
+    )
+    .await?;
+    Ok(json_success(payload, 200))
+}
+
+pub async fn generate_brief(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(generate_brief_inner(req, ctx).await))
+}
+
+async fn generate_brief_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-intelligence", 20, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many AI content requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let body: Value = read_json(req).await?;
+    let Some(analysis_value) = body.get("analysis").filter(|value| value.is_object()) else {
+        return Err(ApiError::validation("Provide a valid topic analysis."));
+    };
+    let analysis = serde_json::from_value::<crate::content_ai::TopicAnalysis>(analysis_value.clone())
+        .map_err(|_| ApiError::validation("Provide a valid topic analysis."))?;
+    let Some(angle_value) = body.get("angle").filter(|value| value.is_object()) else {
+        return Err(ApiError::validation("Provide a valid content angle."));
+    };
+    let mut angle = serde_json::from_value::<crate::content_ai::ContentAngle>(angle_value.clone())
+        .map_err(|_| ApiError::validation("Provide a valid content angle."))?;
+    let normalized_type = crate::content_ai::normalize_angle_type(&angle.angle_type)
+        .ok_or_else(|| ApiError::validation("Content angle has an invalid angleType."))?;
+    angle.angle_type = normalized_type.to_string();
+    if angle.angle.trim().is_empty() {
+        return Err(ApiError::validation("Content angle text is required."));
+    }
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let payload = content::generate_brief_for_user(&ctx.env, &db, &user.id, analysis, angle).await?;
+    Ok(json_success(payload, 200))
+}
+
+pub async fn review_content(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(review_content_inner(req, ctx).await))
+}
+
+async fn review_content_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-intelligence", 20, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many AI content requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let body: Value = read_json(req).await?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let payload = content::review_content_for_user(
+        &ctx.env,
+        &db,
+        &user.id,
+        body_text(&body, "postId"),
+        body_text(&body, "content"),
+        body.get("brief"),
+        body.get("analysis"),
+    )
+    .await?;
+    Ok(json_success(payload, 200))
+}
+
+pub async fn revise_content(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(revise_content_inner(req, ctx).await))
+}
+
+async fn revise_content_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-intelligence", 20, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many AI content requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let body: Value = read_json(req).await?;
+    let Some(post_id) = body_text(&body, "postId") else {
+        return Err(ApiError::validation("postId is required to revise content."));
+    };
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let payload = content::revise_content_for_user(
+        &ctx.env,
+        &db,
+        &user.id,
+        post_id,
+        body_text(&body, "instructions"),
+    )
+    .await?;
+    Ok(json_success(payload, 200))
+}
+
+pub async fn check_duplicate(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(check_duplicate_inner(req, ctx).await))
+}
+
+async fn check_duplicate_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    let body: Value = read_json(req).await?;
+    let Some(content_text) = body_text(&body, "content") else {
+        return Err(ApiError::validation("Content is required to check duplicates."));
+    };
+    if content_text.chars().count() > 2000 {
+        return Err(ApiError::validation("Content is too long to check duplicates."));
+    }
+    let topic = body_text(&body, "topic").unwrap_or("");
+    let angle = body_text(&body, "angle").unwrap_or("");
+    let angle_type = body_text(&body, "angleType")
+        .and_then(crate::content_ai::normalize_angle_type)
+        .unwrap_or("");
+    let exclude = body_text(&body, "excludePostId");
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let payload = content::check_duplicates_for_user(
+        &db,
+        &user.id,
+        content_text,
+        topic,
+        angle,
+        angle_type,
+        exclude,
+    )
+    .await?;
+    Ok(json_success(payload, 200))
+}
+
+pub async fn get_generation(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(get_generation_inner(req, ctx).await))
+}
+
+async fn get_generation_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    let Some(request_id) = query_param(&req, "requestId") else {
+        return Err(ApiError::validation("requestId is required."));
+    };
+    let request_id = request_id.trim();
+    if request_id.is_empty() || request_id.chars().count() > 128 {
+        return Err(ApiError::validation(
+            "requestId must be 1 to 128 characters.",
+        ));
+    }
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let generation =
+        crate::content_ai::get_generation_status(&db, &user.id, request_id).await?;
+    Ok(json_success(json!({ "generation": generation }), 200))
+}
+
+pub async fn history(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(history_inner(req, ctx).await))
+}
+
+async fn history_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    let (limit, offset) = parse_limit_offset(&req, 50, 200)?;
+    let status = query_param(&req, "status");
+    if let Some(value) = &status {
+        if ![
+            "generating",
+            "draft",
+            "needs_review",
+            "approved",
+            "scheduled",
+            "publishing",
+            "published",
+            "failed",
+            "skipped",
+            "deleted",
+            "archived",
+        ]
+        .contains(&value.as_str())
+        {
+            return Err(ApiError::bad_request("Choose a valid content status."));
+        }
+    }
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let (items, total) =
+        content::list_post_views(&db, &user.id, limit, offset, status.as_deref()).await?;
+    Ok(json_success(json!({ "items": items, "total": total }), 200))
+}
+
+pub async fn insights(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(insights_inner(req, ctx).await))
+}
+
+async fn insights_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let payload = content::get_content_insights_for_user(&ctx.env, &db, &user.id).await?;
+    Ok(json_success(payload, 200))
+}
+
+pub async fn regenerate_post(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(regenerate_post_inner(req, ctx).await))
+}
+
+async fn regenerate_post_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-generate", 5, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many content draft requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let id = ctx.param("id").cloned().unwrap_or_default();
+    let body: Value = read_json(req).await?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let post = content::regenerate_post_content(
+        &ctx.env,
+        &db,
+        &user.id,
+        &id,
+        body_text(&body, "angle"),
+        "regenerate",
+        false,
+    )
+    .await?;
+    Ok(json_success(json!({ "post": post }), 201))
+}
+
+pub async fn change_angle(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(change_angle_inner(req, ctx).await))
+}
+
+async fn change_angle_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-generate", 5, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many content draft requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let id = ctx.param("id").cloned().unwrap_or_default();
+    let body: Value = read_json(req).await?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let post = content::regenerate_post_content(
+        &ctx.env,
+        &db,
+        &user.id,
+        &id,
+        body_text(&body, "angle"),
+        "change_angle",
+        true,
+    )
+    .await?;
+    Ok(json_success(json!({ "post": post }), 201))
+}
+
+pub async fn change_hook(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(change_hook_inner(req, ctx).await))
+}
+
+async fn change_hook_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    if !rate_limit::enforce(&user.id, "content-generate", 10, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many content draft requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let id = ctx.param("id").cloned().unwrap_or_default();
+    let body: Value = read_json(req).await?;
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let post = content::change_post_hook(
+        &ctx.env,
+        &db,
+        &user.id,
+        &id,
+        body_text(&body, "hook"),
+        body_text(&body, "hookType"),
+    )
+    .await?;
+    Ok(json_success(json!({ "post": post }), 200))
 }

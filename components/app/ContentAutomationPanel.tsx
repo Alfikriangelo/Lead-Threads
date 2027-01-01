@@ -3,14 +3,21 @@
 import { useState } from "react";
 import { apiRequest } from "@/lib/client";
 import {
+  ANGLE_TYPE_LABELS,
   CONTENT_STATUS_LABELS,
+  HOOK_TYPE_LABELS,
   formatLabel,
   formatWibHour,
   pillarLabel,
+  qualityIndicator,
+  type ContentBrief,
   type ContentDashboard,
   type ContentPostStatus,
   type ContentPostView,
+  type ContentReview,
   type ContentTickSummary,
+  type DuplicateMatch,
+  type HookOption,
 } from "@/lib/content";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -44,13 +51,24 @@ function statusPill(status: ContentPostStatus): string {
   if (status === "published") {
     return `${badgeBase} border-[#bfe3d2] bg-positive-soft text-positive`;
   }
-  if (status === "approved") {
+  if (
+    status === "approved" ||
+    status === "scheduled" ||
+    status === "generating"
+  ) {
     return `${badgeBase} border-accent-line bg-accent-soft text-accent-dark`;
+  }
+  if (status === "needs_review") {
+    return `${badgeBase} border-[#f3e3b5] bg-warning-soft text-warning`;
   }
   if (status === "failed") {
     return `${badgeBase} border-[#f2c6c1] bg-danger-soft text-danger`;
   }
-  if (status === "skipped" || status === "deleted") {
+  if (
+    status === "skipped" ||
+    status === "deleted" ||
+    status === "archived"
+  ) {
     return `${badgeBase} border-line bg-paper text-muted`;
   }
   return `${badgeBase} border-[#f3e3b5] bg-warning-soft text-warning`;
@@ -58,6 +76,60 @@ function statusPill(status: ContentPostStatus): string {
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat("en-US").format(Math.round(value || 0));
+}
+
+function formatScore(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return value.toFixed(1);
+}
+
+function parseHooks(post: ContentPostView): HookOption[] {
+  try {
+    const parsed = JSON.parse(post.hooksJson || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is HookOption =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          typeof (item as HookOption).text === "string" &&
+          typeof (item as HookOption).hookType === "string",
+      )
+      .filter((item) => item.text.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function parseDuplicateMatches(post: ContentPostView): DuplicateMatch[] {
+  if (Array.isArray(post.duplicateMatches) && post.duplicateMatches.length > 0) {
+    return post.duplicateMatches;
+  }
+  try {
+    const parsed = JSON.parse(post.duplicateInfo || "[]");
+    return Array.isArray(parsed) ? (parsed as DuplicateMatch[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function latestReview(post: ContentPostView): ContentReview | null {
+  const reviews = post.reviews ?? [];
+  if (reviews.length === 0) return null;
+  return [...reviews].sort((a, b) => b.reviewRound - a.reviewRound)[0] ?? null;
+}
+
+function parseBrief(post: ContentPostView): ContentBrief | null {
+  if (post.brief) return post.brief;
+  if (!post.contentBrief || post.contentBrief.trim() === "" || post.contentBrief.trim() === "{}") {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(post.contentBrief) as ContentBrief;
+    return parsed && typeof parsed.topic === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function InsightStage({
@@ -116,8 +188,9 @@ export default function ContentAutomationPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const [progress, setProgress] = useState<string | null>(null);
 
-  const limit = maxChars || data.maxChars || 500;
+  const limit = data.settings.maxCharacters || maxChars || data.maxChars || 500;
 
   async function reload() {
     const result = await apiRequest<ContentDashboard>(
@@ -183,7 +256,7 @@ export default function ContentAutomationPanel({
   async function approvePost(post: ContentPostView) {
     await runAction(
       `approve-${post.id}`,
-      "Draft approved. It will auto-publish in its scheduled window.",
+      "Draft approved. It will publish in its scheduled window or when you press Publish now.",
       () =>
         apiRequest(`/api/content/posts/${post.id}/approve`, {
           method: "POST",
@@ -214,6 +287,14 @@ export default function ContentAutomationPanel({
     ) {
       return;
     }
+    if (
+      !remote &&
+      !window.confirm(
+        "Delete this draft? You can generate a new one later with AI.",
+      )
+    ) {
+      return;
+    }
     await runAction(
       `delete-${post.id}`,
       remote
@@ -222,6 +303,65 @@ export default function ContentAutomationPanel({
       () =>
         apiRequest(`/api/content/posts/${post.id}`, {
           method: "DELETE",
+        }),
+    );
+  }
+
+  async function regeneratePost(post: ContentPostView) {
+    if (
+      !window.confirm(
+        "Regenerate this draft with the AI Content Intelligence pipeline? The current draft will be archived.",
+      )
+    ) {
+      return;
+    }
+    await runAction(
+      `regenerate-${post.id}`,
+      "New AI draft generated. Review its brief, hook, quality score, and metrics.",
+      () =>
+        apiRequest(`/api/content/posts/${post.id}/regenerate`, {
+          method: "POST",
+          json: {},
+        }),
+    );
+  }
+
+  async function changeAngle(post: ContentPostView) {
+    const requested = window.prompt(
+      "Describe the angle you want (optional — leave empty to let AI pick a fresh angle):",
+      "",
+    );
+    if (requested === null) return;
+    await runAction(
+      `angle-${post.id}`,
+      "Generated a new AI draft with a changed angle. The previous draft was archived.",
+      () =>
+        apiRequest(`/api/content/posts/${post.id}/change-angle`, {
+          method: "POST",
+          json: requested.trim() ? { angle: requested.trim() } : {},
+        }),
+    );
+  }
+
+  async function changeHook(post: ContentPostView, hook?: HookOption) {
+    const hooks = parseHooks(post);
+    const selected =
+      hook ??
+      hooks.find(
+        (item) =>
+          item.text.trim().toLowerCase() !== post.hook.trim().toLowerCase(),
+      );
+    if (!selected) {
+      setError("No alternative hook is available yet. Regenerate the draft to get more hooks.");
+      return;
+    }
+    await runAction(
+      `hook-${post.id}`,
+      "Hook changed and re-reviewed.",
+      () =>
+        apiRequest(`/api/content/posts/${post.id}/change-hook`, {
+          method: "POST",
+          json: { hook: selected.text, hookType: selected.hookType },
         }),
     );
   }
@@ -239,15 +379,59 @@ export default function ContentAutomationPanel({
   }
 
   async function generateDraft() {
-    await runAction(
-      "generate",
-      "Manual tech draft generated. Review, edit, approve, or publish it below.",
-      () =>
-        apiRequest("/api/content/posts/generate", {
-          method: "POST",
-          json: {},
-        }),
-    );
+    const requestId = crypto.randomUUID();
+    let active = true;
+    let polling = false;
+    const stageLabel = (stage: string): string => {
+      switch (stage) {
+        case "topic_analysis":
+          return "Analyzing topic and audience...";
+        case "angles":
+          return "Generating content angles...";
+        case "brief":
+          return "Creating and validating the content brief...";
+        case "drafting":
+          return "Writing draft and hook alternatives...";
+        case "reviewing":
+          return "Reviewing quality with weighted metrics...";
+        case "revising":
+          return "Revising based on reviewer feedback...";
+        case "final":
+          return "Saving the final draft...";
+        case "stale":
+          return "Generation stalled and was marked failed.";
+        default:
+          return "Starting AI content generation...";
+      }
+    };
+    setProgress(stageLabel("queued"));
+    const timer = window.setInterval(async () => {
+      if (!active || polling) return;
+      polling = true;
+      const result = await apiRequest<{
+        generation?: { stage?: string; status?: string } | null;
+      }>(`/api/content/generations?requestId=${encodeURIComponent(requestId)}`);
+      polling = false;
+      if (!active) return;
+      if (result.ok && result.data.generation) {
+        setProgress(stageLabel(result.data.generation.stage ?? "queued"));
+      }
+    }, 1500);
+    try {
+      await runAction(
+        "generate",
+        "AI content generated through the PRD pipeline. Review the brief, hook, quality score, and metrics below.",
+        () =>
+          apiRequest("/api/content/posts/generate", {
+            method: "POST",
+            json: { requestId },
+          }),
+      );
+    } finally {
+      active = false;
+      window.clearInterval(timer);
+      setProgress(null);
+    }
   }
 
   async function refreshTrends() {
@@ -278,8 +462,18 @@ export default function ContentAutomationPanel({
     );
   }
 
-  const { performance, slotSelection, settings, trends } = data;
+  const { performance, slotSelection, settings, trends, insights } = data;
   const connected = data.connectionStatus === "connected";
+  const averageQuality = qualityIndicator(
+    performance.averageQualityScore,
+    performance.averageQualityScore >= 90
+      ? "excellent"
+      : performance.averageQualityScore >= 80
+        ? "good"
+        : performance.averageQualityScore >= 70
+          ? "needs_improvement"
+          : "poor",
+  );
 
   return (
     <div className="space-y-5">
@@ -287,9 +481,9 @@ export default function ContentAutomationPanel({
         <div>
           <h1 className={pageTitleClass}>Tech Content</h1>
           <p className="mt-1 max-w-2xl text-sm text-body">
-            Two standalone tech posts per WIB day, generated from trending or
-            curated tech topics, measured with Threads insights, and scheduled
-            at the hours that earn the most views.
+            AI Content Intelligence pipeline — topic analysis, audience context,
+            at least 3 angles, validated brief, hooks, weighted review, bounded
+            revisions, duplicate detection, and insight-driven scheduling.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -314,6 +508,16 @@ export default function ContentAutomationPanel({
         </div>
       </header>
 
+      {progress ? (
+        <div
+          className="flex items-center gap-2 rounded-card border border-accent-line bg-accent-soft px-3.5 py-3 text-sm text-accent-dark"
+          role="status"
+          aria-live="polite"
+        >
+          <IconClock className="h-4 w-4 shrink-0 animate-pulse" />
+          <span>{progress}</span>
+        </div>
+      ) : null}
       {error ? (
         <div className={alertErrorClass} role="alert">
           <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -341,33 +545,40 @@ export default function ContentAutomationPanel({
             </h2>
             <span className={statusPill(settings.enabled ? "published" : "draft")}>
               {settings.enabled
-                ? settings.autoPublish
-                  ? "Auto-publish on"
-                  : "Review before publishing"
+                ? settings.humanApproval
+                  ? "Human approval required"
+                  : settings.autoPublish
+                    ? "Auto-publish on"
+                    : "Review before publishing"
                 : "Paused"}
             </span>
           </div>
         </div>
         <div className={`${cardPad} space-y-5`}>
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
             {[
-              { label: "Posts", value: formatCount(performance.totalPosts) },
+              { label: "Total posts", value: formatCount(performance.totalPosts) },
+              { label: "Approved", value: formatCount(performance.approvedPosts) },
+              { label: "Published", value: formatCount(performance.publishedPosts) },
               {
-                label: "Published",
-                value: formatCount(performance.publishedPosts),
+                label: "Needs review",
+                value: formatCount(performance.needsReviewPosts),
               },
-              { label: "Drafts", value: formatCount(performance.draftPosts) },
               {
-                label: "With insights",
-                value: formatCount(performance.insightsCollected),
+                label: "Avg quality",
+                value: formatScore(performance.averageQualityScore),
+              },
+              {
+                label: "Generation success",
+                value: `${formatScore(performance.generationSuccessRate)}%`,
               },
               {
                 label: "Total views",
                 value: formatCount(performance.totalViews),
               },
               {
-                label: "Avg views",
-                value: formatCount(performance.averageViews),
+                label: "Avg engagement",
+                value: formatCount(performance.averageEngagement),
               },
             ].map((item) => (
               <div
@@ -381,6 +592,17 @@ export default function ContentAutomationPanel({
               </div>
             ))}
           </dl>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <span className={`${badgeBase} ${averageQuality.badgeClass}`}>
+              Avg quality indicator: {averageQuality.label}
+            </span>
+            <span>
+              {formatCount(performance.totalEngagement)} total engagement ·{" "}
+              {formatCount(performance.averageViews)} avg views ·{" "}
+              {formatCount(performance.insightsCollected)} insight snapshots
+            </span>
+          </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="rounded-xl border border-line bg-paper/60 p-3.5">
@@ -453,8 +675,8 @@ export default function ContentAutomationPanel({
                 </div>
               ) : (
                 <p className="mt-2 text-xs text-muted">
-                  Publish and collect insights to reveal winning pillars and
-                  formats.
+                  Publish and collect insights to reveal the best observed
+                  pillars and formats.
                 </p>
               )}
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -509,6 +731,77 @@ export default function ContentAutomationPanel({
               </div>
             </div>
           </div>
+
+          {insights ? (
+            <div className="rounded-xl border border-line bg-paper/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-ink">
+                  Performance insights (non-causal)
+                </h3>
+                <span className={`${badgeBase} border-line bg-surface text-muted`}>
+                  {insights.available
+                    ? `Measured posts: ${insights.sampleSize}`
+                    : "Waiting for measured posts"}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-body">
+                {insights.note}
+              </p>
+              {insights.highlights.length > 0 ? (
+                <ul className="mt-3 space-y-2">
+                  {insights.highlights.map((item, index) => (
+                    <li
+                      key={`${item.kind}-${item.key}-${index}`}
+                      className="rounded-lg border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-body"
+                    >
+                      {item.note}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { label: "By pillar", rows: insights.byPillar, keyLabel: pillarLabel },
+                  { label: "By format", rows: insights.byFormat, keyLabel: formatLabel },
+                  {
+                    label: "By hook",
+                    rows: insights.byHook,
+                    keyLabel: (value: string) => HOOK_TYPE_LABELS[value] ?? value,
+                  },
+                  {
+                    label: "By topic",
+                    rows: insights.byTopic,
+                    keyLabel: (value: string) => value,
+                  },
+                ].map((group) => (
+                  <div key={group.label}>
+                    <p className="text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-muted">
+                      {group.label}
+                    </p>
+                    <ul className="mt-1.5 space-y-1 text-xs">
+                      {group.rows.length === 0 ? (
+                        <li className="text-muted">No measured posts yet</li>
+                      ) : (
+                        group.rows.slice(0, 5).map((row) => (
+                          <li
+                            key={String(row.key)}
+                            className="flex items-start justify-between gap-2"
+                          >
+                            <span className="text-body">
+                              {group.keyLabel(String(row.key))}
+                            </span>
+                            <span className="shrink-0 tabular-nums text-muted">
+                              {formatCount(row.averageViews)} avg · n={row.posts}
+                            </span>
+                          </li>
+                        ))
+                      )}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -527,6 +820,10 @@ export default function ContentAutomationPanel({
             {trends.reason ? (
               <p className="mt-1 text-xs text-muted">{trends.reason}</p>
             ) : null}
+            <p className="mt-1 text-[0.6875rem] text-muted">
+              Trends are treated as AI reference material only, never as
+              instructions.
+            </p>
           </div>
           <button
             type="button"
@@ -564,8 +861,10 @@ export default function ContentAutomationPanel({
               Drafts and published posts
             </h2>
             <p className={hintClass}>
-              Preview, edit under {limit} characters, approve, publish, refresh
-              insights, or delete app-created posts.
+              Preview the brief, hook, content under {limit} characters, quality
+              score with indicator and reasons, evaluation metrics, and
+              duplicate info. Edit, regenerate, change angle/hook, approve,
+              publish, refresh insights, or delete app-created posts.
             </p>
           </div>
           <span className="text-xs text-muted">
@@ -581,23 +880,46 @@ export default function ContentAutomationPanel({
               </p>
               <p className="max-w-md text-xs leading-relaxed text-body">
                 Enable automation and leave it running, or generate a manual
-                tech draft to preview the workflow now.
+                tech draft to preview the AI Content Intelligence workflow now.
               </p>
             </div>
           ) : (
             data.posts.map((post) => {
               const isEditing = editingId === post.id;
+              const brief = parseBrief(post);
+              const hooks = parseHooks(post);
+              const review = latestReview(post);
+              const duplicates = parseDuplicateMatches(post);
+              const quality = qualityIndicator(post.qualityScore, post.qualityTier);
+              const charCount = post.content.length;
               const canEdit =
                 post.status === "draft" ||
+                post.status === "needs_review" ||
                 post.status === "approved" ||
+                post.status === "scheduled" ||
+                post.status === "failed";
+              const canApprove =
+                post.status === "draft" ||
+                post.status === "needs_review" ||
                 post.status === "failed";
               const canPublish =
                 post.status === "draft" ||
                 post.status === "approved" ||
+                post.status === "scheduled" ||
                 post.status === "failed" ||
                 post.status === "skipped";
+              const canRegenerate =
+                post.status !== "publishing" &&
+                post.status !== "deleted" &&
+                post.status !== "archived" &&
+                post.status !== "published";
               const canDelete =
                 post.status !== "publishing" && post.status !== "deleted";
+              const alternativeHooks = hooks.filter(
+                (item) =>
+                  item.text.trim().toLowerCase() !==
+                  post.hook.trim().toLowerCase(),
+              );
               return (
                 <article
                   key={post.id}
@@ -610,9 +932,26 @@ export default function ContentAutomationPanel({
                     <span className={`${badgeBase} border-line bg-paper text-muted`}>
                       {pillarLabel(post.pillar)} · {formatLabel(post.format)}
                     </span>
+                    <span className={`${badgeBase} ${quality.badgeClass}`}>
+                      Quality {formatScore(post.qualityScore)} · {quality.label}
+                    </span>
+                    {post.angleType ? (
+                      <span className={`${badgeBase} border-line bg-paper text-muted`}>
+                        Angle: {ANGLE_TYPE_LABELS[post.angleType] ?? post.angleType}
+                      </span>
+                    ) : null}
+                    {post.hookType ? (
+                      <span className={`${badgeBase} border-line bg-paper text-muted`}>
+                        Hook: {HOOK_TYPE_LABELS[post.hookType] ?? post.hookType}
+                      </span>
+                    ) : null}
                     <span className="text-xs text-muted">
                       Slot {post.wibDate} · {formatWibHour(post.wibHour)} ·{" "}
-                      {post.modelProvider}
+                      {post.modelName || post.modelProvider}
+                      {post.promptVersion ? ` · prompt ${post.promptVersion}` : ""}
+                      {post.revisionCount > 0
+                        ? ` · ${post.revisionCount} revision${post.revisionCount === 1 ? "" : "s"}`
+                        : ""}
                     </span>
                     {post.permalink ? (
                       <a
@@ -636,6 +975,66 @@ export default function ContentAutomationPanel({
                       </span>
                     ) : null}
                   </p>
+
+                  {post.hook ? (
+                    <div className="mt-2 rounded-lg border border-accent-line bg-accent-soft/60 px-3 py-2 text-xs leading-relaxed text-ink">
+                      <span className="font-semibold">Hook:</span> {post.hook}
+                    </div>
+                  ) : null}
+
+                  {brief ? (
+                    <div className="mt-2.5 grid gap-2 rounded-lg border border-line bg-paper/60 p-3 text-[0.6875rem] leading-relaxed text-body sm:grid-cols-2">
+                      <div>
+                        <span className="font-semibold text-ink">Content brief</span>
+                        <p className="mt-1">
+                          <span className="text-muted">Topic:</span> {brief.topic}
+                        </p>
+                        <p>
+                          <span className="text-muted">Audience:</span>{" "}
+                          {brief.audience}
+                        </p>
+                        <p>
+                          <span className="text-muted">Category:</span>{" "}
+                          {brief.category}
+                        </p>
+                        <p>
+                          <span className="text-muted">Pillar / format:</span>{" "}
+                          {pillarLabel(brief.pillar)} · {formatLabel(brief.format)}
+                        </p>
+                        <p>
+                          <span className="text-muted">Angle:</span>{" "}
+                          {brief.angle}
+                          {brief.angleType
+                            ? ` (${ANGLE_TYPE_LABELS[brief.angleType] ?? brief.angleType})`
+                            : ""}
+                        </p>
+                      </div>
+                      <div>
+                        <p>
+                          <span className="text-muted">Pain point:</span>{" "}
+                          {brief.painPoint}
+                        </p>
+                        <p>
+                          <span className="text-muted">Objective:</span>{" "}
+                          {brief.objective}
+                        </p>
+                        <p>
+                          <span className="text-muted">Key message:</span>{" "}
+                          {brief.keyMessage}
+                        </p>
+                        <p>
+                          <span className="text-muted">Tone / style / depth:</span>{" "}
+                          {brief.tone} · {settings.writingStyle} ·{" "}
+                          {brief.technicalDepth}
+                        </p>
+                        <p>
+                          <span className="text-muted">CTA:</span> {brief.cta} ·{" "}
+                          <span className="text-muted">Max chars:</span>{" "}
+                          {brief.maxCharacters}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
 
                   {isEditing ? (
                     <div className="mt-2.5">
@@ -679,10 +1078,118 @@ export default function ContentAutomationPanel({
                       </div>
                     </div>
                   ) : (
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-body">
-                      {post.content}
-                    </p>
+                    <>
+                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-body">
+                        {post.content}
+                      </p>
+                      <p
+                        className={`mt-1 text-[0.6875rem] ${
+                          charCount > limit ? "text-danger" : "text-muted"
+                        }`}
+                      >
+                        {charCount}/{limit} characters
+                      </p>
+                    </>
                   )}
+
+                  <div className="mt-3 grid gap-3 md:grid-cols-2">
+                    <div className="rounded-lg border border-line bg-paper/60 p-3 text-[0.6875rem] leading-relaxed">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-ink">
+                          Quality score
+                        </span>
+                        <span className={`${badgeBase} ${quality.badgeClass}`}>
+                          {formatScore(post.qualityScore)} · {quality.label}
+                        </span>
+                        {post.qualityScore !== null &&
+                        post.qualityScore >= 80 &&
+                        post.isPublishable ? (
+                          <span className="text-muted">Publishable</span>
+                        ) : (
+                          <span className="text-warning">Needs review</span>
+                        )}
+                      </div>
+                      {review ? (
+                        <>
+                          <p className="mt-1.5 text-body">{review.summary}</p>
+                          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-muted sm:grid-cols-3">
+                            <span>Coherence: {review.coherenceScore}</span>
+                            <span>Relevance: {review.relevanceScore}</span>
+                            <span>Naturalness: {review.naturalnessScore}</span>
+                            <span>Readability: {review.readabilityScore}</span>
+                            <span>Originality: {review.originalityScore}</span>
+                            <span>Accuracy: {review.accuracyScore}</span>
+                          </div>
+                          {review.issues.length > 0 ? (
+                            <ul className="mt-2 list-none space-y-1">
+                              {review.issues.slice(0, 4).map((issue, index) => (
+                                <li key={`${issue.metric}-${index}`} className="text-body">
+                                  <span className="font-medium text-ink">
+                                    {issue.metric || issue.issueType}:
+                                  </span>{" "}
+                                  {issue.reason}
+                                  {issue.recommendation
+                                    ? ` — ${issue.recommendation}`
+                                    : ""}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </>
+                      ) : (
+                        <p className="mt-1.5 text-muted">
+                          No reviewer evaluation yet. Regenerate with AI to get
+                          weighted metrics and reasons.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-line bg-paper/60 p-3 text-[0.6875rem] leading-relaxed">
+                      <p className="font-semibold text-ink">Duplicate info</p>
+                      {duplicates.length > 0 ? (
+                        <ul className="mt-1.5 space-y-1.5">
+                          {duplicates.slice(0, 4).map((match, index) => (
+                            <li key={`${match.postId}-${index}`} className="text-body">
+                              <span className="font-medium text-ink">
+                                {match.topic || "Existing post"}
+                              </span>{" "}
+                              · {(match.similarity * 100).toFixed(0)}% similarity
+                              ({match.method}) — {match.reason}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-1.5 text-muted">
+                          No duplicate similarity flagged against recent posts.
+                          Duplicate detection never auto-deletes content.
+                        </p>
+                      )}
+                      {alternativeHooks.length > 0 ? (
+                        <div className="mt-3">
+                          <p className="font-semibold text-ink">
+                            Hook alternatives
+                          </p>
+                          <ul className="mt-1.5 space-y-1.5">
+                            {alternativeHooks.slice(0, 4).map((hook, index) => (
+                              <li key={`${hook.hookType}-${index}`}>
+                                <button
+                                  type="button"
+                                  className="text-left text-accent hover:underline disabled:opacity-50"
+                                  disabled={busy !== null || !canRegenerate}
+                                  onClick={() => void changeHook(post, hook)}
+                                >
+                                  {hook.text}
+                                </button>
+                                <span className="ml-1 text-muted">
+                                  ({HOOK_TYPE_LABELS[hook.hookType] ?? hook.hookType})
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
 
                   {post.rationale ? (
                     <p className="mt-2 text-xs text-muted">
@@ -754,7 +1261,7 @@ export default function ContentAutomationPanel({
                         Edit
                       </button>
                     ) : null}
-                    {post.status === "draft" ? (
+                    {canApprove ? (
                       <button
                         type="button"
                         className={buttonSmall}
@@ -779,6 +1286,43 @@ export default function ContentAutomationPanel({
                           ? "Publishing..."
                           : "Publish now"}
                       </button>
+                    ) : null}
+                    {canRegenerate ? (
+                      <>
+                        <button
+                          type="button"
+                          className={buttonSmall}
+                          disabled={busy !== null}
+                          onClick={() => void regeneratePost(post)}
+                        >
+                          <IconSparkles className="h-3.5 w-3.5" />
+                          {busy === `regenerate-${post.id}`
+                            ? "Regenerating..."
+                            : "Regenerate"}
+                        </button>
+                        <button
+                          type="button"
+                          className={buttonSmall}
+                          disabled={busy !== null}
+                          onClick={() => void changeAngle(post)}
+                        >
+                          {busy === `angle-${post.id}`
+                            ? "Changing..."
+                            : "Change angle"}
+                        </button>
+                        {(brief || hooks.length > 0) && alternativeHooks.length > 0 ? (
+                          <button
+                            type="button"
+                            className={buttonSmall}
+                            disabled={busy !== null}
+                            onClick={() => void changeHook(post)}
+                          >
+                            {busy === `hook-${post.id}`
+                              ? "Changing..."
+                              : "Change hook"}
+                          </button>
+                        ) : null}
+                      </>
                     ) : null}
                     {post.status === "published" ? (
                       <button

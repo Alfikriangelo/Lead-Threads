@@ -412,10 +412,32 @@ pub fn build_router() -> Router<'static, ()> {
         .get_async("/api/content/dashboard", routes::content::dashboard)
         .get_async("/api/content/posts", routes::content::list_posts)
         .post_async("/api/content/posts/generate", routes::content::generate_draft)
+        .post_async("/api/content/generate", routes::content::generate_draft)
+        .post_async("/api/content/analyze-topic", routes::content::analyze_topic)
+        .post_async("/api/content/generate-angles", routes::content::generate_angles)
+        .post_async("/api/content/generate-brief", routes::content::generate_brief)
+        .post_async("/api/content/review", routes::content::review_content)
+        .post_async("/api/content/revise", routes::content::revise_content)
+        .post_async("/api/content/check-duplicate", routes::content::check_duplicate)
+        .get_async("/api/content/generations", routes::content::get_generation)
+        .get_async("/api/content/history", routes::content::history)
+        .get_async("/api/content/insights", routes::content::insights)
         .put_async("/api/content/posts/:id", routes::content::update_post)
         .patch_async("/api/content/posts/:id", routes::content::update_post)
         .post_async("/api/content/posts/:id/approve", routes::content::approve_post)
         .post_async("/api/content/posts/:id/publish", routes::content::publish_post)
+        .post_async(
+            "/api/content/posts/:id/regenerate",
+            routes::content::regenerate_post,
+        )
+        .post_async(
+            "/api/content/posts/:id/change-angle",
+            routes::content::change_angle,
+        )
+        .post_async(
+            "/api/content/posts/:id/change-hook",
+            routes::content::change_hook,
+        )
         .delete_async("/api/content/posts/:id", routes::content::delete_post)
         .post_async(
             "/api/content/posts/:id/insights",
@@ -424,6 +446,24 @@ pub fn build_router() -> Router<'static, ()> {
         .get_async("/api/content/trends", routes::content::get_trends)
         .post_async("/api/content/trends/refresh", routes::content::refresh_trends)
         .post_async("/api/content/run", routes::content::run_now)
+        .put_async("/api/content/:id", routes::content::update_post)
+        .patch_async("/api/content/:id", routes::content::update_post)
+        .delete_async("/api/content/:id", routes::content::delete_post)
+        .post_async("/api/content/:id/approve", routes::content::approve_post)
+        .post_async("/api/content/:id/publish", routes::content::publish_post)
+        .post_async(
+            "/api/content/:id/regenerate",
+            routes::content::regenerate_post,
+        )
+        .post_async(
+            "/api/content/:id/change-angle",
+            routes::content::change_angle,
+        )
+        .post_async("/api/content/:id/change-hook", routes::content::change_hook)
+        .post_async(
+            "/api/content/:id/insights",
+            routes::content::refresh_post_insights,
+        )
         // Cron jobs
         .get_async("/api/cron/content", routes::cron::content)
         .post_async("/api/cron/content", routes::cron::content)

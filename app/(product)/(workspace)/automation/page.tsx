@@ -5,6 +5,7 @@ import {
   ScheduleRunStatusBadge,
   StatusBadge,
 } from "@/components/app/Badges";
+import AutomationAutoRefresh from "@/components/app/AutomationAutoRefresh";
 import AutomationJobRetryButton from "@/components/app/AutomationJobRetryButton";
 import DataTable from "@/components/app/DataTable";
 import RunScheduleButton from "@/components/app/RunScheduleButton";
@@ -712,6 +713,7 @@ export default async function AutomationPage({
           <p className="mt-1 text-sm text-body">
             Scheduled runs every 20 minutes, auto-replies, and run history.
           </p>
+          <AutomationAutoRefresh />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {schedule ? <RunScheduleButton /> : null}
@@ -1493,6 +1495,11 @@ export default async function AutomationPage({
             {allSentTotal} {allSentTotal === 1 ? "post" : "posts"} auto-sent
           </p>
         </div>
+        <p className="mt-2 text-xs leading-relaxed text-muted">
+          Only replies sent by Scheduled automation or Manual Run now are listed
+          here. Replies posted directly in the Threads app are not recorded in
+          this workspace.
+        </p>
         <nav
           aria-label="Filter auto-sent posts"
           className="mt-3 flex flex-wrap items-center gap-2"
