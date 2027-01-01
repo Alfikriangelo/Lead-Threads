@@ -1364,9 +1364,8 @@ async fn wait_for_image_container(
             }
         }
         let mut url = Url::parse(&format!(
-            "{GRAPH_BASE}/v1.0/{}/threads/{}",
-            encode_component(user_id),
-            encode_component(creation_id)
+            "{GRAPH_BASE}/v1.0/{}",
+            encode_component(user_id)
         ))
         .map_err(|_| {
             ConnectorError::new(
@@ -1374,7 +1373,9 @@ async fn wait_for_image_container(
                 "Could not reach Threads. Check your connection and try again.",
             )
         })?;
-        url.query_pairs_mut().append_pair("fields", "status");
+        url.query_pairs_mut()
+            .append_pair("fields", "status")
+            .append_pair("ids", creation_id);
         let response = http_client::request_with_timeout(
             Method::Get,
             url.as_str(),
@@ -1407,10 +1408,19 @@ async fn wait_for_image_container(
                 ThreadsErrorAction::Content,
             ));
         }
+        // The status endpoint returns {"data":[{"status":"FINISHED","id":"..."}]}
+        // when queried with `ids`; accept a top-level `status` too for safety.
         let status = payload
             .as_ref()
-            .and_then(|value| value.get("status"))
-            .and_then(Value::as_str)
+            .and_then(|value| {
+                value
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .and_then(|items| items.first())
+                    .and_then(|item| item.get("status"))
+                    .and_then(Value::as_str)
+                    .or_else(|| value.get("status").and_then(Value::as_str))
+            })
             .unwrap_or("")
             .to_uppercase();
         match status.as_str() {
