@@ -21,6 +21,7 @@ mod demo_data;
 mod domain;
 mod heuristic;
 mod http_client;
+mod image_gen;
 mod lead_service;
 mod learning;
 mod models;

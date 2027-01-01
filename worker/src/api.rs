@@ -426,6 +426,7 @@ pub fn build_router() -> Router<'static, ()> {
         .patch_async("/api/content/posts/:id", routes::content::update_post)
         .post_async("/api/content/posts/:id/approve", routes::content::approve_post)
         .post_async("/api/content/posts/:id/publish", routes::content::publish_post)
+        .post_async("/api/content/posts/:id/generate-image", routes::content::generate_post_image)
         .post_async(
             "/api/content/posts/:id/regenerate",
             routes::content::regenerate_post,

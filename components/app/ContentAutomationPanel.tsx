@@ -25,6 +25,7 @@ import {
   IconCheck,
   IconClock,
   IconExternal,
+  IconImage,
   IconRefresh,
   IconSend,
   IconSparkles,
@@ -320,6 +321,18 @@ export default function ContentAutomationPanel({
       "New AI draft generated. Review its brief, hook, quality score, and metrics.",
       () =>
         apiRequest(`/api/content/posts/${post.id}/regenerate`, {
+          method: "POST",
+          json: {},
+        }),
+    );
+  }
+
+  async function generateImage(post: ContentPostView) {
+    await runAction(
+      `image-${post.id}`,
+      "AI image generated and attached to the draft.",
+      () =>
+        apiRequest(`/api/content/posts/${post.id}/generate-image`, {
           method: "POST",
           json: {},
         }),
@@ -1086,6 +1099,18 @@ export default function ContentAutomationPanel({
                       <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-body">
                         {post.content}
                       </p>
+                      {post.imageUrl ? (
+                        <div className="mt-2 rounded-lg border border-line bg-paper/60 p-2">
+                          <img
+                            src={post.imageUrl}
+                            alt="AI generated image"
+                            className="w-full h-auto max-h-64 rounded-md object-cover"
+                          />
+                          <p className="mt-1 text-[0.625rem] text-muted text-center">
+                            AI generated · attached to draft
+                          </p>
+                        </div>
+                      ) : null}
                       <p
                         className={`mt-1 text-[0.6875rem] ${
                           charCount > limit ? "text-danger" : "text-muted"
@@ -1303,6 +1328,17 @@ export default function ContentAutomationPanel({
                           {busy === `regenerate-${post.id}`
                             ? "Regenerating..."
                             : "Regenerate"}
+                        </button>
+                        <button
+                          type="button"
+                          className={buttonSmall}
+                          disabled={busy !== null}
+                          onClick={() => void generateImage(post)}
+                        >
+                          <IconImage className="h-3.5 w-3.5" />
+                          {busy === `image-${post.id}`
+                            ? "Generating..."
+                            : "Generate image"}
                         </button>
                         <button
                           type="button"

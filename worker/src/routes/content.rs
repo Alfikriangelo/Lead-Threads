@@ -176,6 +176,25 @@ async fn generate_draft_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<
     Ok(json_success(json!({ "post": post }), 201))
 }
 
+pub async fn generate_post_image(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    Ok(into_response(generate_post_image_inner(req, ctx).await))
+}
+
+async fn generate_post_image_inner(req: Request, ctx: RouteContext<()>) -> ApiResult<Response> {
+    let user = require_user(&req, &ctx.env).await?;
+    let id = ctx.param("id").cloned().unwrap_or_default();
+    if !rate_limit::enforce(&user.id, "content-image", 6, 60_000.0) {
+        return Err(ApiError::new(
+            "RATE_LIMITED",
+            "Too many image requests. Wait a moment and try again.",
+            429,
+        ));
+    }
+    let db = ctx.env.db().map_err(ApiError::internal)?;
+    let post = content::generate_post_image(&ctx.env, &db, &user.id, &id).await?;
+    Ok(json_success(json!({ "post": post }), 200))
+}
+
 pub async fn update_post(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(into_response(update_post_inner(req, ctx).await))
 }

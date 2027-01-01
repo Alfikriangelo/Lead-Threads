@@ -210,6 +210,7 @@ pub struct ContentPost {
     pub duplicate_info: String,
     #[serde(deserialize_with = "de_bool")]
     pub is_publishable: bool,
+    pub image_url: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -960,7 +961,7 @@ const POST_COLUMNS: &str = "id, user_id AS userId, slot_key AS slotKey, \
     hooks_json AS hooksJson, quality_score AS qualityScore, \
     quality_tier AS qualityTier, revision_count AS revisionCount, \
     duplicate_info AS duplicateInfo, is_publishable AS isPublishable, \
-    created_at AS createdAt, updated_at AS updatedAt";
+    image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt";
 
 const INSIGHT_COLUMNS: &str = "id, user_id AS userId, content_post_id AS contentPostId, \
     remote_post_id AS remotePostId, stage, views, likes, replies, reposts, quotes, \
@@ -1355,6 +1356,61 @@ pub async fn update_post_content(
     get_post(db, user_id, post_id)
         .await?
         .ok_or_else(|| ApiError::not_found("Content post not found."))
+}
+
+/// Generates an AI image for a content post and attaches its public URL.
+/// Regenerating replaces the previous image.
+pub async fn generate_post_image(
+    env: &Env,
+    db: &EngineDatabase,
+    user_id: &str,
+    post_id: &str,
+) -> ApiResult<ContentPostView> {
+    let post = get_post(db, user_id, post_id).await?.ok_or_else(|| {
+        ApiError::not_found("Content post not found.")
+    })?;
+    if !matches!(
+        post.status.as_str(),
+        "draft" | "needs_review" | "failed" | "approved" | "scheduled"
+    ) {
+        return Err(ApiError::conflict(
+            "CONTENT_IMAGE_NOT_ALLOWED",
+            "Images can only be attached to drafts waiting to be published.",
+        ));
+    }
+    let deadline_at = now_ms() + 55_000.0;
+    let prompt =
+        crate::ai::craft_content_image_prompt(env, &post.topic, &post.content, Some(deadline_at))
+            .await;
+    let bytes = crate::image_gen::generate_image(env, &prompt, Some(deadline_at)).await?;
+    let image_url =
+        crate::image_gen::upload_to_storage(env, user_id, post_id, &bytes).await?;
+    update_post_image_url(db, user_id, post_id, Some(&image_url)).await?;
+    get_post_view(db, user_id, post_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Content post not found."))
+}
+
+async fn update_post_image_url(
+    db: &EngineDatabase,
+    user_id: &str,
+    post_id: &str,
+    image_url: Option<&str>,
+) -> ApiResult<()> {
+    let now = now_iso();
+    db::execute(
+        db,
+        "UPDATE content_posts SET image_url = ?, updated_at = ? \
+         WHERE id = ? AND user_id = ?",
+        &[
+            js_opt(image_url),
+            js_str(&now),
+            js_str(post_id),
+            js_str(user_id),
+        ],
+    )
+    .await?;
+    Ok(())
 }
 
 pub async fn approve_post(
@@ -2930,13 +2986,28 @@ pub async fn publish_post_now(
     let publish_result: ApiResult<()> = async {
         let account = resolve_threads_account(env, db, user_id).await?;
         let deadline = now_ms() + 25_000.0;
-        let remote_post_id = threads::publish_threads_text(
-            &account.connection.provider_user_id,
-            &account.access_token,
-            text,
-            Some(deadline),
-        )
-        .await
+        let image_url = post.image_url.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let remote_post_id = match image_url {
+            Some(url) => {
+                threads::publish_threads_post_with_image(
+                    &account.connection.provider_user_id,
+                    &account.access_token,
+                    text,
+                    url,
+                    Some(deadline),
+                )
+                .await
+            }
+            None => {
+                threads::publish_threads_text(
+                    &account.connection.provider_user_id,
+                    &account.access_token,
+                    text,
+                    Some(deadline),
+                )
+                .await
+            }
+        }
         .map_err(|error| {
             let api_error = threads::connector_error_to_api(&error);
             ApiError::new(&api_error.code, api_error.message, api_error.status)
@@ -4529,6 +4600,7 @@ mod tests {
             revision_count: 0,
             duplicate_info: "[]".to_string(),
             is_publishable: true,
+            image_url: None,
             created_at: "2027-01-01T00:00:00.000Z".to_string(),
             updated_at: "2027-01-01T00:00:00.000Z".to_string(),
         }

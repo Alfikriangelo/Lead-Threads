@@ -15,6 +15,17 @@ pub struct HttpResponse {
     pub rate_limit_headers: Vec<(String, String)>,
 }
 
+pub struct HttpResponseBytes {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+impl HttpResponseBytes {
+    pub fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
 impl HttpResponse {
     pub fn ok(&self) -> bool {
         (200..300).contains(&self.status)
@@ -115,6 +126,46 @@ pub async fn request_with_timeout(
         retry_after,
         rate_limit_headers,
     })
+}
+
+/// Binary-body/binary-response variant for uploads such as images.
+pub async fn request_bytes_with_timeout(
+    method: Method,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<Vec<u8>>,
+    timeout_ms: Option<u32>,
+) -> Result<HttpResponseBytes, String> {
+    let reqwest_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .map_err(|error| error.to_string())?;
+    let mut builder = http_client()?.request(reqwest_method, url);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    if let Some(body) = body {
+        builder = builder.body(body);
+    }
+    if let Some(ms) = timeout_ms {
+        builder = builder.timeout(Duration::from_millis(
+            ms.clamp(1, i32::MAX as u32) as u64,
+        ));
+    }
+    let response = builder.send().await.map_err(|error| {
+        if error.is_timeout() {
+            "timeout".to_string()
+        } else {
+            error.to_string()
+        }
+    })?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(|error| {
+        if error.is_timeout() {
+            "timeout".to_string()
+        } else {
+            error.to_string()
+        }
+    })?;
+    Ok(HttpResponseBytes { status, body: body.to_vec() })
 }
 
 pub async fn sleep_ms(ms: u64) {

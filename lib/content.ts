@@ -82,6 +82,7 @@ export type ContentPost = {
   revisionCount: number;
   duplicateInfo: string;
   isPublishable: boolean;
+  imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
 };

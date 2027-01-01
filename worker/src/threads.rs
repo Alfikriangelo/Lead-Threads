@@ -1275,6 +1275,164 @@ pub async fn publish_threads_reply(
     .await
 }
 
+/// Publishes a Threads post with an attached image.
+///
+/// Flow: create an IMAGE media container from a public image URL, poll the
+/// container until Threads finishes processing it, then publish with the
+/// caption text.
+pub async fn publish_threads_post_with_image(
+    threads_user_id: &str,
+    access_token: &str,
+    text: &str,
+    image_url: &str,
+    deadline_at: Option<f64>,
+) -> Result<String, ConnectorError> {
+    let user_id = encode_component(threads_user_id);
+    let image_url = image_url.trim();
+    if image_url.is_empty() || !image_url.starts_with("https://") {
+        return Err(ConnectorError::new(
+            "invalid_request",
+            "The image URL is missing or invalid. Regenerate the image and try again.",
+        ));
+    }
+    let container = post_graph_form(
+        &format!("/v1.0/{user_id}/threads"),
+        access_token,
+        &[
+            ("media_type", "IMAGE"),
+            ("image_url", image_url),
+            ("text", text),
+        ],
+        false,
+        None,
+        deadline_at,
+    )
+    .await?;
+    let creation_id = container
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if creation_id.is_empty() {
+        return Err(ConnectorError::new(
+            "invalid_response",
+            "Threads did not return a draft id for this image post. Please try again.",
+        ));
+    }
+    wait_for_image_container(&user_id, access_token, &creation_id, deadline_at).await?;
+    let published = post_graph_form(
+        &format!("/v1.0/{user_id}/threads_publish"),
+        access_token,
+        &[("creation_id", &creation_id)],
+        true,
+        None,
+        deadline_at,
+    )
+    .await?;
+    let remote_post_id = published
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if remote_post_id.is_empty() {
+        return Err(ConnectorError::new(
+            "invalid_response",
+            "Threads did not confirm the published image post. Check your Threads profile before trying again.",
+        ));
+    }
+    Ok(remote_post_id)
+}
+
+/// Polls an IMAGE container until Threads reports it finished processing.
+async fn wait_for_image_container(
+    user_id: &str,
+    access_token: &str,
+    creation_id: &str,
+    deadline_at: Option<f64>,
+) -> Result<(), ConnectorError> {
+    // Threads needs a moment to download and process the image.
+    http_client::sleep_ms(1_500).await;
+    loop {
+        if let Some(deadline) = deadline_at {
+            if now_ms() >= deadline {
+                return Err(ConnectorError::new(
+                    "timeout",
+                    "Threads took too long to prepare the image. Please try again.",
+                ));
+            }
+        }
+        let mut url = Url::parse(&format!(
+            "{GRAPH_BASE}/v1.0/{}/threads/{}",
+            encode_component(user_id),
+            encode_component(creation_id)
+        ))
+        .map_err(|_| {
+            ConnectorError::new(
+                "provider_error",
+                "Could not reach Threads. Check your connection and try again.",
+            )
+        })?;
+        url.query_pairs_mut().append_pair("fields", "status");
+        let response = http_client::request_with_timeout(
+            Method::Get,
+            url.as_str(),
+            &[
+                ("Authorization", &format!("Bearer {access_token}")),
+                ("Accept", "application/json"),
+            ],
+            None,
+            Some(10_000),
+        )
+        .await
+        .map_err(|error| {
+            if error == "timeout" {
+                ConnectorError::new(
+                    "timeout",
+                    "Threads took too long to prepare the image. Please try again.",
+                )
+            } else {
+                ConnectorError::new(
+                    "provider_error",
+                    "Could not reach Threads. Check your connection and try again.",
+                )
+            }
+        })?;
+        let payload = response.json();
+        if !response.ok() {
+            return Err(classify_threads_error(
+                response.status,
+                payload.as_ref(),
+                ThreadsErrorAction::Content,
+            ));
+        }
+        let status = payload
+            .as_ref()
+            .and_then(|value| value.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_uppercase();
+        match status.as_str() {
+            "FINISHED" => return Ok(()),
+            "IN_PROGRESS" => {}
+            "" => {
+                return Err(ConnectorError::new(
+                    "invalid_response",
+                    "Threads did not report the image status. Please try again.",
+                ))
+            }
+            _ => {
+                return Err(ConnectorError::new(
+                    "provider_error",
+                    "Threads could not process the image. Try regenerating it and publish again.",
+                ))
+            }
+        }
+        http_client::sleep_ms(2_000).await;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Conversation check
 // ---------------------------------------------------------------------------
