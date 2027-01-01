@@ -20,8 +20,8 @@ const DEFAULT_GROQ_FALLBACK_MODELS: [&str; 2] =
 const GROQ_ENDPOINT: &str = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_ADAPTION_MODEL: &str = "glm-5.3-flash";
 const DEFAULT_ADAPTION_BASE_URL: &str = "https://api.prod.adaptionlabs.ai";
-const ADAPTION_COMPLETION_TOKEN_SCALE: i64 = 4;
-const MAX_ADAPTION_COMPLETION_TOKENS: i64 = 8192;
+const ADAPTION_COMPLETION_TOKEN_SCALE: i64 = 2;
+const MAX_ADAPTION_COMPLETION_TOKENS: i64 = 4096;
 const POST_INTENTS: [&str; 5] = [
     "needs_service",
     "hiring",
@@ -1329,6 +1329,10 @@ async fn groq_chat_once(
         "response_format": { "type": "json_object" }
     });
     if provider_kind == "groq" && model.to_lowercase().contains("gpt-oss") {
+        body["reasoning_effort"] = json!("low");
+    } else if provider_kind == "adaption" {
+        // Adaption counts reasoning tokens in completion_tokens; low effort
+        // keeps semantic analysis and search planning within request budgets.
         body["reasoning_effort"] = json!("low");
     }
     let authorization = format!("Bearer {api_key}");

@@ -519,7 +519,7 @@ AI hardening details:
   budgets, defaulted for the Groq free tier. Groq completion budgets stay small
   (500 tokens for analysis, 600 for planning, 800 for replies) with
   `gpt-oss` models receiving `reasoning_effort: "low"`; Adaption budgets scale
-  up 4x (capped at 8192 tokens) because reasoning tokens count toward
+  up 2x (capped at 4096 tokens) because reasoning tokens count toward
   `max_completion_tokens`. The analysis prompt is compact, and post text sent
   to the model is truncated to 1000 characters per request.
 - The full LLM now decides candidate suitability for every queued post: no

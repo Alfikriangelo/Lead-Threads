@@ -43,8 +43,8 @@ import type { GoalAnalysisContext } from "./goal";
 
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 const ADAPTION_CHAT_PATH = "/api/v1/chat/completions";
-const ADAPTION_COMPLETION_TOKEN_SCALE = 4;
-const MAX_ADAPTION_COMPLETION_TOKENS = 8192;
+const ADAPTION_COMPLETION_TOKEN_SCALE = 2;
+const MAX_ADAPTION_COMPLETION_TOKENS = 4096;
 const DEFAULT_MAX_ATTEMPTS = 2;
 const MAX_INVALID_ATTEMPTS = 3;
 const DEFAULT_RATE_LIMIT_MAX_ATTEMPTS = 4;
@@ -482,6 +482,10 @@ async function groqChat(
       response_format: { type: "json_object" },
     };
     if (provider.kind === "groq" && /gpt-oss/i.test(model)) {
+      requestBody.reasoning_effort = "low";
+    } else if (provider.kind === "adaption") {
+      // Adaption counts reasoning tokens in completion_tokens; low effort
+      // keeps semantic analysis and search planning within request budgets.
       requestBody.reasoning_effort = "low";
     }
     response = await Promise.race([

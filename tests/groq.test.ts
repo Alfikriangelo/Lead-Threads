@@ -1459,8 +1459,8 @@ describe("Adaption provider support", () => {
     };
     assert.equal(body.model, "glm-5.3-flash");
     assert.equal(body.response_format.type, "json_object");
-    assert.equal(body.max_completion_tokens, 2000);
-    assert.equal(body.reasoning_effort, undefined);
+    assert.equal(body.max_completion_tokens, 1000);
+    assert.equal(body.reasoning_effort, "low");
   });
 
   it("parses Adaption epoch rate-limit reset headers", () => {
