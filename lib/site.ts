@@ -13,7 +13,7 @@ export const SITE_NAME = "Threads Lead Finder";
 export const CONTACT_EMAIL = "alfikriwork@gmail.com";
 
 /** Portfolio link included in every suggested reply draft. */
-export const PORTFOLIO_URL = "https://alfikriportfolio.vercel.app/";
+export const PORTFOLIO_URL = "https://alfikri.indo.dev/";
 
 /** Maximum characters allowed in a Threads text reply. */
 export const THREADS_REPLY_MAX_CHARS = 500;

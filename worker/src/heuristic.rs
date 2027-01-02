@@ -13,7 +13,7 @@ use regex::{Regex, RegexSet};
 use crate::ai::{compute_lead_score, ensure_portfolio_link, AiAnalysis};
 use crate::post_language::detect_post_language;
 
-pub const PORTFOLIO_URL: &str = "https://alfikriportfolio.vercel.app/";
+pub const PORTFOLIO_URL: &str = "https://alfikri.indo.dev/";
 const REPLY_MAX_CHARS: usize = 500;
 /// Bounded per-isolate caches for deterministic heuristic results. Isolates
 /// are reused across requests, so caching here avoids repeating expensive

@@ -13,7 +13,7 @@ export const LOCAL_LEAD_COFFEE_DEMO_URL = "https://seduhcoffee.vercel.app/";
 export const LOCAL_LEAD_OUTREACH_MAX_CHARS = 1800;
 
 const PORTFOLIO_LINK_PATTERN =
-  /https?:\/\/(?:www\.)?alfikriportfolio\.vercel\.app\/?/gi;
+  /https?:\/\/(?:www\.)?alfikri\.indo\.dev\/?/gi;
 const ANY_URL_PATTERN = /https?:\/\/[^\s<>()"']+/gi;
 
 const INDONESIAN_PROVINCES = new Set([

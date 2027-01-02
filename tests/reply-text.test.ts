@@ -35,9 +35,9 @@ function validRawAnalysis(overrides: Record<string, unknown> = {}) {
 
 describe("portfolio link normalization", () => {
   it("keeps the canonical portfolio URL exactly once", () => {
-    assert.equal(PORTFOLIO_URL, "https://alfikriportfolio.vercel.app/");
+    assert.equal(PORTFOLIO_URL, "https://alfikri.indo.dev/");
     const result = ensurePortfolioLink(
-      "Halo, siap bantu. Cek https://www.alfikriportfolio.vercel.app dan https://alfikriportfolio.vercel.app",
+      "Halo, siap bantu. Cek https://www.alfikri.indo.dev dan https://alfikri.indo.dev",
     );
     assert.equal(
       result,
@@ -67,7 +67,7 @@ describe("portfolio link normalization", () => {
   it("normalizes and bounds AI analysis suggested replies", () => {
     const raw = rawAiAnalysisSchema.parse(
       validRawAnalysis({
-        suggested_reply: "Halo, siap bantu buat website-nya. https://alfikriportfolio.vercel.app",
+        suggested_reply: "Halo, siap bantu buat website-nya. https://alfikri.indo.dev",
       }),
     );
     const normalized = normalizeAiAnalysis(raw);

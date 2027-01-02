@@ -1050,7 +1050,7 @@ describe("Groq reply drafting", () => {
     );
     assert.equal(
       reply,
-      "Happy to help!\nhttps://alfikriportfolio.vercel.app/",
+      "Happy to help!\nhttps://alfikri.indo.dev/",
     );
     assert.equal(calls, 2);
   });
@@ -1091,7 +1091,7 @@ describe("Groq reply drafting", () => {
     assert.ok(systemPrompt.includes("😊"));
     assert.ok(systemPrompt.includes("QRIS"));
     assert.ok(
-      systemPrompt.includes("Portfolio: https://alfikriportfolio.vercel.app/"),
+      systemPrompt.includes("Portfolio: https://alfikri.indo.dev/"),
     );
     assert.match(systemPrompt, /never invent/i);
     assert.match(prompt, /preferred style/i);
@@ -1119,7 +1119,7 @@ describe("Groq reply drafting", () => {
       return chatResponse(
         JSON.stringify({
           reply:
-            "Hi! I can help develop a website for your bakery with wedding cake consultation booking and pastry pre-orders for store pickup. I can put together a free demo first based on your needs, so feel free to DM me to chat 😊\nPortfolio: https://alfikriportfolio.vercel.app/",
+            "Hi! I can help develop a website for your bakery with wedding cake consultation booking and pastry pre-orders for store pickup. I can put together a free demo first based on your needs, so feel free to DM me to chat 😊\nPortfolio: https://alfikri.indo.dev/",
         }),
       );
     };
@@ -1138,7 +1138,7 @@ describe("Groq reply drafting", () => {
     assert.equal(calls, 2);
     assert.match(reply, /^Hi! I can help develop a website/);
     assert.ok(!/Halo|Kebetulan|saya|kakak/i.test(reply));
-    assert.ok(reply.endsWith("Portfolio: https://alfikriportfolio.vercel.app/"));
+    assert.ok(reply.endsWith("Portfolio: https://alfikri.indo.dev/"));
     assert.match(systemPrompt, /Write the ENTIRE reply in natural, friendly casual English only/);
     assert.ok(
       prompts[0].includes("Detected post language: English."),
@@ -1152,7 +1152,7 @@ describe("Groq reply drafting", () => {
       chatResponse(
         JSON.stringify({
           reply:
-            "Coba cek ini ya https://www.alfikriportfolio.vercel.app dan https://alfikriportfolio.vercel.app",
+            "Coba cek ini ya https://www.alfikri.indo.dev dan https://alfikri.indo.dev",
         }),
       );
     const reply = await generateReplyWithGroq(
@@ -1166,9 +1166,9 @@ describe("Groq reply drafting", () => {
       "model",
       { fetchImpl, timeoutMs: 2000, rateLimiter: null },
     );
-    assert.match(reply, /^Coba cek ini ya https:\/\/alfikriportfolio\.vercel\.app\/(?: dan)?$/);
+    assert.match(reply, /^Coba cek ini ya https:\/\/alfikri\.indo\.dev\/(?: dan)?$/);
     assert.equal(
-      reply.split("https://alfikriportfolio.vercel.app/").length - 1,
+      reply.split("https://alfikri.indo.dev/").length - 1,
       1,
     );
   });
@@ -1276,7 +1276,7 @@ describe("Groq reply drafting rate-limit handling", () => {
       assert.deepEqual(sleeps, []);
       assert.match(
         result.content,
-        /https:\/\/alfikriportfolio\.vercel\.app\//,
+        /https:\/\/alfikri\.indo\.dev\//,
       );
       assert.ok(result.content.length <= 500);
     });

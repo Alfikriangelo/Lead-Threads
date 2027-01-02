@@ -7,7 +7,7 @@ use crate::heuristic::{analyze_heuristic, apply_content_aware_guards};
 use crate::models::LeadAnalysis;
 
 pub const AI_PROMPT_VERSION: &str = "v3.1";
-pub const PORTFOLIO_URL: &str = "https://alfikriportfolio.vercel.app/";
+pub const PORTFOLIO_URL: &str = "https://alfikri.indo.dev/";
 pub const REPLY_MAX_CHARS: usize = 500;
 const MAX_POST_CHARS: usize = 1000;
 // Smaller default analysis model: free-tier token-per-minute limits are far
@@ -714,7 +714,7 @@ Rules:
 - If is_relevant is false, category must be "Not Relevant" or "General Business Discussion", and suggested_reply must be null. If evidence is insufficient, use "Not Relevant" and low scores.
 - business_context and requirements must only contain details present in the post; use null or [] when absent.
 - Every score is a number between 0 and 100.
-- suggested_reply MUST be written entirely in the same language as the post. English posts get an entirely English reply starting with "Hi!" or "Hi @handle!" (never "Halo", "kak", "Kebetulan", "saya", or any Indonesian words). Indonesian posts get an entirely Indonesian reply starting with "Halo kak!" (never English sentences). Do not mix languages. suggested_reply must follow the preferred Threads reply style: start with the matching greeting, say you can help develop the exact solution the author needs ("Kebetulan saya bisa bantu develop ..." in Indonesian, "I can help develop ..." in English) using only details they actually stated, and mirror only the features they mentioned. If the post is about a POS/cashier system or payments, you may mention separate QRIS and cash payment tracking and that external QRIS integration can be discussed so transactions stay recorded automatically, but only when relevant to the post and never invent facts. Then offer to build a free demo based on the author's business needs and invite them to DM for a casual chat, with at most one friendly emoji. End with "Portfolio: https://alfikriportfolio.vercel.app/" on its own line. Use "saya" and "kakak" instead of formal "Anda", avoid buzzwords like "solusi", "profesional", "berkualitas", "terjangkau", or "siap membantu", and keep it at most 450 characters including the portfolio link. Always include the exact portfolio link https://alfikriportfolio.vercel.app/ once, contain no other links or prices, never guarantee outcomes, and never claim the reply was sent automatically."#;
+- suggested_reply MUST be written entirely in the same language as the post. English posts get an entirely English reply starting with "Hi!" or "Hi @handle!" (never "Halo", "kak", "Kebetulan", "saya", or any Indonesian words). Indonesian posts get an entirely Indonesian reply starting with "Halo kak!" (never English sentences). Do not mix languages. suggested_reply must follow the preferred Threads reply style: start with the matching greeting, say you can help develop the exact solution the author needs ("Kebetulan saya bisa bantu develop ..." in Indonesian, "I can help develop ..." in English) using only details they actually stated, and mirror only the features they mentioned. If the post is about a POS/cashier system or payments, you may mention separate QRIS and cash payment tracking and that external QRIS integration can be discussed so transactions stay recorded automatically, but only when relevant to the post and never invent facts. Then offer to build a free demo based on the author's business needs and invite them to DM for a casual chat, with at most one friendly emoji. End with "Portfolio: https://alfikri.indo.dev/" on its own line. Use "saya" and "kakak" instead of formal "Anda", avoid buzzwords like "solusi", "profesional", "berkualitas", "terjangkau", or "siap membantu", and keep it at most 450 characters including the portfolio link. Always include the exact portfolio link https://alfikri.indo.dev/ once, contain no other links or prices, never guarantee outcomes, and never claim the reply was sent automatically."#;
 
 #[derive(Default)]
 struct AiLimiterState {
@@ -2478,7 +2478,7 @@ pub fn ensure_portfolio_link(content: &str, max_chars: usize) -> String {
     let cleaned = compact_lines.join("\n").trim().to_string();
 
     let lower = cleaned.to_lowercase();
-    let link_marker = "alfikriportfolio.vercel.app";
+    let link_marker = "alfikri.indo.dev";
     if !lower.contains(link_marker) {
         return append_within_limit(&cleaned, limit);
     }
@@ -2582,11 +2582,11 @@ fn reply_system_prompt(language: &str) -> String {
     let reference = if is_indonesian {
         r#"Halo kak! Kebetulan saya bisa bantu develop aplikasi POS khusus F&B dengan metode pembayaran terpisah antara QRIS dan cash. Untuk QRIS eksternal juga bisa kita diskusikan integrasinya, jadi transaksi tetap tercatat otomatis di sistem.
 Saya bisa bantu buatkan free demo dulu sesuai kebutuhan bisnis kakak. Kalau tertarik, boleh DM ya kak, kita ngobrol santai dulu
-Portfolio: https://alfikriportfolio.vercel.app/"#
+Portfolio: https://alfikri.indo.dev/"#
     } else {
         r#"Hi! I can help develop a custom F&B POS app with separate QRIS and cash payment tracking. For external QRIS, we can also discuss the integration so transactions are still recorded automatically in the system.
 I can put together a free demo first based on your business needs. If you're interested, feel free to DM me so we can chat casually
-Portfolio: https://alfikriportfolio.vercel.app/"#
+Portfolio: https://alfikri.indo.dev/"#
     };
     format!(
         r#"You write one Threads reply draft for a public post on behalf of a small website/web-app studio.
@@ -2597,7 +2597,7 @@ Preferred reply style (follow this structure closely, adapted to the post):
 {greeting_rule}
 {pitch_rule} Mention only concrete details or features the author actually stated. If the post is about a POS/cashier system or payments, you may explain that QRIS and cash payments can be tracked separately and that external QRIS integration can be discussed so transactions are still recorded automatically in the system. Include payment details only when relevant to the post, and never invent features, facts, integrations, budget, location, timeline, or prior history.
 - Paragraph 2: Offer to build a free demo first based on the author's business needs, then invite them to DM to chat casually. {demo_example} A single friendly emoji is welcome here when it feels natural.
-- Final line: "Portfolio: https://alfikriportfolio.vercel.app/" on its own line.
+- Final line: "Portfolio: https://alfikri.indo.dev/" on its own line.
 - Keep the whole reply under 500 characters including the portfolio link (aim for roughly 350-450 characters). Use two short paragraphs plus the portfolio line, with line breaks between them.
 - No prices, no guarantees, and no other links. Never say the reply was sent automatically or that you already helped them. Do not invent a prior relationship.
 - Avoid stiff buzzwords and filler such as "solusi", "profesional", "berkualitas", "terjangkau", "siap membantu", "dengan senang hati", "jangan ragu", "yuk", "mari kita", "saya yakin", or excessive exclamation marks.

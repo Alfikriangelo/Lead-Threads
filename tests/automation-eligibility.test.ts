@@ -172,7 +172,7 @@ async function seedLead(
           userId,
           leadId: lead.id,
           generatedContent:
-            "Halo, siap bantu buat website-nya.\nhttps://alfikriportfolio.vercel.app/",
+            "Halo, siap bantu buat website-nya.\nhttps://alfikri.indo.dev/",
           modelProvider: "groq:test-model",
         });
 

@@ -115,7 +115,7 @@ async function seedReply(
     userId,
     leadId: lead.id,
     generatedContent:
-      "Halo, siap bantu buat website-nya.\nhttps://alfikriportfolio.vercel.app/",
+      "Halo, siap bantu buat website-nya.\nhttps://alfikri.indo.dev/",
     modelProvider: "demo-heuristic",
   });
   if (options.withConnection !== false) {
@@ -155,7 +155,7 @@ describe("Meta Threads reply publishing", () => {
     }) as typeof fetch;
 
     const finalText =
-      "Halo, siap bantu buat website-nya.\nhttps://alfikriportfolio.vercel.app/";
+      "Halo, siap bantu buat website-nya.\nhttps://alfikri.indo.dev/";
     const sent = await sendReplyForUser(
       "send-user-1",
       reply.id,

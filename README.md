@@ -108,7 +108,7 @@ hardening, and the fail-closed third-party connector adapter).
   Drafts follow the preferred Threads reply style: a warm greeting tailored to
   the post, a concrete offer based only on the author's stated needs, a
   free demo offer based on their business needs, a casual DM invitation, and a
-  final `Portfolio: https://alfikriportfolio.vercel.app/` line. Every draft
+  final `Portfolio: https://alfikri.indo.dev/` line. Every draft
   includes the portfolio link exactly once and stays within the 500-character
   Threads reply limit. Drafts are not sent automatically by default. When the
   optional Meta Threads API integration is enabled and a Threads account is

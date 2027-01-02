@@ -7,7 +7,7 @@ import { PORTFOLIO_URL, THREADS_REPLY_MAX_CHARS } from "@/lib/site";
 export type ReplyLanguage = "id" | "en";
 
 const PORTFOLIO_LINK_PATTERN =
-  /https?:\/\/(?:www\.)?alfikriportfolio\.vercel\.app\/?/i;
+  /https?:\/\/(?:www\.)?alfikri\.indo\.dev\/?/i;
 
 // Broader Indonesian cues used only when the marker detector cannot decide
 // (short or neutral posts). Kept conservative so neutral tech posts default to

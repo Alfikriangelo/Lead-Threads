@@ -1331,7 +1331,7 @@ describe("Threads home-feed supplemental search", () => {
                     message: {
                       content: JSON.stringify({
                         reply:
-                          "Halo kak! Kebetulan saya bisa bantu buatkan website untuk toko kue kakak.\nSaya bisa buatkan free demo dulu sesuai kebutuhan bisnis kakak. Kalau tertarik, boleh DM ya kak 😊\nPortfolio: https://alfikriportfolio.vercel.app/",
+                          "Halo kak! Kebetulan saya bisa bantu buatkan website untuk toko kue kakak.\nSaya bisa buatkan free demo dulu sesuai kebutuhan bisnis kakak. Kalau tertarik, boleh DM ya kak 😊\nPortfolio: https://alfikri.indo.dev/",
                       }),
                     },
                   },
